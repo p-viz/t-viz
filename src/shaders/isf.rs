@@ -461,6 +461,7 @@ pub fn inject_isf_uniforms(glsl_source: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vis::effect_trait::VisualEffect;
 
     #[test]
     fn test_extract_isf_block_found() {
@@ -614,20 +615,20 @@ void main() {}"#;
         }
 
         // Initialize wgpu device for verification
-        let (device, has_gpu) = pollster::block_on(async {
+        let (device, queue, has_gpu) = pollster::block_on(async {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends: wgpu::Backends::all(),
                 ..Default::default()
             });
             let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await;
             if let Some(adapter) = adapter {
-                if let Ok((device, _)) = adapter.request_device(&wgpu::DeviceDescriptor::default(), None).await {
-                    (Some(device), true)
+                if let Ok((device, queue)) = adapter.request_device(&wgpu::DeviceDescriptor::default(), None).await {
+                    (Some(device), Some(queue), true)
                 } else {
-                    (None, false)
+                    (None, None, false)
                 }
             } else {
-                (None, false)
+                (None, None, false)
             }
         });
 
@@ -641,23 +642,42 @@ void main() {}"#;
                     .unwrap_or_else(|_| panic!("Failed to read {}", path.display()));
                 let metadata_str = extract_isf_block(&content)
                     .unwrap_or_else(|| panic!("Failed to extract ISF block from {}", path.display()));
-                let metadata = deserialize_isf(&metadata_str)
+                let _metadata = deserialize_isf(&metadata_str)
                     .unwrap_or_else(|e| panic!("Failed to deserialize ISF metadata from {}: {}", path.display(), e));
                 
                 crate::shaders::shadertoy::check_compatibility(&content, true)
                     .unwrap_or_else(|e| panic!("Preset {} failed compatibility check: {}", path.display(), e.human_readable()));
                 
-                let wgsl = transpile_isf(&content, &metadata)
-                    .unwrap_or_else(|e| panic!("Failed to transpile {} to WGSL: {}", path.display(), e));
-                assert!(wgsl.contains("fn fs_main("), "WGSL for {} should contain fs_main entry point", path.display());
-
                 if has_gpu {
-                    if let Some(ref dev) = device {
-                        // Attempt to compile to actual ShaderModule
-                        let _module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
-                            label: Some(&format!("Test Module: {}", path.display())),
-                            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&wgsl)),
-                        });
+                    if let (Some(dev), Some(q)) = (device.as_ref(), queue.as_ref()) {
+                        let render_config = crate::renderer::RenderConfig {
+                            width: 800,
+                            height: 600,
+                            grid_width: 80,
+                            grid_height: 24,
+                            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                            transition_speed: crate::renderer::TransitionSpeed::Standard,
+                            grid_refresh_rate: 60,
+                        };
+                        let shader_source = crate::shaders::loader::read_shader_source(&path)
+                            .unwrap_or_else(|e| panic!("Failed to read source from {}: {}", path.display(), e));
+                        let mut effect = crate::shaders::loader::load_shader_as_effect(&shader_source, dev, &render_config)
+                            .unwrap_or_else(|e| panic!("Failed to compile dynamic effect {}: {}", path.display(), e));
+                        
+                        let mut features = crate::fft::features::AudioFeatures::default();
+                        features.bins = [0.5; 512];
+                        features.waveform = [0.5; 512];
+
+                        effect.update(q, &features, 1.0, 0.016, (800, 600));
+
+                        let render_target = crate::renderer::texture::create_render_texture(dev, &render_config);
+                        let intermediate_target = crate::renderer::texture::create_render_texture(dev, &render_config);
+                        let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+                        
+                        let audio_texture = crate::renderer::texture::create_audio_texture(dev);
+                        let feedback_target = crate::renderer::texture::create_render_texture(dev, &render_config);
+                        effect.bind_textures(dev, &audio_texture.view, &feedback_target.view, &intermediate_target.view);
+                        effect.render(&mut encoder, &render_target.view, Some(&intermediate_target.view), Some(&feedback_target.view));
                     }
                 }
                 compiled_count += 1;

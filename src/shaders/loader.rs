@@ -208,6 +208,9 @@ pub fn load_shader_as_effect(
     let mut comp_wgsl = None;
     let mut isf_metadata = shader_source.isf_metadata.clone();
     let mut shadertoy_metadata = shader_source.shadertoy_metadata.clone();
+    if isf_metadata.is_some() {
+        shadertoy_metadata = None;
+    }
 
     let wgsl_source: String = match shader_source.format {
         ShaderFormat::Wgsl => shader_source.source.clone(),

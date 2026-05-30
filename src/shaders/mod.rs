@@ -11,6 +11,7 @@ pub mod math_context;
 pub mod milkdrop_rewriter;
 pub mod vertex_context;
 pub mod custom_shapes;
+pub mod builtin_waves;
 pub mod custom_waves;
 pub mod vertex_types;
 pub mod warp_mesh;

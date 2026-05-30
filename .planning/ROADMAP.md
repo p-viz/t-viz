@@ -120,7 +120,14 @@ Plans:
   5. Spectrogram and Glitch effects compile and render identically after unwrap→? fixes (no behavior change)
 
 **Risks**: Audio tests may need real audio files or mocks; visual comparison of effects is subjective — document "no regression" by functional check
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 04-01-PLAN.md — Player poison recovery (4 lock().unwrap() → poison recovery) + BLTN-01/02/03 verification
+- [ ] 04-02-PLAN.md — SeekTarget unit tests + AudioLoader format detection tests (synthetic WAV)
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 04-03-PLAN.md — AudioPlayer resampler init, construction, and play-behavior tests
 
 ### Phase 5: Multi-Pass Features
 
@@ -162,6 +169,6 @@ Plans:
 | 1. Critical Safety & Build Fix | 2/2 | Complete | 2026-05-30 |
 | 2. Big File Splitting | 3/3 | Complete | 2026-05-30 |
 | 3. Performance & Name Alignment | 3/3 | Complete | 2026-05-30 |
-| 4. Audio Tests & Built-in Cleanup | 0/0 | Not started | - |
+| 4. Audio Tests & Built-in Cleanup | 0/3 | Not started | - |
 | 5. Multi-Pass Features | 0/0 | Not started | - |
 | 6. Documentation | 0/0 | Not started | - |

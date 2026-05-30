@@ -1,0 +1,224 @@
+use wgpu;
+
+/// Create a texture view from a dummy texture.
+pub fn dummy_view_helper(tex: &Option<wgpu::Texture>) -> wgpu::TextureView {
+    tex.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Create the standard bind group for a DynamicEffect.
+#[allow(clippy::too_many_arguments)]
+pub fn recreate_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform_buffer: &wgpu::Buffer,
+    storage_buffer: &wgpu::Buffer,
+    isf_uniform_buffer: Option<&wgpu::Buffer>,
+    milkdrop_uniform_buffer: Option<&wgpu::Buffer>,
+    sampler: &wgpu::Sampler,
+    dummy_texture: &Option<wgpu::Texture>,
+    audio_view: &wgpu::TextureView,
+    feedback_view: &wgpu::TextureView,
+    name: &str,
+) -> wgpu::BindGroup {
+    let dummy_view = dummy_view_helper(dummy_texture);
+
+    let mut entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform_buffer.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: storage_buffer.as_entire_binding(),
+        },
+    ];
+
+    // ISF uniform buffer at binding 2
+    if let Some(isf_buf) = isf_uniform_buffer {
+        entries.push(wgpu::BindGroupEntry {
+            binding: 2,
+            resource: isf_buf.as_entire_binding(),
+        });
+    }
+
+    // Feedback texture binding 3 and sampler binding 24
+    entries.push(wgpu::BindGroupEntry {
+        binding: 3,
+        resource: wgpu::BindingResource::TextureView(feedback_view),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 24,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    });
+
+    // MilkDrop Q uniforms binding 25
+    if let Some(milkdrop_buf) = milkdrop_uniform_buffer {
+        entries.push(wgpu::BindGroupEntry {
+            binding: 25,
+            resource: milkdrop_buf.as_entire_binding(),
+        });
+    }
+
+    // iChannels 0..10
+    // iChannel0 binds the audio texture
+    entries.push(wgpu::BindGroupEntry {
+        binding: 4,
+        resource: wgpu::BindingResource::TextureView(audio_view),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 5,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    });
+
+    for n in 1..10 {
+        let tex_binding = (4 + n * 2) as u32;
+        let samp_binding = (4 + n * 2 + 1) as u32;
+        entries.push(wgpu::BindGroupEntry {
+            binding: tex_binding,
+            resource: wgpu::BindingResource::TextureView(&dummy_view),
+        });
+        entries.push(wgpu::BindGroupEntry {
+            binding: samp_binding,
+            resource: wgpu::BindingResource::Sampler(sampler),
+        });
+    }
+
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(&format!("{} Bind Group", name)),
+        layout,
+        entries: &entries,
+    })
+}
+
+/// Create warp and composite bind groups for MilkDrop multi-pass effects.
+#[allow(clippy::too_many_arguments)]
+pub fn recreate_bind_groups_milkdrop(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform_buffer: &wgpu::Buffer,
+    storage_buffer: &wgpu::Buffer,
+    isf_uniform_buffer: Option<&wgpu::Buffer>,
+    milkdrop_uniform_buffer: Option<&wgpu::Buffer>,
+    sampler: &wgpu::Sampler,
+    dummy_texture: &Option<wgpu::Texture>,
+    audio_view: &wgpu::TextureView,
+    feedback_view: &wgpu::TextureView,
+    intermediate_view: &wgpu::TextureView,
+    name: &str,
+) -> (wgpu::BindGroup, wgpu::BindGroup) {
+    let dummy_view = dummy_view_helper(dummy_texture);
+
+    // 1. Warp bind group entries (reads from feedback_view)
+    let mut warp_entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform_buffer.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: storage_buffer.as_entire_binding(),
+        },
+    ];
+    if let Some(isf_buf) = isf_uniform_buffer {
+        warp_entries.push(wgpu::BindGroupEntry {
+            binding: 2,
+            resource: isf_buf.as_entire_binding(),
+        });
+    }
+    warp_entries.push(wgpu::BindGroupEntry {
+        binding: 3,
+        resource: wgpu::BindingResource::TextureView(feedback_view),
+    });
+    warp_entries.push(wgpu::BindGroupEntry {
+        binding: 24,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    });
+    if let Some(milkdrop_buf) = milkdrop_uniform_buffer {
+        warp_entries.push(wgpu::BindGroupEntry {
+            binding: 25,
+            resource: milkdrop_buf.as_entire_binding(),
+        });
+    }
+
+    warp_entries.push(wgpu::BindGroupEntry {
+        binding: 4,
+        resource: wgpu::BindingResource::TextureView(audio_view),
+    });
+    warp_entries.push(wgpu::BindGroupEntry {
+        binding: 5,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    });
+    for n in 1..10 {
+        warp_entries.push(wgpu::BindGroupEntry {
+            binding: (4 + n * 2) as u32,
+            resource: wgpu::BindingResource::TextureView(&dummy_view),
+        });
+        warp_entries.push(wgpu::BindGroupEntry {
+            binding: (4 + n * 2 + 1) as u32,
+            resource: wgpu::BindingResource::Sampler(sampler),
+        });
+    }
+    let warp_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(&format!("{} Warp Bind Group", name)),
+        layout,
+        entries: &warp_entries,
+    });
+
+    // 2. Composite bind group entries (reads from intermediate_view)
+    let mut comp_entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform_buffer.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: storage_buffer.as_entire_binding(),
+        },
+    ];
+    if let Some(isf_buf) = isf_uniform_buffer {
+        comp_entries.push(wgpu::BindGroupEntry {
+            binding: 2,
+            resource: isf_buf.as_entire_binding(),
+        });
+    }
+    comp_entries.push(wgpu::BindGroupEntry {
+        binding: 3,
+        resource: wgpu::BindingResource::TextureView(intermediate_view),
+    });
+    comp_entries.push(wgpu::BindGroupEntry {
+        binding: 24,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    });
+    if let Some(milkdrop_buf) = milkdrop_uniform_buffer {
+        comp_entries.push(wgpu::BindGroupEntry {
+            binding: 25,
+            resource: milkdrop_buf.as_entire_binding(),
+        });
+    }
+
+    comp_entries.push(wgpu::BindGroupEntry {
+        binding: 4,
+        resource: wgpu::BindingResource::TextureView(audio_view),
+    });
+    comp_entries.push(wgpu::BindGroupEntry {
+        binding: 5,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    });
+    for n in 1..10 {
+        comp_entries.push(wgpu::BindGroupEntry {
+            binding: (4 + n * 2) as u32,
+            resource: wgpu::BindingResource::TextureView(&dummy_view),
+        });
+        comp_entries.push(wgpu::BindGroupEntry {
+            binding: (4 + n * 2 + 1) as u32,
+            resource: wgpu::BindingResource::Sampler(sampler),
+        });
+    }
+    let composite_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(&format!("{} Composite Bind Group", name)),
+        layout,
+        entries: &comp_entries,
+    });
+
+    (warp_bind_group, composite_bind_group)
+}

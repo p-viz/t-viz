@@ -126,7 +126,7 @@ impl AudioPlayer {
 
         tracing::info!("AudioPlayer::play file format: {}ch, {}Hz, {} total samples",
             self.channels, self.sample_rate,
-            self.loaded_audio.as_ref().map(|a| a.lock().unwrap().total_samples).unwrap_or(0));
+            self.loaded_audio.as_ref().map(|a| a.lock().unwrap_or_else(|e| e.into_inner()).total_samples).unwrap_or(0));
 
         let config = cpal::StreamConfig {
             channels: self.channels,
@@ -270,7 +270,7 @@ impl AudioPlayer {
 
                 // Read next packet from format reader
                 let packet = {
-                    let mut audio = loaded.lock().unwrap();
+                    let mut audio = loaded.lock().unwrap_or_else(|e| e.into_inner());
                     match audio.format_reader.next_packet() {
                         Ok(pkt) => Some(pkt),
                         Err(symphonia::core::errors::Error::IoError(ref e))
@@ -286,7 +286,7 @@ impl AudioPlayer {
                             tracing::debug!("ResetRequired: resetting decoder");
                             drop(audio);
                             {
-                                let mut audio = loaded.lock().unwrap();
+                                let mut audio = loaded.lock().unwrap_or_else(|e| e.into_inner());
                                 audio.decoder.reset();
                             }
                             continue;
@@ -316,7 +316,7 @@ impl AudioPlayer {
                // Decode packet to interleaved f32 samples
                 // Wrap in catch_unwind to recover from decoder panics (e.g. OGG Vorbis crashes).
                 let samples_result = panic::catch_unwind(AssertUnwindSafe(|| {
-                    let mut audio = loaded.lock().unwrap();
+                    let mut audio = loaded.lock().unwrap_or_else(|e| e.into_inner());
                     decode_packet_to_f32(&mut *audio.decoder, &packet)
                 }));
 

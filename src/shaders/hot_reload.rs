@@ -71,7 +71,8 @@ impl HotReloadHandler {
                 }
             }
         }
-        Err(format!("Failed to read {}: {}", path.display(), last_err.unwrap()))
+        Err(format!("Failed to read {} after {} retries: {}", path.display(), max_retries,
+            last_err.map(|e| e.to_string()).unwrap_or_else(|| "no retries attempted".to_string())))
     }
 
     /// Handle a file change event for a preset file.

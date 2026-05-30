@@ -19,13 +19,18 @@ This project uses MVP-mode phases — each phase delivers a complete vertical sl
 
 ## Phases
 
-- [x] **Phase 1: Critical Safety & Build Fix** — Replace unwrap() with ? in critical paths, fix mutex poisoning, add panic guard, fix build.rs (completed 2026-05-30)
+| 5 | ShaderToy Buffers A-D + ISF multi-pass rendering via MilkDrop pipeline | mvp |
+| 6 | All docs reflect current feature set and workflow | mvp |
+
+## Phases
+
+- [x] **Phase 1: Critical Safety & Build Fix** — Replace unwrap() with ? in critical paths, fix mutex poisoning, add panic guard, fix build.rs (completed 2026-05-30)
 - [x] **Phase 2: Big File Splitting** — Split main.rs, dynamic_effect.rs, math_engine.rs into focused modules
  (completed 2026-05-30)
 - [x] **Phase 3: Performance & Name Alignment** — Regex OnceLock caching, FFT lock once, frame limiter respects --refresh-rate, name alignment, deferred unwrap audit
  (completed 2026-05-30)
-- [x] **Phase 4: Audio Tests & Built-in Cleanup** — Unit tests for audio core + debt fixes to Equaliser/Spectrogram/Glitch (completed 2026-05-30)
-- [ ] **Phase 5: Multi-Pass Features** — ShaderToy JSON Buffers A-D + ISF multi-pass via MilkDrop pipeline
+- [x] **Phase 4: Audio Tests & Built-in Cleanup** — Unit tests for audio core + debt fixes to Equaliser/Spectrogram/Glitch (completed 2026-05-30)
+- [x] **Phase 5: Multi-Pass Features** — ShaderToy JSON Buffers A-D + ISF multi-pass rendering via MilkDrop pipeline (completed 2026-05-30)
 - [ ] **Phase 6: Documentation** — Update README, DEVELOPMENT.md, COMPATIBILITY.md
 
 ## Phase Details
@@ -137,7 +142,7 @@ Plans:
 **Requirements**: FEAT-01, FEAT-02
 **Success Criteria** (what must be TRUE):
 
-  1. ShaderToy JSON presets that define multiple render passes (Buffers A, B, C, D) render each buffer correctly through the MilkDrop multi-pass pipeline — image output matches standalone ShaderToy reference
+  1. ShaderToy JSON presets that define multiple render passes (Buffers A, B, C, D) render each buffer correctly through the MilkDrop multi-pass pipeline — image output matches ShaderToy reference
   2. ISF presets with multi-pass support render correctly through the MilkDrop pipeline — image output matches ISF reference renderer
   3. Existing single-buffer ShaderToy presets continue to render identically — no regression
   4. Existing single-pass ISF presets continue to render identically — no regression
@@ -148,15 +153,15 @@ Plans:
 
 Plans:
 **Wave 1**
-- [ ] 05-01-PLAN.md — RenderGraph core: DAG structures, resource allocations, topological sorting (FEAT-01/02 base)
+- [x] 05-01-PLAN.md — RenderGraph core: DAG structures, resource allocations, topological sorting (FEAT-01/02 base) (completed 2026-05-30)
 
 **Wave 2** *(blocked on Wave 1)*
-- [ ] 05-02-PLAN.md — Framework integration: refactor built-in effects and GpuRenderer to run via RenderGraph
+- [x] 05-02-PLAN.md — Framework integration: refactor built-in effects and GpuRenderer to run via RenderGraph (completed 2026-05-30)
 
 **Wave 3** *(blocked on Wave 2)*
-- [ ] 05-03-PLAN.md — ShaderToy multi-pass (FEAT-01): loading, transpilation, feedback ping-ponging
-- [ ] 05-04-PLAN.md — ISF multi-pass (FEAT-02): loading, transpilation, multi-pass graph
-- [ ] 05-05-PLAN.md — MilkDrop integration: port custom geom and warp pipelines to RenderGraph nodes
+- [x] 05-03-PLAN.md — ShaderToy multi-pass (FEAT-01): loading, transpilation, feedback ping-ponging (completed 2026-05-30)
+- [x] 05-04-PLAN.md — ISF multi-pass (FEAT-02): loading, transpilation, multi-pass graph (completed 2026-05-30)
+- [x] 05-05-PLAN.md — MilkDrop integration: port custom geom and warp pipelines to RenderGraph nodes (completed 2026-05-30)
 
 ### Phase 6: Documentation
 
@@ -182,5 +187,5 @@ Plans:
 | 2. Big File Splitting | 3/3 | Complete | 2026-05-30 |
 | 3. Performance & Name Alignment | 3/3 | Complete | 2026-05-30 |
 | 4. Audio Tests & Built-in Cleanup | 3/3 | Complete | 2026-05-30 |
-| 5. Multi-Pass Features | 0/0 | Not started | - |
+| 5. Multi-Pass Features | 5/5 | Complete | 2026-05-30 |
 | 6. Documentation | 0/0 | Not started | - |

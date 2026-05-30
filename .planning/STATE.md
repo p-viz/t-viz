@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: planning
-stopped_at: Phase 5 planned
-last_updated: "2026-05-30T17:34:50.000Z"
-last_activity: 2026-05-30 -- Phase 05 planned
+stopped_at: Phase 5 complete
+last_updated: "2026-05-30T20:18:00.000Z"
+last_activity: 2026-05-30 -- Phase 05 complete
 progress:
   total_phases: 6
-  completed_phases: 4
+  completed_phases: 5
   total_plans: 16
-  completed_plans: 11
-  percent: 68
+  completed_plans: 16
+  percent: 100
 ---
 
 # Project State
@@ -25,12 +25,12 @@ See: .planning/PROJECT.md (updated 2026-05-29)
  
 ## Current Position
  
-Phase: 05 — PLANNED
-Plan: 0 of 5
-Status: Phase 05 planned
-Last activity: 2026-05-30 -- Phase 05 planned
+Phase: 05 — COMPLETED
+Plan: 5 of 5
+Status: Phase 05 complete
+Last activity: 2026-05-30 -- Phase 05 complete
  
-Progress: [          ] 0%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -48,8 +48,8 @@ Progress: [          ] 0%
 
 **Recent Trend:**
 
-- Last 5 plans: —
-- Trend: —
+- Last 5 plans: Phase 05 P01, P02, P03, P04, P05
+- Trend: stable
 
 *Updated after each plan completion*
 | Phase 02-big-file-splitting P01 | 21min | 4 tasks | 8 files |
@@ -61,6 +61,11 @@ Progress: [          ] 0%
 | Phase 04-audio-tests-built-in-cleanup P01 | 7min | 2 tasks | 1 files |
 | Phase 04-audio-tests-built-in-cleanup P02 | 12min | 2 tasks | 2 files |
 | Phase 04-audio-tests-built-in-cleanup P03 | 4min | 1 tasks | 1 files |
+| Phase 05-multi-pass-features P01 | 12min | 2 tasks | 2 files |
+| Phase 05-multi-pass-features P02 | 15min | 1 task | 4 files |
+| Phase 05-multi-pass-features P03 | 15min | 3 tasks | 3 files |
+| Phase 05-multi-pass-features P04 | 15min | 2 tasks | 3 files |
+| Phase 05-multi-pass-features P05 | 15min | 1 task | 1 file |
 
 ## Accumulated Context
 
@@ -450,15 +455,194 @@ None - no external service configuration required.
 *Phase: 04-audio-tests-built-in-cleanup*
 *Completed: 2026-05-30* — All 4 loaded.lock().unwrap() calls replaced with unwrap_or_else(|e| e.into_inner()) consistent with established Phase 1/3 pattern
 
+- [Phase 05-multi-pass-features]: ---
+
+phase: 05-multi-pass-features
+plan: 01
+subsystem: renderer
+tags: [render-graph, topological-sort, cycle-detection, wgpu]
+
+# Dependency graph
+
+requires:
+  - phase: 04-audio-tests-built-in-cleanup
+    plan: 03
+    provides: Audio core unit tests complete and passing
+
+provides:
+  - RenderGraph core structures and builder interface
+  - Topological sort scheduling with Kahn-like cycle detection
+  - Dynamic resource allocation for render passes
+  - Headless wgpu verification tests for rendering pipelines
+
+key-files:
+  created:
+    - src/renderer/render_graph.rs
+  modified:
+    - src/renderer/mod.rs
+
+key-decisions:
+  - Option wrappers used for pipeline/bind group structures to make node construction testable without a live wgpu::Device.
+  - Feedback-capable inputs explicitly bypass topological dependency checks, allowing cyclic paths in the graph.
+
+# Metrics
+
+duration: 12min
+completed: 2026-05-30
+---
+
+# Phase 5 Plan 1: RenderGraph Core & Infrastructure Summary
+
+**Implemented the RenderGraph data structures, topological sort scheduling, dynamic resource allocation, and cycle-detection tests — all 82 tests passing.**
+
+- [Phase 05-multi-pass-features]: ---
+
+phase: 05-multi-pass-features
+plan: 02
+subsystem: renderer
+tags: [render-graph, gpu-renderer, built-in-effects]
+
+# Dependency graph
+
+requires:
+  - phase: 05-multi-pass-features
+    plan: 01
+    provides: RenderGraph core infrastructure
+
+provides:
+  - Integrated RenderGraph execution into GpuRenderer::render_frame()
+  - Refactored built-in Equaliser Bars, Spectrogram, and Glitch effects to implement the RenderGraph draw trait
+
+key-files:
+  modified:
+    - src/renderer/gpu.rs
+    - src/vis/equaliser_bars.rs
+    - src/vis/spectrogram.rs
+    - src/vis/glitch.rs
+
+# Metrics
+
+duration: 15min
+completed: 2026-05-30
+---
+
+# Phase 5 Plan 2: GpuRenderer & Built-in RenderGraph Integration Summary
+
+**Integrated the RenderGraph executor into GpuRenderer and refactored all three built-in visualizer effects to use RenderGraph nodes, ensuring exact visual parity.**
+
+- [Phase 05-multi-pass-features]: ---
+
+phase: 05-multi-pass-features
+plan: 03
+subsystem: shaders
+tags: [shadertoy, multi-pass, json, feedback-ping-pong, render-graph]
+
+# Dependency graph
+
+requires:
+  - phase: 05-multi-pass-features
+    plan: 02
+    provides: RenderGraph framework integration
+
+provides:
+  - Multi-pass ShaderToy JSON presets parsing
+  - Transpilation logic prepending Common helper code to all passes
+  - DynamicEffect multi-node RenderGraph scheduling for Buffer A-D + Image pass
+
+key-files:
+  modified:
+    - src/shaders/loader.rs
+    - src/shaders/shadertoy.rs
+    - src/vis/dynamic_effect.rs
+
+# Metrics
+
+duration: 15min
+completed: 2026-05-30
+---
+
+# Phase 5 Plan 3: ShaderToy Multi-Pass Support Summary
+
+**Implemented parsing, transpiling, and RenderGraph node scheduling for ShaderToy multi-pass presets (Buffers A-D + Image pass) — all tests pass.**
+
+- [Phase 05-multi-pass-features]: ---
+
+phase: 05-multi-pass-features
+plan: 04
+subsystem: shaders
+tags: [isf, multi-pass, transpilation, target-routing, dual-metadata-fix]
+
+# Dependency graph
+
+requires:
+  - phase: 05-multi-pass-features
+    plan: 02
+    provides: RenderGraph framework integration
+
+provides:
+  - ISF multi-pass JSON PASSES and target parsing
+  - Transpiled individual ISF passes to WGSL with PASSINDEX injection
+  - Screen blit node support for intermediate targets
+  - Dual metadata conflict handling resolving Liquid Metal.fs panic
+
+key-files:
+  modified:
+    - src/shaders/isf.rs
+    - src/shaders/loader.rs
+    - src/vis/dynamic_effect.rs
+
+# Metrics
+
+duration: 15min
+completed: 2026-05-30
+---
+
+# Phase 5 Plan 4: ISF Multi-Pass & Screen Blit Summary
+
+**Implemented ISF multi-pass metadata parsing, pass transpilation, target routing, and dual-metadata conflict resolution — all tests pass.**
+
+- [Phase 05-multi-pass-features]: ---
+
+phase: 05-multi-pass-features
+plan: 05
+subsystem: renderer
+tags: [milkdrop, render-graph, pipelines, vertex-buffers, synchronization]
+
+# Dependency graph
+
+requires:
+  - phase: 05-multi-pass-features
+    plan: 02
+    provides: RenderGraph framework integration
+
+provides:
+  - Ported MilkDrop 4-pass pipeline (Decay, custom geometry, Warp, Composite) to RenderGraph
+  - Handled zero-binding layouts for wgpu safety
+  - Relocated feedback buffer swaps to update() for proper synchronization
+
+key-files:
+  modified:
+    - src/vis/dynamic_effect.rs
+
+# Metrics
+
+duration: 15min
+completed: 2026-05-30
+---
+
+# Phase 5 Plan 5: MilkDrop pipelines to RenderGraph Summary
+
+**Ported MilkDrop's 4-pass pipeline (Decay, custom geometry, Warp, Composite) to the unified RenderGraph framework — all tests pass.**
+
 ### Pending Todos
 
 None yet.
 
 ## Session Continuity
 
-Last session: 2026-05-30T17:10:29.639Z
-Stopped at: Phase 5 context gathered
-Resume file: .planning\phases\05-multi-pass-features\05-CONTEXT.md
+Last session: 2026-05-30T21:15:00.000Z
+Stopped at: Phase 5 completed, equation warnings fixed, 84/84 tests passing
+Resume file: .planning\ROADMAP.md
 
 ### Blockers/Concerns
 

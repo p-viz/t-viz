@@ -29,8 +29,6 @@ pub fn parse_to_elements(s: &str) -> Vec<ExprElement> {
             if let Some(mut parent) = stack.pop() {
                 parent.push(ExprElement::Group(result));
                 result = parent;
-            } else {
-                current_text.push(')');
             }
         } else {
             current_text.push(c);
@@ -149,4 +147,30 @@ pub fn parse_equations(eqs: &[String]) -> Vec<Node> {
         }
     }
     nodes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_unmatched_parentheses() {
+        let input = "n+=1)";
+        let rewritten = crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(input);
+        let elements = parse_to_elements(&rewritten);
+        let prep = preprocess_elements_raw(&elements);
+        assert_eq!(prep, "n+=1");
+
+        let input_nested = "loop(bd_oct, bd_slot += 1););";
+        let rewritten_nested = crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(input_nested);
+        let elements_nested = parse_to_elements(&rewritten_nested);
+        let statements = split_by_char(&elements_nested, ';');
+        assert_eq!(statements.len(), 3); // "loop(bd_oct, bd_slot += 1)" and two empty statements
+        
+        let prep_stmt0 = preprocess_elements_raw(&statements[0]);
+        assert_eq!(prep_stmt0, "loop(bd_oct,  bd_slot += 1)");
+        
+        let prep_stmt1 = preprocess_elements_raw(&statements[1]);
+        assert_eq!(prep_stmt1.trim(), "");
+    }
 }

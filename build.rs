@@ -1,22 +1,31 @@
 fn main() {
-    let out_dir = std::env::var("OUT_DIR").unwrap();
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR must be set by Cargo");
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set by Cargo");
 
     let src = std::path::Path::new(&manifest_dir).join("presets");
     let dest = std::path::Path::new(&out_dir)
         .parent()
         .and_then(|p| p.parent())
         .and_then(|p| p.parent())
-        .unwrap()
-        .join("presets");
+        .map(|p| p.join("presets"))
+        .unwrap_or_else(|| {
+            // Fallback: construct from manifest_dir (resilient to Cargo directory structure changes)
+            std::path::Path::new(&manifest_dir).parent()
+                .map(|p| p.join("presets"))
+                .unwrap_or_else(|| std::path::Path::new("presets").to_path_buf())
+        });
 
     if !src.exists() {
         println!("cargo:warning=presets/ directory not found, skipping copy");
         return;
     }
 
-    std::fs::create_dir_all(&dest).unwrap();
-    copy_dir_all(&src, &dest).unwrap();
+    std::fs::create_dir_all(&dest).unwrap_or_else(|e| {
+        panic!("Failed to create presets output directory {}: {}", dest.display(), e);
+    });
+    copy_dir_all(&src, &dest).unwrap_or_else(|e| {
+        panic!("Failed to copy presets from {} to {}: {}", src.display(), dest.display(), e);
+    });
     println!("cargo:rerun-if-changed=presets/");
 }
 

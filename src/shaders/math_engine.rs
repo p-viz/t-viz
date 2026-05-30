@@ -85,7 +85,7 @@ impl MathEngine {
                 return Err(EvalexprError::CustomMessage("Expected 1 argument for read_megabuf".to_string()));
             }
             let idx = val_to_f64(&args[0])?.round() as usize;
-            let val = megabuf_c1.lock().unwrap().get(&idx).copied().unwrap_or(0.0);
+            let val = megabuf_c1.lock().unwrap_or_else(|e| e.into_inner()).get(&idx).copied().unwrap_or(0.0);
             Ok(Value::Float(val))
         });
         let _ = context.set_function("read_megabuf".into(), read_megabuf_func);
@@ -98,7 +98,7 @@ impl MathEngine {
             }
             let idx = val_to_f64(&args[0])?.round() as usize;
             let val = val_to_f64(&args[1])?;
-            megabuf_c2.lock().unwrap().insert(idx, val);
+            megabuf_c2.lock().unwrap_or_else(|e| e.into_inner()).insert(idx, val);
             Ok(Value::Float(val))
         });
         let _ = context.set_function("assign_megabuf".into(), assign_megabuf_func);
@@ -109,7 +109,7 @@ impl MathEngine {
                 return Err(EvalexprError::CustomMessage("Expected 1 argument for read_gmegabuf".to_string()));
             }
             let idx = val_to_f64(&args[0])?.round() as usize;
-            let val = get_gmegabuf().lock().unwrap().get(&idx).copied().unwrap_or(0.0);
+            let val = get_gmegabuf().lock().unwrap_or_else(|e| e.into_inner()).get(&idx).copied().unwrap_or(0.0);
             Ok(Value::Float(val))
         });
         let _ = context.set_function("read_gmegabuf".into(), read_gmegabuf_func);
@@ -121,7 +121,7 @@ impl MathEngine {
             }
             let idx = val_to_f64(&args[0])?.round() as usize;
             let val = val_to_f64(&args[1])?;
-            get_gmegabuf().lock().unwrap().insert(idx, val);
+            get_gmegabuf().lock().unwrap_or_else(|e| e.into_inner()).insert(idx, val);
             Ok(Value::Float(val))
         });
         let _ = context.set_function("assign_gmegabuf".into(), assign_gmegabuf_func);

@@ -190,7 +190,9 @@ impl AudioPlayer {
         let rb = self.ring_buffer.clone();
         let fft_buf = self.fft_buffer.clone();
         let fft_buf_size = self.fft_buffer_size;
-        let loaded = self.loaded_audio.as_ref().unwrap().clone();
+        let loaded = self.loaded_audio.as_ref()
+            .ok_or_else(|| PlayerError::Config("No audio loaded before play()".to_string()))?
+            .clone();
         let stop = self.stop_flag.clone();
         let pause = self.pause_flag.clone();
         let paused_ack = self.paused_ack.clone();
@@ -359,11 +361,11 @@ impl AudioPlayer {
                     while accumulated.len() >= needed * ch {
                         let chunk: Vec<f32> = accumulated.drain(..(needed * ch)).collect();
                         let input =
-                            InterleavedSlice::new(&chunk, ch, needed).unwrap();
+                            InterleavedSlice::new(&chunk, ch, needed).expect("InterleavedSlice::new: valid params (ch, needed are hardcoded)");
                         let max_output = resampler.output_frames_max();
                         let mut out_buf = vec![0.0f32; max_output * ch];
                         let mut output =
-                            InterleavedSlice::new_mut(&mut out_buf, ch, max_output).unwrap();
+                            InterleavedSlice::new_mut(&mut out_buf, ch, max_output).expect("InterleavedSlice::new_mut: valid params (ch, max_output are hardcoded)");
                         if let Ok((_in_frames, out_frames)) =
                             resampler.process_into_buffer(&input, &mut output, None)
                         {

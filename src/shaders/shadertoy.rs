@@ -238,8 +238,8 @@ fn find_uniform_block_end(glsl_source: &str, start: usize) -> Option<usize> {
 /// Returns (start_of_uniform, end_after_brace) or None.
 fn find_uniform_block_span(glsl_source: &str) -> Option<(usize, usize)> {
     if let Some(cap) = RE_UNIFORM_BLOCK.captures(glsl_source) {
-        let start = cap.get(0).unwrap().start();
-        let after_brace = cap.get(0).unwrap().end();
+        let start = cap.get(0).expect("uniform_block_span: capture group 0 exists when RE_UNIFORM_BLOCK matches").start();
+        let after_brace = cap.get(0).expect("uniform_block_span: capture group 0 exists when RE_UNIFORM_BLOCK matches").end();
         let end = find_uniform_block_end(glsl_source, after_brace)?;
         Some((start, end))
     } else {

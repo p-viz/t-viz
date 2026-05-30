@@ -740,7 +740,7 @@ pub fn translate_milkdrop_hlsl_to_glsl(
 
     // Promote integer literals to float (e.g. 2 -> 2.0, 32 -> 32.0) to prevent GLSL/Naga type errors
     while let Some(mat) = RE_INT.captures(&glsl) {
-        let num_range = mat.get(2).unwrap().range();
+        let num_range = mat.get(2).expect("int_re.captures: capture group 2 exists when regex matches").range();
         let num_str = &glsl[num_range.clone()];
         glsl.replace_range(num_range, &format!("{}.0", num_str));
     }
@@ -900,8 +900,8 @@ fn apply_implicit_truncation(glsl: &str) -> String {
         
         let mut lookups = Vec::new();
         for cap in RE_LOOKUP.captures_iter(part) {
-            let full_match = cap.get(0).unwrap();
-            let paren_match = cap.get(2).unwrap();
+            let full_match = cap.get(0).expect("lookup_parts: capture group 0 exists when regex matches");
+            let paren_match = cap.get(2).expect("lookup_parts: capture group 2 exists when regex matches");
             lookups.push(LookupCall {
                 start: full_match.start(),
                 end: full_match.end(),

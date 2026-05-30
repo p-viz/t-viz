@@ -147,7 +147,7 @@ pub fn replace_texture_calls(source: &str) -> String {
                         if first_arg.starts_with("iChannel") && first_arg.len() == 9 {
                             if let Some(ch_char) = first_arg.chars().nth(8) {
                                 if ch_char.is_ascii_digit() {
-                                    let ch_num = ch_char.to_digit(10).unwrap();
+                                    let ch_num = ch_char.to_digit(10).expect("ichannel digit: ch_char is verified is_ascii_digit() before this call");
                                     // Replace with helper function call
                                     match kind {
                                         "lod" => {

@@ -633,3 +633,138 @@ impl Drop for AudioPlayer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::loader::{AudioLoader, LoadedAudio};
+    use rubato::{Fft, FixedSync};
+    use std::path::Path;
+
+    /// Write a minimal valid PCM WAV file to the given path.
+    fn write_test_wav(path: &Path, sample_rate: u32, channels: u16) -> std::io::Result<()> {
+        let bits_per_sample: u16 = 16;
+        let num_samples: u32 = 8;
+        let data_size = num_samples * channels as u32 * (bits_per_sample as u32 / 8);
+        let file_size = 36 + data_size;
+
+        let mut buf = Vec::new();
+        // RIFF header
+        buf.extend_from_slice(b"RIFF");
+        buf.extend_from_slice(&(file_size).to_le_bytes());
+        buf.extend_from_slice(b"WAVE");
+        // fmt chunk
+        buf.extend_from_slice(b"fmt ");
+        buf.extend_from_slice(&16u32.to_le_bytes());
+        buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        buf.extend_from_slice(&channels.to_le_bytes());
+        buf.extend_from_slice(&sample_rate.to_le_bytes());
+        // byte_rate
+        buf.extend_from_slice(
+            &(sample_rate * channels as u32 * (bits_per_sample as u32 / 8)).to_le_bytes(),
+        );
+        // block_align
+        buf.extend_from_slice(&(channels * bits_per_sample / 8).to_le_bytes());
+        buf.extend_from_slice(&bits_per_sample.to_le_bytes());
+        // data chunk
+        buf.extend_from_slice(b"data");
+        buf.extend_from_slice(&data_size.to_le_bytes());
+        // 8 samples of silence (16-bit PCM = 0)
+        for _ in 0..num_samples {
+            buf.extend_from_slice(&0i16.to_le_bytes());
+        }
+        std::fs::write(path, &buf)
+    }
+
+    /// Create a LoadedAudio from a synthetic WAV file for testing.
+    fn create_loaded_audio() -> LoadedAudio {
+        let dir = std::env::temp_dir().join(format!("t_viz_test_player_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("test_player.wav");
+
+        write_test_wav(&path, 44100, 1).expect("failed to write test WAV");
+
+        let loader = AudioLoader::new();
+        let result = loader.load(path.to_str().unwrap());
+        let (loaded, _meta) = result.expect("failed to load test WAV");
+
+        // Clean up temp files
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+
+        loaded
+    }
+
+    #[test]
+    fn test_rubato_resampler_init_44100_to_48000() {
+        let result = Fft::<f32>::new(44100, 48000, 1024, 1, 1, FixedSync::Input);
+        assert!(
+            result.is_ok(),
+            "resampler upsample 44100->48000 should succeed"
+        );
+    }
+
+    #[test]
+    fn test_rubato_resampler_init_same_rate() {
+        let result = Fft::<f32>::new(44100, 44100, 1024, 2, 2, FixedSync::Input);
+        assert!(
+            result.is_ok(),
+            "resampler same rate 44100<->44100 should succeed"
+        );
+    }
+
+    #[test]
+    fn test_rubato_resampler_init_downsample() {
+        let result = Fft::<f32>::new(48000, 44100, 512, 2, 2, FixedSync::Input);
+        assert!(
+            result.is_ok(),
+            "resampler downsample 48000->44100 should succeed"
+        );
+    }
+
+    #[test]
+    fn test_audio_player_construction() {
+        let loaded = create_loaded_audio();
+        let result = AudioPlayer::new(loaded, None);
+        assert!(
+            result.is_ok(),
+            "AudioPlayer::new should succeed with valid LoadedAudio"
+        );
+
+        let player = result.unwrap();
+        assert_eq!(player.sample_rate(), 44100, "sample_rate should be 44100");
+        assert_eq!(player.channels(), 1, "channels should be 1");
+        assert!(
+            !player.is_playing(),
+            "player should not be playing after construction"
+        );
+        assert!(
+            !player.is_paused(),
+            "player should not be paused after construction"
+        );
+        assert!(
+            !player.has_track_ended(),
+            "track should not have ended after construction"
+        );
+    }
+
+    #[test]
+    fn test_audio_player_play_behavior() {
+        let loaded = create_loaded_audio();
+        let mut player = AudioPlayer::new(loaded, None).expect("failed to create AudioPlayer");
+        let result = player.play();
+
+        if result.is_ok() {
+            assert!(
+                player.is_playing(),
+                "player should be playing after successful play()"
+            );
+        } else {
+            assert!(
+                matches!(result, Err(PlayerError::NoDevice)),
+                "expected NoDevice error on headless system, got: {:?}",
+                result
+            );
+        }
+    }
+}

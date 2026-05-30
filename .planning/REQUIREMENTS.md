@@ -23,13 +23,13 @@
 ### Build & Configuration (DEBT-04, DEBT-08, DEBT-09, DEBT-11)
 
 - [ ] **CFG-01**: Fix build.rs parent-path chain fragility — use CARGO_MANIFEST_DIR
-- [ ] **CFG-02**: Fix 60fps frame limiter to respect --refresh-rate CLI arg
+- [x] **CFG-02**: Fix 60fps frame limiter to respect --refresh-rate CLI arg
 - [ ] **CFG-03**: Align all code/docs to canonical name "t-viz"
 
 ### Performance & Correctness (DEBT-05, DEBT-06)
 
 - [ ] **PERF-01**: Move regex compilation to OnceLock/LazyLock statics in milkdrop.rs, transpile.rs, isf.rs, shadertoy.rs
-- [ ] **PERF-02**: Fix redundant FFT buffer triple-locking — lock once per frame
+- [x] **PERF-02**: Fix redundant FFT buffer triple-locking — lock once per frame
 
 ### Testing (DEBT-07)
 

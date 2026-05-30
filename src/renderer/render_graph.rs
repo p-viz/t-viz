@@ -164,11 +164,6 @@ impl RenderGraph {
         _external_textures: &HashMap<String, &wgpu::TextureView>,
         features: &AudioFeatures,
     ) {
-        // Swap feedback buffers at start of frame
-        for swapped in self.feedback_swapped.borrow_mut().values_mut() {
-            *swapped = !*swapped;
-        }
-
         // Execute sorted passes
         for &node_idx in &self.execution_order {
             let node = &self.nodes[node_idx];

@@ -1,6 +1,6 @@
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline;
-use crate::renderer::{RenderConfig, ShaderUniforms};
+use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, FullscreenQuadDraw, RenderGraphDraw};
 use crate::shaders::isf::IsfMetadata;
 use crate::shaders::ShaderToyMetadata;
 use crate::shaders::math_engine::{MathEngine, WarpVertex, GeometryVertex, DynamicDrawCall};
@@ -9,7 +9,70 @@ use crate::vis::{isf_uniform, bind_group, GeometryPipelines, MilkDropPipelines};
 use bytemuck::cast_slice;
 use bytemuck::Zeroable;
 use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
+
+pub struct MilkDropDecayDraw {
+    pub decay_factor: Arc<std::sync::atomic::AtomicU32>,
+}
+
+impl RenderGraphDraw for MilkDropDecayDraw {
+    fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
+        let decay = f32::from_bits(self.decay_factor.load(std::sync::atomic::Ordering::Relaxed));
+        pass.set_blend_constant(wgpu::Color {
+            r: decay as f64,
+            g: decay as f64,
+            b: decay as f64,
+            a: decay as f64,
+        });
+        pass.draw(0..3, 0..1);
+    }
+}
+
+pub struct MilkDropGeometryDraw {
+    pub geom_draw_calls: Arc<Mutex<Vec<DynamicDrawCall>>>,
+    pub geom_pipelines: Arc<GeometryPipelines>,
+    pub geom_vertex_buffer: Arc<wgpu::Buffer>,
+}
+
+impl RenderGraphDraw for MilkDropGeometryDraw {
+    fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
+        let draw_calls = self.geom_draw_calls.lock().unwrap();
+        if draw_calls.is_empty() { return; }
+        
+        pass.set_vertex_buffer(0, self.geom_vertex_buffer.slice(..));
+        
+        for draw in &*draw_calls {
+            if draw.vertex_count == 0 { continue; }
+            let pipeline = match draw.pipeline_type.as_str() {
+                "shape_fill" => Some(&self.geom_pipelines.shape_fill_pipeline),
+                "shape_fill_additive" => Some(&self.geom_pipelines.shape_fill_additive_pipeline),
+                "line" => Some(&self.geom_pipelines.line_pipeline),
+                "line_additive" => Some(&self.geom_pipelines.line_additive_pipeline),
+                "point" => Some(&self.geom_pipelines.point_pipeline),
+                "point_additive" => Some(&self.geom_pipelines.point_additive_pipeline),
+                _ => None,
+            };
+            if let Some(pipe) = pipeline {
+                pass.set_pipeline(pipe);
+                pass.draw(draw.vertex_offset..(draw.vertex_offset + draw.vertex_count), 0..1);
+            }
+        }
+    }
+}
+
+pub struct MilkDropWarpDraw {
+    pub vertex_buffer: Arc<wgpu::Buffer>,
+    pub vertex_count: Arc<std::sync::atomic::AtomicU32>,
+}
+
+impl RenderGraphDraw for MilkDropWarpDraw {
+    fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
+        let count = self.vertex_count.load(std::sync::atomic::Ordering::Relaxed);
+        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        pass.draw(0..count, 0..1);
+    }
+}
 
 pub struct DynamicEffect {
     name: String,
@@ -27,17 +90,18 @@ pub struct DynamicEffect {
     shadertoy_metadata: Option<ShaderToyMetadata>,
     isf_uniform_buffer: Option<wgpu::Buffer>,
     isf_uniform_data: Vec<u8>,
+    render_graph: RenderGraph,
 
     // Math Engine & MilkDrop fields
     math_engine: Option<MathEngine>,
     milkdrop_uniform_buffer: Option<wgpu::Buffer>,
-    vertex_buffer: Option<wgpu::Buffer>,
+    vertex_buffer: Option<Arc<wgpu::Buffer>>,
     mesh_vertex_count: u32,
 
     // Custom shape and wave rendering fields (pipeline groups)
-    geom_vertex_buffer: Option<wgpu::Buffer>,
+    geom_vertex_buffer: Option<Arc<wgpu::Buffer>>,
     geom_draw_calls: Vec<DynamicDrawCall>,
-    geom_pipelines: Option<GeometryPipelines>,
+    geom_pipelines: Option<Arc<GeometryPipelines>>,
 
     // Decay factor
     decay_factor: f32,
@@ -52,6 +116,11 @@ pub struct DynamicEffect {
     // Warp & Composite shader sources (multi-pass)
     warp_wgsl_source: Option<String>,
     composite_wgsl_source: Option<String>,
+
+    // Shared state for MilkDrop RenderGraph nodes
+    milkdrop_decay_factor: Arc<std::sync::atomic::AtomicU32>,
+    milkdrop_geom_draw_calls: Arc<Mutex<Vec<DynamicDrawCall>>>,
+    milkdrop_warp_vertex_count: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl DynamicEffect {
@@ -79,6 +148,7 @@ impl DynamicEffect {
             shadertoy_metadata,
             isf_uniform_buffer: None,
             isf_uniform_data: Vec::new(),
+            render_graph: RenderGraph::new(),
             math_engine,
             milkdrop_uniform_buffer: None,
             vertex_buffer: None,
@@ -92,6 +162,9 @@ impl DynamicEffect {
             composite_bind_group: None,
             warp_wgsl_source,
             composite_wgsl_source,
+            milkdrop_decay_factor: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
+            milkdrop_geom_draw_calls: Arc::new(Mutex::new(Vec::new())),
+            milkdrop_warp_vertex_count: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         }
     }
 }
@@ -193,23 +266,23 @@ impl VisualEffect for DynamicEffect {
 
             // Allocate vertex buffer for 32x24 mesh grid (4608 vertices * 16 bytes = 73,728 bytes)
             let dummy_mesh = vec![WarpVertex { position: [0.0, 0.0], uv: [0.0, 0.0] }; 4608];
-            self.vertex_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            self.vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} Mesh Vertex Buffer", self.name)),
                 contents: bytemuck::cast_slice(&dummy_mesh),
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            }));
+            })));
             self.mesh_vertex_count = 4608;
 
             // Allocate a large vertex buffer for custom geometry (e.g. 65536 vertices)
             let dummy_geom = vec![GeometryVertex { position: [0.0, 0.0], color: [0.0, 0.0, 0.0, 0.0] }; 65536];
-            self.geom_vertex_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            self.geom_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} Geometry Vertex Buffer", self.name)),
                 contents: bytemuck::cast_slice(&dummy_geom),
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            }));
+            })));
 
             // Create geometry pipelines (shape_fill, line, point with standard + additive blend)
-            self.geom_pipelines = Some(GeometryPipelines::new(device, config.texture_format));
+            self.geom_pipelines = Some(Arc::new(GeometryPipelines::new(device, config.texture_format)));
         }
 
         // iChannel bindings: textures at 4+2N, samplers at 5+2N for N=0..9
@@ -358,6 +431,340 @@ impl VisualEffect for DynamicEffect {
                 cache: None,
             }));
         }
+
+        let mut graph = RenderGraph::new();
+        if self.math_engine.is_none() {
+            if let Some(ref st_meta) = self.shadertoy_metadata {
+                for pass in &st_meta.passes {
+                    if pass.type_ == "common" {
+                        continue;
+                    }
+                    let is_image = pass.type_ == "image";
+                    let output = if is_image { None } else { Some(pass.name.clone()) };
+
+                    let mut inputs = Vec::new();
+                    for input in &pass.inputs {
+                        if input.type_ == "music" || input.type_ == "musicstream" || input.type_ == "mic" {
+                            inputs.push(NodeInput::External("audio".to_string()));
+                        } else if input.type_ == "buffer" {
+                            let fp = input.filepath.as_deref().unwrap_or("");
+                            let dest_name = if fp.contains("buffer00") {
+                                Some("Buffer A")
+                            } else if fp.contains("buffer01") {
+                                Some("Buffer B")
+                            } else if fp.contains("buffer02") {
+                                Some("Buffer C")
+                            } else if fp.contains("buffer03") {
+                                Some("Buffer D")
+                            } else {
+                                None
+                            };
+                            if let Some(dest_name) = dest_name {
+                                let src_idx = match pass.name.as_str() {
+                                    "Buffer A" => 0,
+                                    "Buffer B" => 1,
+                                    "Buffer C" => 2,
+                                    "Buffer D" => 3,
+                                    _ => 4,
+                                };
+                                let dest_idx = match dest_name {
+                                    "Buffer A" => 0,
+                                    "Buffer B" => 1,
+                                    "Buffer C" => 2,
+                                    "Buffer D" => 3,
+                                    _ => 4,
+                                };
+                                if dest_idx >= src_idx {
+                                    inputs.push(NodeInput::Feedback(dest_name.to_string()));
+                                } else {
+                                    inputs.push(NodeInput::Texture(dest_name.to_string()));
+                                }
+                            }
+                        }
+                    }
+
+                    let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
+                    let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some(&format!("{} Pass Shader: {}", self.name, pass.name)),
+                        source: wgpu::ShaderSource::Wgsl(Cow::Owned(pass.wgsl.as_ref().unwrap().clone())),
+                    });
+
+                    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some(&format!("{} Pass Pipeline: {}", self.name, pass.name)),
+                        layout: Some(&pipeline_layout),
+                        vertex: wgpu::VertexState {
+                            module: &vs_module,
+                            entry_point: "vs_main",
+                            buffers: &[],
+                            compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        },
+                        fragment: Some(wgpu::FragmentState {
+                            module: &fs_module,
+                            entry_point: "fs_main",
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format: config.texture_format,
+                                blend: Some(wgpu::BlendState::REPLACE),
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                            compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        }),
+                        primitive: wgpu::PrimitiveState {
+                            topology: wgpu::PrimitiveTopology::TriangleList,
+                            front_face: wgpu::FrontFace::Ccw,
+                            cull_mode: None,
+                            ..Default::default()
+                        },
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState::default(),
+                        multiview: None,
+                        cache: None,
+                    });
+
+                    graph.add_node(RenderGraphNode {
+                        name: pass.name.clone(),
+                        pipeline: Some(pipeline),
+                        bind_group: None,
+                        output,
+                        inputs,
+                        load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                        draw_call: Box::new(FullscreenQuadDraw),
+                    });
+                }
+            } else if let Some(ref metadata) = self.isf_metadata {
+                if !metadata.passes.is_empty() {
+                    for (pass_idx, pass) in metadata.passes.iter().enumerate() {
+                        let is_last = pass_idx == metadata.passes.len() - 1;
+                        let output = if is_last {
+                            if let Some(ref target) = pass.target {
+                                Some(target.clone())
+                            } else {
+                                None
+                            }
+                        } else {
+                            if let Some(ref target) = pass.target {
+                                Some(target.clone())
+                            } else {
+                                Some(format!("_isf_pass_{}", pass_idx))
+                            }
+                        };
+
+                                                let mut node_inputs = Vec::new();
+
+                        for param in &metadata.inputs {
+                            match param.type_.as_str() {
+                                "image" | "audio" | "audioFFT" | "texture" => {
+                                    node_inputs.push(NodeInput::External("audio".to_string()));
+                                }
+                                _ => {}
+                            }
+                        }
+
+                        for (other_pass_idx, other_pass) in metadata.passes.iter().enumerate() {
+                            if let Some(ref target) = other_pass.target {
+                                let node_input = if other_pass_idx >= pass_idx {
+                                    NodeInput::Feedback(target.clone())
+                                } else {
+                                    NodeInput::Texture(target.clone())
+                                };
+                                node_inputs.push(node_input);
+                            }
+                        }
+
+                        let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
+                        let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                            label: Some(&format!("{} ISF Pass Shader: Pass {}", self.name, pass_idx)),
+                            source: wgpu::ShaderSource::Wgsl(Cow::Owned(pass.wgsl.as_ref().unwrap().clone())),
+                        });
+
+                        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                            label: Some(&format!("{} ISF Pass Pipeline: Pass {}", self.name, pass_idx)),
+                            layout: Some(&pipeline_layout),
+                            vertex: wgpu::VertexState {
+                                module: &vs_module,
+                                entry_point: "vs_main",
+                                buffers: &[],
+                                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                            },
+                            fragment: Some(wgpu::FragmentState {
+                                module: &fs_module,
+                                entry_point: "fs_main",
+                                targets: &[Some(wgpu::ColorTargetState {
+                                    format: config.texture_format,
+                                    blend: Some(wgpu::BlendState::REPLACE),
+                                    write_mask: wgpu::ColorWrites::ALL,
+                                })],
+                                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                            }),
+                            primitive: wgpu::PrimitiveState {
+                                topology: wgpu::PrimitiveTopology::TriangleList,
+                                front_face: wgpu::FrontFace::Ccw,
+                                cull_mode: None,
+                                ..Default::default()
+                            },
+                            depth_stencil: None,
+                            multisample: wgpu::MultisampleState::default(),
+                            multiview: None,
+                            cache: None,
+                        });
+
+                        graph.add_node(RenderGraphNode {
+                            name: format!("Pass {}", pass_idx),
+                            pipeline: Some(pipeline),
+                            bind_group: None,
+                            output,
+                            inputs: node_inputs,
+                            load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                            draw_call: Box::new(FullscreenQuadDraw),
+                        });
+                    }
+
+                    if let Some(ref last_target) = metadata.passes.last().unwrap().target {
+                        let blit_pipeline = {
+                            let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
+                            let blit_wgsl = r#"
+                                @group(0) @binding(0) var<uniform> uniforms: vec4<f32>;
+                                @group(0) @binding(4) var t_diffuse: texture_2d<f32>;
+                                @group(0) @binding(5) var s_diffuse: sampler;
+
+                                @fragment
+                                fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+                                    return textureSample(t_diffuse, s_diffuse, uv);
+                                }
+                            "#;
+                            let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                                label: Some("ISF Blit Shader"),
+                                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(blit_wgsl)),
+                            });
+                            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                                label: Some("ISF Blit Pipeline"),
+                                layout: Some(&pipeline_layout),
+                                vertex: wgpu::VertexState {
+                                    module: &vs_module,
+                                    entry_point: "vs_main",
+                                    buffers: &[],
+                                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                                },
+                                fragment: Some(wgpu::FragmentState {
+                                    module: &fs_module,
+                                    entry_point: "fs_main",
+                                    targets: &[Some(wgpu::ColorTargetState {
+                                        format: config.texture_format,
+                                        blend: Some(wgpu::BlendState::REPLACE),
+                                        write_mask: wgpu::ColorWrites::ALL,
+                                    })],
+                                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                                }),
+                                primitive: wgpu::PrimitiveState {
+                                    topology: wgpu::PrimitiveTopology::TriangleList,
+                                    front_face: wgpu::FrontFace::Ccw,
+                                    cull_mode: None,
+                                    ..Default::default()
+                                },
+                                depth_stencil: None,
+                                multisample: wgpu::MultisampleState::default(),
+                                multiview: None,
+                                cache: None,
+                            })
+                        };
+
+                        graph.add_node(RenderGraphNode {
+                            name: "__screen_blit".to_string(),
+                            pipeline: Some(blit_pipeline),
+                            bind_group: None,
+                            output: None,
+                            inputs: vec![NodeInput::Texture(last_target.clone())],
+                            load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                            draw_call: Box::new(FullscreenQuadDraw),
+                        });
+                    }
+                } else {
+                    graph.add_node(RenderGraphNode {
+                        name: self.name.clone(),
+                        pipeline: self.pipeline.take(),
+                        bind_group: self.bind_group.take(),
+                        output: None,
+                        inputs: vec![],
+                        load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                        draw_call: Box::new(FullscreenQuadDraw),
+                    });
+                }
+            } else {
+                graph.add_node(RenderGraphNode {
+                    name: self.name.clone(),
+                    pipeline: self.pipeline.take(),
+                    bind_group: self.bind_group.take(),
+                    output: None,
+                    inputs: vec![],
+                    load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                    draw_call: Box::new(FullscreenQuadDraw),
+                });
+            }
+
+            let _ = graph.compile(device, config);
+        } else {
+            if let Some(mp) = self.milkdrop_pipelines.take() {
+                // Decay Pass Node
+                let decay_node = RenderGraphNode {
+                    name: "Decay Pass".to_string(),
+                    pipeline: Some(mp.decay_pipeline),
+                    bind_group: None,
+                    output: Some("feedback".to_string()),
+                    inputs: vec![],
+                    load_op: PassLoadOp::Load,
+                    draw_call: Box::new(MilkDropDecayDraw {
+                        decay_factor: Arc::clone(&self.milkdrop_decay_factor),
+                    }),
+                };
+                
+                // Geometry Pass Node
+                let geom_node = RenderGraphNode {
+                    name: "Geometry Pass".to_string(),
+                    pipeline: None,
+                    bind_group: None,
+                    output: Some("feedback".to_string()),
+                    inputs: vec![],
+                    load_op: PassLoadOp::Load,
+                    draw_call: Box::new(MilkDropGeometryDraw {
+                        geom_draw_calls: Arc::clone(&self.milkdrop_geom_draw_calls),
+                        geom_pipelines: self.geom_pipelines.as_ref().unwrap().clone(),
+                        geom_vertex_buffer: self.geom_vertex_buffer.as_ref().unwrap().clone(),
+                    }),
+                };
+                
+                // Warp Pass Node
+                let warp_node = RenderGraphNode {
+                    name: "Warp Pass".to_string(),
+                    pipeline: Some(mp.warp_pipeline),
+                    bind_group: None,
+                    output: Some("intermediate".to_string()),
+                    inputs: vec![NodeInput::Feedback("feedback".to_string())],
+                    load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                    draw_call: Box::new(MilkDropWarpDraw {
+                        vertex_buffer: self.vertex_buffer.as_ref().unwrap().clone(),
+                        vertex_count: Arc::clone(&self.milkdrop_warp_vertex_count),
+                    }),
+                };
+                
+                // Composite Pass Node
+                let comp_node = RenderGraphNode {
+                    name: "Composite Pass".to_string(),
+                    pipeline: Some(mp.composite_pipeline),
+                    bind_group: None,
+                    output: None,
+                    inputs: vec![NodeInput::Texture("intermediate".to_string())],
+                    load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                    draw_call: Box::new(FullscreenQuadDraw),
+                };
+                
+                graph.add_node(decay_node);
+                graph.add_node(geom_node);
+                graph.add_node(warp_node);
+                graph.add_node(comp_node);
+
+                let _ = graph.compile(device, config);
+            }
+        }
+        self.render_graph = graph;
     }
 
     fn update(
@@ -368,12 +775,18 @@ impl VisualEffect for DynamicEffect {
         dt: f32,
         resolution: (u32, u32),
     ) {
+        // Swap feedback buffers for all feedback textures
+        for swapped in self.render_graph.feedback_swapped.borrow_mut().values_mut() {
+            *swapped = !*swapped;
+        }
+
         // Run MathEngine per-frame equations
         if let Some(ref mut engine) = self.math_engine {
             engine.run_per_frame(features, time, dt, resolution);
 
             // Read fDecay from engine context after per_frame equations
             self.decay_factor = engine.get_param_float("fdecay", 0.98) as f32;
+            self.milkdrop_decay_factor.store(self.decay_factor.to_bits(), std::sync::atomic::Ordering::Relaxed);
 
             // Upload q1..q32 to GPU uniform buffer
             let q_vals = engine.get_q_values();
@@ -411,6 +824,9 @@ impl VisualEffect for DynamicEffect {
                     queue.write_buffer(g_buf, 0, bytemuck::cast_slice(&geom_verts));
                 }
             }
+
+            *self.milkdrop_geom_draw_calls.lock().unwrap() = self.geom_draw_calls.clone();
+            self.milkdrop_warp_vertex_count.store(self.mesh_vertex_count, std::sync::atomic::Ordering::Relaxed);
         }
 
         let is_milkdrop = self.math_engine.is_some();
@@ -443,171 +859,61 @@ impl VisualEffect for DynamicEffect {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
-        intermediate_view: Option<&wgpu::TextureView>,
-        feedback_view: Option<&wgpu::TextureView>,
+        _intermediate_view: Option<&wgpu::TextureView>,
+        _feedback_view: Option<&wgpu::TextureView>,
     ) {
-        if self.math_engine.is_some() && self.milkdrop_pipelines.is_some() {
-            // Pass -1: Decay Pass — multiply feedback texture by fDecay before drawing new geometry
-            if let Some(feedback_v) = feedback_view {
-                if let Some(ref mp) = self.milkdrop_pipelines {
-                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Decay Pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: feedback_v,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Load,
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        ..Default::default()
-                    });
-                    pass.set_pipeline(&mp.decay_pipeline);
-                    pass.set_blend_constant(wgpu::Color {
-                        r: self.decay_factor as f64,
-                        g: self.decay_factor as f64,
-                        b: self.decay_factor as f64,
-                        a: self.decay_factor as f64,
-                    });
-                    pass.draw(0..3, 0..1);
-                }
-            }
-
-            // Pass 0: Custom Geometry Pass
-            if let Some(feedback_v) = feedback_view {
-                if !self.geom_draw_calls.is_empty() {
-                    if let Some(ref gp) = self.geom_pipelines {
-                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some(&format!("{} Custom Geometry Pass", self.name)),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: feedback_v,
-                                resolve_target: None,
-                                ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Load,
-                                    store: wgpu::StoreOp::Store,
-                                },
-                            })],
-                            depth_stencil_attachment: None,
-                            ..Default::default()
-                        });
-
-                        pass.set_vertex_buffer(0, self.geom_vertex_buffer.as_ref().expect("geom_vertex_buffer: set in init() for MilkDrop").slice(..));
-
-                        for draw in &self.geom_draw_calls {
-                            if draw.vertex_count == 0 { continue; }
-                            let pipeline = match draw.pipeline_type.as_str() {
-                                "shape_fill" => Some(&gp.shape_fill_pipeline),
-                                "shape_fill_additive" => Some(&gp.shape_fill_additive_pipeline),
-                                "line" => Some(&gp.line_pipeline),
-                                "line_additive" => Some(&gp.line_additive_pipeline),
-                                "point" => Some(&gp.point_pipeline),
-                                "point_additive" => Some(&gp.point_additive_pipeline),
-                                _ => None,
-                            };
-                            if let Some(pipe) = pipeline {
-                                pass.set_pipeline(pipe);
-                                pass.draw(draw.vertex_offset..(draw.vertex_offset + draw.vertex_count), 0..1);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Pass 1: Warp Pass
-            let warp_target = intermediate_view.expect("Warp target view (intermediate_view) must be provided for multi-pass effects!");
-            if let Some(ref mp) = self.milkdrop_pipelines {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some(&format!("{} Warp Pass", self.name)),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: warp_target,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    ..Default::default()
-                });
-                pass.set_pipeline(&mp.warp_pipeline);
-                pass.set_bind_group(0, self.warp_bind_group.as_ref().expect("warp_bind_group: recreated in bind_textures()"), &[]);
-                pass.set_vertex_buffer(0, self.vertex_buffer.as_ref().expect("vertex_buffer: set in init() for MilkDrop").slice(..));
-                pass.draw(0..self.mesh_vertex_count, 0..1);
-            }
-
-            // Pass 2: Composite Pass
-            if let Some(ref mp) = self.milkdrop_pipelines {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some(&format!("{} Composite Pass", self.name)),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    ..Default::default()
-                });
-                pass.set_pipeline(&mp.composite_pipeline);
-                pass.set_bind_group(0, self.composite_bind_group.as_ref().expect("composite_bind_group: recreated in bind_textures()"), &[]);
-                pass.draw(0..3, 0..1);
-            }
-        } else {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(&format!("{} Render Pass", self.name)),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                ..Default::default()
-            });
-            pass.set_pipeline(self.pipeline.as_ref().expect("pipeline: set in init()"));
-            pass.set_bind_group(0, self.bind_group.as_ref().expect("bind_group: recreated in bind_textures()"), &[]);
-            pass.draw(0..3, 0..1);
+        if !self.render_graph.nodes.is_empty() {
+            let external_textures = std::collections::HashMap::new();
+            let dummy_features = AudioFeatures::default();
+            self.render_graph.execute(encoder, target_view, &external_textures, &dummy_features);
+            return;
         }
+
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(&format!("{} Render Pass", self.name)),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        let pipeline = self.pipeline.as_ref()
+            .expect("pipeline: set in init()");
+        let bind_group = self.bind_group.as_ref()
+            .expect("bind_group: recreated in bind_textures()");
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     fn bind_audio_texture(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) {
         let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
-        if self.math_engine.is_some() {
-            let (warp_bg, comp_bg) = bind_group::recreate_bind_groups_milkdrop(
-                device,
-                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
-                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
-                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
-                self.isf_uniform_buffer.as_ref(),
-                self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().expect("sampler: set in init()"),
-                &self.dummy_texture,
-                view,
-                &dummy_view,
-                &dummy_view,
-                &self.name,
-            );
-            self.warp_bind_group = Some(warp_bg);
-            self.composite_bind_group = Some(comp_bg);
+        let bg = bind_group::recreate_bind_group(
+            device,
+            self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
+            self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+            self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
+            self.isf_uniform_buffer.as_ref(),
+            self.milkdrop_uniform_buffer.as_ref(),
+            self.sampler.as_ref().expect("sampler: set in init()"),
+            &self.dummy_texture,
+            view,
+            &dummy_view,
+            &self.name,
+        );
+
+        let has_passes = self.math_engine.is_some() || self.shadertoy_metadata.is_some() || self.isf_metadata.as_ref().map(|m| !m.passes.is_empty()).unwrap_or(false);
+        if has_passes {
+            self.recreate_render_graph_bind_groups(device, view);
+        } else if !self.render_graph.nodes.is_empty() {
+            self.render_graph.nodes[0].bind_group = Some(bg);
         } else {
-            self.bind_group = Some(bind_group::recreate_bind_group(
-                device,
-                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
-                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
-                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
-                self.isf_uniform_buffer.as_ref(),
-                self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().expect("sampler: set in init()"),
-                &self.dummy_texture,
-                view,
-                &dummy_view,
-                &self.name,
-            ));
+            self.bind_group = Some(bg);
         }
     }
 
@@ -616,44 +922,52 @@ impl VisualEffect for DynamicEffect {
         device: &wgpu::Device,
         audio_view: &wgpu::TextureView,
         feedback_view: &wgpu::TextureView,
-        intermediate_view: &wgpu::TextureView,
+        _intermediate_view: &wgpu::TextureView,
     ) {
-        if self.math_engine.is_some() {
-            let (warp_bg, comp_bg) = bind_group::recreate_bind_groups_milkdrop(
-                device,
-                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
-                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
-                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
-                self.isf_uniform_buffer.as_ref(),
-                self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().expect("sampler: set in init()"),
-                &self.dummy_texture,
-                audio_view,
-                feedback_view,
-                intermediate_view,
-                &self.name,
-            );
-            self.warp_bind_group = Some(warp_bg);
-            self.composite_bind_group = Some(comp_bg);
+        let bg = bind_group::recreate_bind_group(
+            device,
+            self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
+            self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+            self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
+            self.isf_uniform_buffer.as_ref(),
+            self.milkdrop_uniform_buffer.as_ref(),
+            self.sampler.as_ref().expect("sampler: set in init()"),
+            &self.dummy_texture,
+            audio_view,
+            feedback_view,
+            &self.name,
+        );
+
+        let has_passes = self.math_engine.is_some() || self.shadertoy_metadata.is_some() || self.isf_metadata.as_ref().map(|m| !m.passes.is_empty()).unwrap_or(false);
+        if has_passes {
+            self.recreate_render_graph_bind_groups(device, audio_view);
+        } else if !self.render_graph.nodes.is_empty() {
+            self.render_graph.nodes[0].bind_group = Some(bg);
         } else {
-            self.bind_group = Some(bind_group::recreate_bind_group(
-                device,
-                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
-                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
-                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
-                self.isf_uniform_buffer.as_ref(),
-                self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().expect("sampler: set in init()"),
-                &self.dummy_texture,
-                audio_view,
-                feedback_view,
-                &self.name,
-            ));
+            self.bind_group = Some(bg);
         }
     }
 
     fn is_multi_pass(&self) -> bool {
-        self.math_engine.is_some()
+        if self.math_engine.is_some() {
+            return true;
+        }
+        if let Some(ref st_meta) = self.shadertoy_metadata {
+            let pass_count = st_meta.passes.iter().filter(|p| p.type_ != "common").count();
+            if pass_count > 1 {
+                return true;
+            }
+        }
+        if let Some(ref metadata) = self.isf_metadata {
+            if metadata.passes.len() > 1 {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn render_graph(&self) -> Option<&crate::renderer::RenderGraph> {
+        Some(&self.render_graph)
     }
 }
 
@@ -666,5 +980,407 @@ impl DynamicEffect {
         };
         isf_uniform::create_isf_uniform_data(&metadata.inputs)
     }
-}
 
+    fn recreate_render_graph_bind_groups(
+        &mut self,
+        device: &wgpu::Device,
+        audio_view: &wgpu::TextureView,
+    ) {
+        let dummy_view = self.dummy_texture.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default());
+        let sampler = self.sampler.as_ref().unwrap();
+
+        let mut external_textures = std::collections::HashMap::new();
+        external_textures.insert("audio".to_string(), audio_view);
+
+        if self.math_engine.is_some() {
+            for node in &mut self.render_graph.nodes {
+                if node.name == "Decay Pass" || node.name == "Geometry Pass" {
+                    node.bind_group = None;
+                    continue;
+                }
+
+                let mut entries = vec![
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.storage_buffer.as_ref().unwrap().as_entire_binding(),
+                    },
+                ];
+
+                let input_view = if !node.inputs.is_empty() {
+                    match &node.inputs[0] {
+                        NodeInput::Texture(name) => {
+                            if self.render_graph.feedback_texture_views.contains_key(name) {
+                                let views = &self.render_graph.feedback_texture_views[name];
+                                let swapped = self.render_graph.feedback_swapped.borrow()[name];
+                                if swapped { &views.1 } else { &views.0 }
+                            } else {
+                                self.render_graph.texture_views.get(name).unwrap_or(&dummy_view)
+                            }
+                        }
+                        NodeInput::Feedback(name) => {
+                            if let Some(views) = self.render_graph.feedback_texture_views.get(name) {
+                                let swapped = self.render_graph.feedback_swapped.borrow()[name];
+                                if swapped { &views.0 } else { &views.1 }
+                            } else {
+                                &dummy_view
+                            }
+                        }
+                        _ => &dummy_view,
+                    }
+                } else {
+                    &dummy_view
+                };
+
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(input_view),
+                });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 24,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                });
+
+                if let Some(ref milkdrop_buf) = self.milkdrop_uniform_buffer {
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 25,
+                        resource: milkdrop_buf.as_entire_binding(),
+                    });
+                }
+
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(audio_view),
+                });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                });
+
+                for n in 1..10 {
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: (4 + n * 2) as u32,
+                        resource: wgpu::BindingResource::TextureView(&dummy_view),
+                    });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: (4 + n * 2 + 1) as u32,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    });
+                }
+
+                let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(&format!("{} Bind Group", node.name)),
+                    layout: self.bind_group_layout.as_ref().unwrap(),
+                    entries: &entries,
+                });
+                node.bind_group = Some(bind_group);
+            }
+        }
+
+        if let Some(ref st_meta) = self.shadertoy_metadata {
+            for node in &mut self.render_graph.nodes {
+                if let Some(pass) = st_meta.passes.iter().find(|p| p.name == node.name) {
+                    let mut entries = vec![
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: self.storage_buffer.as_ref().unwrap().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(&dummy_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 24,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                    ];
+
+                    let mut channel_views = std::collections::HashMap::new();
+                    for input in &pass.inputs {
+                        let view = if input.type_ == "music" || input.type_ == "musicstream" || input.type_ == "mic" {
+                            audio_view
+                        } else if input.type_ == "buffer" {
+                            let fp = input.filepath.as_deref().unwrap_or("");
+                            let dest_name = if fp.contains("buffer00") {
+                                Some("Buffer A")
+                            } else if fp.contains("buffer01") {
+                                Some("Buffer B")
+                            } else if fp.contains("buffer02") {
+                                Some("Buffer C")
+                            } else if fp.contains("buffer03") {
+                                Some("Buffer D")
+                            } else {
+                                None
+                            };
+
+                            if let Some(dest_name) = dest_name {
+                                let src_idx = match pass.name.as_str() {
+                                    "Buffer A" => 0,
+                                    "Buffer B" => 1,
+                                    "Buffer C" => 2,
+                                    "Buffer D" => 3,
+                                    _ => 4,
+                                };
+                                let dest_idx = match dest_name {
+                                    "Buffer A" => 0,
+                                    "Buffer B" => 1,
+                                    "Buffer C" => 2,
+                                    "Buffer D" => 3,
+                                    _ => 4,
+                                };
+
+                                let node_input = if dest_idx >= src_idx {
+                                    NodeInput::Feedback(dest_name.to_string())
+                                } else {
+                                    NodeInput::Texture(dest_name.to_string())
+                                };
+
+                                match &node_input {
+                                    NodeInput::External(ext_name) => {
+                                        external_textures.get(ext_name).copied().unwrap_or(&dummy_view)
+                                    }
+                                    NodeInput::Texture(name) => {
+                                        if self.render_graph.feedback_texture_views.contains_key(name) {
+                                            let views = &self.render_graph.feedback_texture_views[name];
+                                            let swapped = self.render_graph.feedback_swapped.borrow()[name];
+                                            if swapped {
+                                                &views.1
+                                            } else {
+                                                &views.0
+                                            }
+                                        } else {
+                                            self.render_graph.texture_views.get(name).unwrap_or(&dummy_view)
+                                        }
+                                    }
+                                    NodeInput::Feedback(name) => {
+                                        if let Some(views) = self.render_graph.feedback_texture_views.get(name) {
+                                            let swapped = self.render_graph.feedback_swapped.borrow()[name];
+                                            if swapped {
+                                                &views.0
+                                            } else {
+                                                &views.1
+                                            }
+                                        } else {
+                                            &dummy_view
+                                        }
+                                    }
+                                }
+                            } else {
+                                &dummy_view
+                            }
+                        } else {
+                            &dummy_view
+                        };
+                        channel_views.insert(input.channel, view);
+                    }
+
+                    for n in 0..10 {
+                        let view = channel_views.get(&n).copied().unwrap_or(&dummy_view);
+                        entries.push(wgpu::BindGroupEntry {
+                            binding: (4 + n * 2) as u32,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        });
+                        entries.push(wgpu::BindGroupEntry {
+                            binding: (4 + n * 2 + 1) as u32,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        });
+                    }
+
+                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some(&format!("{} Graph Bind Group", pass.name)),
+                        layout: self.bind_group_layout.as_ref().unwrap(),
+                        entries: &entries,
+                    });
+                    node.bind_group = Some(bind_group);
+                }
+            }
+        }
+
+        if let Some(ref metadata) = self.isf_metadata {
+            for node in &mut self.render_graph.nodes {
+                if node.name == "__screen_blit" {
+                    let blit_src = &node.inputs[0];
+                    let view = match blit_src {
+                        NodeInput::Texture(name) => {
+                            if self.render_graph.feedback_texture_views.contains_key(name) {
+                                let views = &self.render_graph.feedback_texture_views[name];
+                                let swapped = self.render_graph.feedback_swapped.borrow()[name];
+                                if swapped { &views.1 } else { &views.0 }
+                            } else {
+                                self.render_graph.texture_views.get(name).unwrap_or(&dummy_view)
+                            }
+                        }
+                        _ => &dummy_view,
+                    };
+
+                    let mut entries = vec![
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: self.storage_buffer.as_ref().unwrap().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(&dummy_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 24,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                    ];
+
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    });
+
+                    for n in 1..10 {
+                        entries.push(wgpu::BindGroupEntry {
+                            binding: (4 + n * 2) as u32,
+                            resource: wgpu::BindingResource::TextureView(&dummy_view),
+                        });
+                        entries.push(wgpu::BindGroupEntry {
+                            binding: (4 + n * 2 + 1) as u32,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        });
+                    }
+
+                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("__screen_blit Bind Group"),
+                        layout: self.bind_group_layout.as_ref().unwrap(),
+                        entries: &entries,
+                    });
+                    node.bind_group = Some(bind_group);
+                    continue;
+                }
+
+                if node.name.starts_with("Pass ") {
+                    let pass_idx: usize = node.name["Pass ".len()..].parse().unwrap_or(0);
+
+                    let mut entries = vec![
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: self.storage_buffer.as_ref().unwrap().as_entire_binding(),
+                        },
+                    ];
+
+                    if let Some(ref isf_buf) = self.isf_uniform_buffer {
+                        entries.push(wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: isf_buf.as_entire_binding(),
+                        });
+                    }
+
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&dummy_view),
+                    });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 24,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    });
+
+                    let mut channel_views = std::collections::HashMap::new();
+                    let has_audio_input = metadata.inputs.iter().any(|p| p.type_ == "audio" || p.type_ == "audioFFT");
+                    let mut next_channel = 1;
+                    let mut mapped_first_image = false;
+
+                    for param in &metadata.inputs {
+                        match param.type_.as_str() {
+                            "image" | "audio" | "audioFFT" | "texture" => {
+                                let _channel_num = if param.type_ == "audio" || param.type_ == "audioFFT" {
+                                    0
+                                } else {
+                                    if !has_audio_input && !mapped_first_image {
+                                        mapped_first_image = true;
+                                        0
+                                    } else {
+                                        let ch = next_channel.min(9);
+                                        next_channel += 1;
+                                        ch
+                                    }
+                                };
+                                channel_views.insert(_channel_num, audio_view);
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    for (other_pass_idx, other_pass) in metadata.passes.iter().enumerate() {
+                        if let Some(ref target) = other_pass.target {
+                            let _ch = next_channel.min(9);
+                            next_channel += 1;
+
+                            let node_input = if other_pass_idx >= pass_idx {
+                                NodeInput::Feedback(target.clone())
+                            } else {
+                                NodeInput::Texture(target.clone())
+                            };
+
+                            let view = match &node_input {
+                                NodeInput::External(ext_name) => {
+                                    external_textures.get(ext_name).copied().unwrap_or(&dummy_view)
+                                }
+                                NodeInput::Texture(name) => {
+                                    if self.render_graph.feedback_texture_views.contains_key(name) {
+                                        let views = &self.render_graph.feedback_texture_views[name];
+                                        let swapped = self.render_graph.feedback_swapped.borrow()[name];
+                                        if swapped { &views.1 } else { &views.0 }
+                                    } else {
+                                        self.render_graph.texture_views.get(name).unwrap_or(&dummy_view)
+                                    }
+                                }
+                                NodeInput::Feedback(name) => {
+                                    if let Some(views) = self.render_graph.feedback_texture_views.get(name) {
+                                        let swapped = self.render_graph.feedback_swapped.borrow()[name];
+                                        if swapped { &views.0 } else { &views.1 }
+                                    } else {
+                                        &dummy_view
+                                    }
+                                }
+                            };
+                            channel_views.insert(_ch, view);
+                        }
+                    }
+
+                    for n in 0..10 {
+                        let view = channel_views.get(&n).copied().unwrap_or(&dummy_view);
+                        entries.push(wgpu::BindGroupEntry {
+                            binding: (4 + n * 2) as u32,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        });
+                        entries.push(wgpu::BindGroupEntry {
+                            binding: (4 + n * 2 + 1) as u32,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        });
+                    }
+
+                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some(&format!("{} Graph Bind Group", node.name)),
+                        layout: self.bind_group_layout.as_ref().unwrap(),
+                        entries: &entries,
+                    });
+                    node.bind_group = Some(bind_group);
+                }
+            }
+        }
+    }
+}

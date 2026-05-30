@@ -38,6 +38,10 @@ pub struct IsfField {
 pub struct IsfPass {
     #[serde(alias = "TARGET")]
     pub target: Option<String>,
+    #[serde(alias = "PERSISTENT", default)]
+    pub persistent: bool,
+    #[serde(skip)]
+    pub wgsl: Option<String>,
 }
 
 /// Top-level ISF metadata extracted from SHADERDATA block or standard ISF comment block
@@ -274,6 +278,15 @@ fn expand_isf_macros(source: &str) -> String {
 }
 
 pub fn transpile_isf(source: &str, metadata: &IsfMetadata) -> Result<String, String> {
+    let default_pass_idx = if metadata.passes.is_empty() {
+        0
+    } else {
+        metadata.passes.len().saturating_sub(1)
+    };
+    transpile_isf_pass(source, metadata, default_pass_idx)
+}
+
+pub fn transpile_isf_pass(source: &str, metadata: &IsfMetadata, pass_index: usize) -> Result<String, String> {
     // 1. Normalize version directive
     let normalized = normalize_version(source);
 
@@ -368,7 +381,6 @@ pub fn transpile_isf(source: &str, metadata: &IsfMetadata) -> Result<String, Str
     clean_source = ensure_all_paths_return(&clean_source);
 
     // 5. Inject ISF preamble
-    let pass_index = metadata.passes.len().saturating_sub(1);
     let isf_preamble = format!(
         "#version 440 core\n\
         layout(location = 0) out vec4 fragColor;\n\
@@ -652,5 +664,44 @@ void main() {}"#;
             }
         }
         assert!(compiled_count > 0, "Should have compiled at least one ISF preset");
+    }
+
+    #[test]
+    fn test_isf_multi_pass_transpilation() {
+        let isf_src = r#"/*
+{
+  "INPUTS": [
+    {
+      "NAME": "inputImage",
+      "TYPE": "image"
+    }
+  ],
+  "PASSES": [
+    {
+      "TARGET": "bufferA",
+      "PERSISTENT": true
+    },
+    {
+      "TARGET": "bufferB"
+    }
+  ]
+}
+*/
+void main() {
+    vec4 col = IMG_THIS_PIXEL(inputImage);
+    gl_FragColor = col;
+}
+"#;
+        let metadata_str = extract_isf_block(isf_src).unwrap();
+        let metadata = deserialize_isf(&metadata_str).unwrap();
+        assert_eq!(metadata.passes.len(), 2);
+        assert_eq!(metadata.passes[0].target.as_deref(), Some("bufferA"));
+        assert_eq!(metadata.passes[1].target.as_deref(), Some("bufferB"));
+        
+        let wgsl_pass0 = transpile_isf_pass(isf_src, &metadata, 0).unwrap();
+        assert!(wgsl_pass0.contains("fn fs_main("));
+        
+        let wgsl_pass1 = transpile_isf_pass(isf_src, &metadata, 1).unwrap();
+        assert!(wgsl_pass1.contains("fn fs_main("));
     }
 }

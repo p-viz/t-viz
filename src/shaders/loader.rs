@@ -45,22 +45,8 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
             .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
 
         #[derive(serde::Deserialize)]
-        struct ShaderToyInput {
-            channel: usize,
-            #[serde(rename = "type")]
-            type_: String,
-        }
-        #[derive(serde::Deserialize)]
-        struct ShaderToyRenderPass {
-            #[serde(rename = "type")]
-            type_: String,
-            code: String,
-            #[serde(default)]
-            inputs: Vec<ShaderToyInput>,
-        }
-        #[derive(serde::Deserialize)]
         struct ShaderToyJson {
-            renderpass: Vec<ShaderToyRenderPass>,
+            renderpass: Vec<super::shadertoy::ShaderToyPass>,
         }
 
         let json_data: ShaderToyJson = serde_json::from_str(&content)
@@ -102,7 +88,10 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         }
 
         format = ShaderFormat::GlslShaderToy;
-        shadertoy_metadata = Some(super::ShaderToyMetadata { audio_channel });
+        shadertoy_metadata = Some(super::ShaderToyMetadata {
+            audio_channel,
+            passes: json_data.renderpass,
+        });
     } else {
         let content = fs::read_to_string(path)
             .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
@@ -111,41 +100,25 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
 
         if format == ShaderFormat::GlslShaderToy {
             let json_path = path.with_extension("json");
+            let mut passes = Vec::new();
+            let mut audio_channel = 0;
             if json_path.exists() {
                 if let Ok(json_content) = fs::read_to_string(&json_path) {
                     #[derive(serde::Deserialize)]
-                    struct ShaderToyInput {
-                        channel: usize,
-                        #[serde(rename = "type")]
-                        type_: String,
-                    }
-                    #[derive(serde::Deserialize)]
-                    struct ShaderToyRenderPass {
-                        #[serde(rename = "type")]
-                        type_: String,
-                        code: String,
-                        #[serde(default)]
-                        inputs: Vec<ShaderToyInput>,
-                    }
-                    #[derive(serde::Deserialize)]
                     struct ShaderToyJson {
-                        renderpass: Vec<ShaderToyRenderPass>,
+                        renderpass: Vec<super::shadertoy::ShaderToyPass>,
                     }
 
                     if let Ok(json_data) = serde_json::from_str::<ShaderToyJson>(&json_content) {
-                        let common_pass = json_data.renderpass.iter()
-                            .find(|p| p.type_ == "common");
+                        passes = json_data.renderpass;
+                        let common_pass = passes.iter().find(|p| p.type_ == "common");
                         if let Some(common) = common_pass {
                             final_source = format!("{}\n{}", common.code, final_source);
                         }
 
-                        let image_pass = json_data.renderpass.iter()
-                            .find(|p| p.type_ == "image");
-                        if let Some(image) = image_pass {
-                            let mut audio_channel = 0;
+                        if let Some(image_pass) = passes.iter().find(|p| p.type_ == "image") {
                             let mut found_audio = false;
-
-                            for input in &image.inputs {
+                            for input in &image_pass.inputs {
                                 if input.type_ == "music" || input.type_ == "musicstream" || input.type_ == "mic" {
                                     audio_channel = input.channel;
                                     found_audio = true;
@@ -154,18 +127,48 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
                             }
 
                             if !found_audio {
-                                for input in &image.inputs {
+                                for input in &image_pass.inputs {
                                     if input.type_ == "buffer" {
                                         audio_channel = input.channel;
                                         break;
                                     }
                                 }
                             }
-                            shadertoy_metadata = Some(super::ShaderToyMetadata { audio_channel });
                         }
                     }
                 }
             }
+
+            if passes.is_empty() {
+                let mut inputs = Vec::new();
+                let ichannels = super::shadertoy::detect_ichannel_references(&final_source);
+                for ch in ichannels {
+                    let type_ = if ch == 0 { "music".to_string() } else { "texture".to_string() };
+                    inputs.push(super::shadertoy::ShaderToyInput {
+                        channel: ch,
+                        type_,
+                        id: None,
+                        filepath: None,
+                    });
+                }
+                passes.push(super::shadertoy::ShaderToyPass {
+                    name: "Image".to_string(),
+                    type_: "image".to_string(),
+                    code: final_source.clone(),
+                    inputs,
+                    wgsl: None,
+                });
+            } else {
+                // Update image pass's code with the actual glsl file contents (which might be hot-reloaded)
+                if let Some(image_pass) = passes.iter_mut().find(|p| p.type_ == "image") {
+                    image_pass.code = final_source.clone();
+                }
+            }
+
+            shadertoy_metadata = Some(super::ShaderToyMetadata {
+                audio_channel,
+                passes,
+            });
         }
 
         isf_metadata = match super::isf::extract_isf_block(&final_source) {
@@ -203,16 +206,61 @@ pub fn load_shader_as_effect(
     let mut math_engine = None;
     let mut warp_wgsl = None;
     let mut comp_wgsl = None;
+    let mut isf_metadata = shader_source.isf_metadata.clone();
+    let mut shadertoy_metadata = shader_source.shadertoy_metadata.clone();
+
     let wgsl_source: String = match shader_source.format {
         ShaderFormat::Wgsl => shader_source.source.clone(),
         ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
-            let is_isf = shader_source.isf_metadata.is_some();
-            if let Err(diag) = super::shadertoy::check_compatibility(&shader_source.source, is_isf) {
-                return Err(diag.human_readable());
-            }
-            if let Some(ref metadata) = shader_source.isf_metadata {
-                super::isf::transpile_isf(&shader_source.source, metadata)
-                    .map_err(|e| format!("Naga conversion error: {}", e))?
+            let is_isf = isf_metadata.is_some();
+            if is_isf {
+                if let Err(diag) = super::shadertoy::check_compatibility(&shader_source.source, is_isf) {
+                    return Err(diag.human_readable());
+                }
+                if let Some(ref mut metadata) = isf_metadata {
+                    let pass_count = metadata.passes.len();
+                    if pass_count > 0 {
+                        for i in 0..pass_count {
+                            let wgsl = super::isf::transpile_isf_pass(&shader_source.source, metadata, i)
+                                .map_err(|e| format!("Naga conversion error in ISF pass {}: {}", i, e))?;
+                            metadata.passes[i].wgsl = Some(wgsl);
+                        }
+                        metadata.passes[pass_count - 1].wgsl.clone().unwrap()
+                    } else {
+                        super::isf::transpile_isf(&shader_source.source, metadata)
+                            .map_err(|e| format!("Naga conversion error: {}", e))?
+                    }
+                } else {
+                    return Err("ISF metadata missing".to_string());
+                }
+            } else if let Some(ref mut st_meta) = shadertoy_metadata {
+                let common_code = st_meta.passes.iter()
+                    .find(|p| p.type_ == "common")
+                    .map(|p| p.code.clone())
+                    .unwrap_or_default();
+
+                for pass in &mut st_meta.passes {
+                    if pass.type_ == "common" {
+                        continue;
+                    }
+                    let combined_code = if common_code.is_empty() {
+                        pass.code.clone()
+                    } else {
+                        format!("{}\n{}", common_code, pass.code)
+                    };
+                    if let Err(diag) = super::shadertoy::check_compatibility(&combined_code, false) {
+                        return Err(diag.human_readable());
+                    }
+                    let source_with_isf = super::isf::inject_isf_uniforms(&combined_code);
+                    let wgsl = super::shadertoy::transpile_preset(&source_with_isf)
+                        .map_err(|e| format!("Naga conversion error in pass '{}': {}", pass.name, e))?;
+                    pass.wgsl = Some(wgsl);
+                }
+
+                let image_pass = st_meta.passes.iter()
+                    .find(|p| p.type_ == "image")
+                    .ok_or_else(|| "No 'image' pass found in ShaderToy metadata".to_string())?;
+                image_pass.wgsl.clone().ok_or_else(|| "Image pass WGSL compilation failed".to_string())?
             } else {
                 let source_with_isf = super::isf::inject_isf_uniforms(&shader_source.source);
                 super::shadertoy::transpile_preset(&source_with_isf)
@@ -282,8 +330,8 @@ pub fn load_shader_as_effect(
     let mut effect = crate::vis::dynamic_effect::DynamicEffect::new(
         shader_source.name.clone(),
         wgsl_source,
-        shader_source.isf_metadata.clone(),
-        shader_source.shadertoy_metadata.clone(),
+        isf_metadata,
+        shadertoy_metadata,
         math_engine,
         warp_wgsl,
         comp_wgsl,

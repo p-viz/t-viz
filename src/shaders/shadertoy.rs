@@ -20,9 +20,31 @@ impl Diagnostic {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ShaderToyInput {
+    pub channel: usize,
+    #[serde(rename = "type")]
+    pub type_: String,
+    pub id: Option<serde_json::Value>,
+    pub filepath: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ShaderToyPass {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub type_: String,
+    pub code: String,
+    #[serde(default)]
+    pub inputs: Vec<ShaderToyInput>,
+    #[serde(skip)]
+    pub wgsl: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ShaderToyMetadata {
     pub audio_channel: usize,
+    pub passes: Vec<ShaderToyPass>,
 }
 
 // ── Static regexes (compiled once per process lifetime) ──

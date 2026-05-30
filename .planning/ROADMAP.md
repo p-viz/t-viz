@@ -144,7 +144,19 @@ Plans:
   5. Multi-pass pipeline performance is acceptable (no worse than 2x single-pass frame time)
 
 **Risks**: ShaderToy JSON buffer semantics (feedback, resolution inheritance) may not map 1:1 to MilkDrop pipeline; pipeline compatibility may require shader uniform mapping adjustments
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+**Wave 1**
+- [ ] 05-01-PLAN.md — RenderGraph core: DAG structures, resource allocations, topological sorting (FEAT-01/02 base)
+
+**Wave 2** *(blocked on Wave 1)*
+- [ ] 05-02-PLAN.md — Framework integration: refactor built-in effects and GpuRenderer to run via RenderGraph
+
+**Wave 3** *(blocked on Wave 2)*
+- [ ] 05-03-PLAN.md — ShaderToy multi-pass (FEAT-01): loading, transpilation, feedback ping-ponging
+- [ ] 05-04-PLAN.md — ISF multi-pass (FEAT-02): loading, transpilation, multi-pass graph
+- [ ] 05-05-PLAN.md — MilkDrop integration: port custom geom and warp pipelines to RenderGraph nodes
 
 ### Phase 6: Documentation
 

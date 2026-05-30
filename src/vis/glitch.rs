@@ -62,7 +62,7 @@ impl VisualEffect for GlitchCutEffect {
             layout: &bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+                resource: self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()").as_entire_binding(),
             }],
         }));
 
@@ -83,8 +83,8 @@ impl VisualEffect for GlitchCutEffect {
         resolution: (u32, u32),
     ) {
         self.uniforms.update(features, time, dt, resolution);
-        queue.write_buffer(
-            self.uniform_buffer.as_ref().unwrap(),
+queue.write_buffer(
+             self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
             0,
             cast_slice(&[self.uniforms]),
         );
@@ -110,8 +110,8 @@ impl VisualEffect for GlitchCutEffect {
             depth_stencil_attachment: None,
             ..Default::default()
         });
-        pass.set_pipeline(self.pipeline.as_ref().unwrap());
-        pass.set_bind_group(0, self.bind_group.as_ref().unwrap(), &[]);
+        pass.set_pipeline(self.pipeline.as_ref().expect("pipeline: set in init()"));
+        pass.set_bind_group(0, self.bind_group.as_ref().expect("bind_group: set in init()"), &[]);
         pass.draw(0..3, 0..1);
     }
 }

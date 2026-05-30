@@ -123,11 +123,11 @@ impl VisualEffect for EqualiserBarsEffect {
         let mut bind_entries = vec![
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+                resource: self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()").as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: self.storage_buffer.as_ref().unwrap().as_entire_binding(),
+                resource: self.storage_buffer.as_ref().expect("storage_buffer: set in init()").as_entire_binding(),
             },
         ];
         for n in 0..10 {
@@ -137,7 +137,7 @@ impl VisualEffect for EqualiserBarsEffect {
             });
             bind_entries.push(wgpu::BindGroupEntry {
                 binding: 4 + n * 2 + 1,
-                resource: wgpu::BindingResource::Sampler(self.sampler.as_ref().unwrap()),
+                resource: wgpu::BindingResource::Sampler(self.sampler.as_ref().expect("sampler: set in init()")),
             });
         }
         self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -163,13 +163,13 @@ impl VisualEffect for EqualiserBarsEffect {
         resolution: (u32, u32),
     ) {
         self.uniforms.update(features, time, dt, resolution);
-        queue.write_buffer(
-            self.uniform_buffer.as_ref().unwrap(),
-            0,
-            cast_slice(&[self.uniforms]),
-        );
-        queue.write_buffer(
-            self.storage_buffer.as_ref().unwrap(),
+queue.write_buffer(
+            self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+             0,
+             cast_slice(&[self.uniforms]),
+         );
+         queue.write_buffer(
+             self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
             0,
             bytemuck::cast_slice(&features.bins),
         );
@@ -195,8 +195,8 @@ impl VisualEffect for EqualiserBarsEffect {
             depth_stencil_attachment: None,
             ..Default::default()
         });
-        pass.set_pipeline(self.pipeline.as_ref().unwrap());
-        pass.set_bind_group(0, self.bind_group.as_ref().unwrap(), &[]);
+        pass.set_pipeline(self.pipeline.as_ref().expect("pipeline: set in init()"));
+        pass.set_bind_group(0, self.bind_group.as_ref().expect("bind_group: set in init()"), &[]);
         pass.draw(0..3, 0..1);
     }
 }

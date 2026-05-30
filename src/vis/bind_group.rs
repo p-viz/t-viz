@@ -2,7 +2,7 @@ use wgpu;
 
 /// Create a texture view from a dummy texture.
 pub fn dummy_view_helper(tex: &Option<wgpu::Texture>) -> wgpu::TextureView {
-    tex.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default())
+    tex.as_ref().expect("dummy_texture: created in DynamicEffect::init() or equivalent").create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 /// Create the standard bind group for a DynamicEffect.

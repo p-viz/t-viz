@@ -125,7 +125,7 @@ impl EffectRegistry {
             // Move to end (MRU)
             let item = self.cache.remove(pos);
             self.cache.push(item);
-            return Ok(&mut self.cache.last_mut().unwrap().1);
+            return Ok(&mut self.cache.last_mut().expect("cache: non-empty — just inserted").1);
         }
 
         // Compile on-demand
@@ -155,7 +155,7 @@ impl EffectRegistry {
             self.cache.remove(0); // Eject oldest
         }
 
-        Ok(&mut self.cache.last_mut().unwrap().1)
+        Ok(&mut self.cache.last_mut().expect("cache: non-empty — just inserted").1)
     }
 
     pub fn trigger_prefetch(

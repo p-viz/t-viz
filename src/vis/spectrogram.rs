@@ -67,7 +67,7 @@ impl VisualEffect for SpectrogramEffect {
         let view = self
             .texture
             .as_ref()
-            .unwrap()
+            .expect("texture: set in init()")
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.texture_view = Some(view);
 
@@ -160,18 +160,18 @@ impl VisualEffect for SpectrogramEffect {
         let mut bind_entries = vec![
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+                resource: self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()").as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(
-                    self.texture_view.as_ref().unwrap(),
+                    self.texture_view.as_ref().expect("texture_view: set in init()"),
                 ),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: wgpu::BindingResource::Sampler(
-                    self.sampler.as_ref().unwrap(),
+                    self.sampler.as_ref().expect("sampler: set in init()"),
                 ),
             },
         ];
@@ -182,7 +182,7 @@ impl VisualEffect for SpectrogramEffect {
             });
             bind_entries.push(wgpu::BindGroupEntry {
                 binding: 4 + n * 2 + 1,
-                resource: wgpu::BindingResource::Sampler(self.sampler.as_ref().unwrap()),
+                resource: wgpu::BindingResource::Sampler(self.sampler.as_ref().expect("sampler: set in init()")),
             });
         }
         self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -211,7 +211,7 @@ impl VisualEffect for SpectrogramEffect {
         // Set write_offset in uniform padding slot before writing uniform buffer
         self.uniforms._pad[0] = self.write_offset as f32;
         queue.write_buffer(
-            self.uniform_buffer.as_ref().unwrap(),
+            self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
             0,
             cast_slice(&[self.uniforms]),
         );
@@ -238,7 +238,7 @@ impl VisualEffect for SpectrogramEffect {
 
         queue.write_texture(
             wgpu::ImageCopyTexture {
-                texture: self.texture.as_ref().unwrap(),
+                texture: self.texture.as_ref().expect("texture: set in init()"),
                 mip_level: 0,
                 origin: wgpu::Origin3d {
                     x: 0,
@@ -283,8 +283,8 @@ impl VisualEffect for SpectrogramEffect {
             depth_stencil_attachment: None,
             ..Default::default()
         });
-        pass.set_pipeline(self.pipeline.as_ref().unwrap());
-        pass.set_bind_group(0, self.bind_group.as_ref().unwrap(), &[]);
+        pass.set_pipeline(self.pipeline.as_ref().expect("pipeline: set in init()"));
+        pass.set_bind_group(0, self.bind_group.as_ref().expect("bind_group: set in init()"), &[]);
         pass.draw(0..3, 0..1);
     }
 }

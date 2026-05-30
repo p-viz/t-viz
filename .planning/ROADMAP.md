@@ -169,6 +169,6 @@ Plans:
 | 1. Critical Safety & Build Fix | 2/2 | Complete | 2026-05-30 |
 | 2. Big File Splitting | 3/3 | Complete | 2026-05-30 |
 | 3. Performance & Name Alignment | 3/3 | Complete | 2026-05-30 |
-| 4. Audio Tests & Built-in Cleanup | 0/3 | Not started | - |
+| 4. Audio Tests & Built-in Cleanup | 3/3 | Complete | 2026-05-30 |
 | 5. Multi-Pass Features | 0/0 | Not started | - |
 | 6. Documentation | 0/0 | Not started | - |

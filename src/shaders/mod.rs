@@ -6,6 +6,7 @@ pub mod milkdrop;
 pub mod shadertoy;
 pub mod transpile;
 pub mod math_engine;
+pub mod equation_parser;
 pub mod math_context;
 pub mod milkdrop_rewriter;
 pub mod vertex_types;

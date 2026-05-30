@@ -139,6 +139,15 @@ None - no external service configuration required.
 - `cargo test` passes (66/66 tests)
 - `cargo build` compiles without warnings
 
+## Self-Check: PASSED
+
+- [x] All 4 files created (cli.rs, scan.rs, terminal.rs, SUMMARY.md)
+- [x] All 5 commits verified in git log
+- [x] main.rs reduced from 1102 to 902 lines
+- [x] No extracted function/struct definitions remain in main.rs (only imports and call sites)
+- [x] `cargo test` passes (66/66 tests)
+- [x] `cargo build` compiles without warnings
+
 ---
 
 *Phase: 02-big-file-splitting*

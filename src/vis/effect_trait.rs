@@ -41,4 +41,9 @@ pub trait VisualEffect: Send {
     fn is_multi_pass(&self) -> bool {
         false
     }
+
+    /// Return the render graph of this effect. Default None.
+    fn render_graph(&self) -> Option<&crate::renderer::RenderGraph> {
+        None
+    }
 }

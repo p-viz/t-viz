@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
 
 use crate::fft::features::AudioFeatures;
 use crate::engine::state::EngineState;
@@ -334,7 +335,15 @@ impl GpuRenderer {
                     if let Some(ref at) = self.audio_texture {
                         old_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
                     }
-                    old_effect.render(&mut encoder, &old_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    if let Some(graph) = old_effect.render_graph() {
+                        let mut external_textures = HashMap::new();
+                        if let Some(ref at) = self.audio_texture {
+                            external_textures.insert("audio".to_string(), &at.view);
+                        }
+                        graph.execute(&mut encoder, &old_view, &external_textures, features);
+                    } else {
+                        old_effect.render(&mut encoder, &old_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    }
                     old_compiled = true;
                 }
                 Err(e) => {
@@ -357,7 +366,15 @@ impl GpuRenderer {
                     if let Some(ref at) = self.audio_texture {
                         new_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
                     }
-                    new_effect.render(&mut encoder, &new_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    if let Some(graph) = new_effect.render_graph() {
+                        let mut external_textures = HashMap::new();
+                        if let Some(ref at) = self.audio_texture {
+                            external_textures.insert("audio".to_string(), &at.view);
+                        }
+                        graph.execute(&mut encoder, &new_view, &external_textures, features);
+                    } else {
+                        new_effect.render(&mut encoder, &new_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    }
                     if old_compiled {
                         // Write crossfade uniforms and render pass
                         let progress = crossfade.transition_progress();
@@ -396,7 +413,15 @@ impl GpuRenderer {
                         self.last_successful_index = Some(crossfade.new_effect_index);
                         target_active_idx = Some(crossfade.new_effect_index);
                         clear_crossfade = true;
-                        new_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                        if let Some(graph) = new_effect.render_graph() {
+                            let mut external_textures = HashMap::new();
+                            if let Some(ref at) = self.audio_texture {
+                                external_textures.insert("audio".to_string(), &at.view);
+                            }
+                            graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                        } else {
+                            new_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                        }
                     }
                 }
                 Err(e) => {
@@ -423,7 +448,15 @@ impl GpuRenderer {
                         if let Some(ref at) = self.audio_texture {
                             old_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
                         }
-                        old_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                        if let Some(graph) = old_effect.render_graph() {
+                            let mut external_textures = HashMap::new();
+                            if let Some(ref at) = self.audio_texture {
+                                external_textures.insert("audio".to_string(), &at.view);
+                            }
+                            graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                        } else {
+                            old_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                        }
                     } else {
                         // If even old effect fails, trigger fallback to Equaliser Bars
                         if let Some(eq_idx) = registry.find_by_name("Equaliser Bars") {
@@ -431,7 +464,15 @@ impl GpuRenderer {
                                 target_active_idx = Some(eq_idx);
                                 self.last_successful_index = Some(eq_idx);
                                 eq_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
-                                eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                if let Some(graph) = eq_effect.render_graph() {
+                                    let mut external_textures = HashMap::new();
+                                    if let Some(ref at) = self.audio_texture {
+                                        external_textures.insert("audio".to_string(), &at.view);
+                                    }
+                                    graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                                } else {
+                                    eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                }
                             }
                         }
                     }
@@ -453,7 +494,15 @@ impl GpuRenderer {
                     if let Some(ref at) = self.audio_texture {
                         active_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
                     }
-                    active_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    if let Some(graph) = active_effect.render_graph() {
+                        let mut external_textures = HashMap::new();
+                        if let Some(ref at) = self.audio_texture {
+                            external_textures.insert("audio".to_string(), &at.view);
+                        }
+                        graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                    } else {
+                        active_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    }
                 }
                 Err(err) => {
                     // Write error entry to log
@@ -485,7 +534,15 @@ impl GpuRenderer {
                                 if let Some(ref at) = self.audio_texture {
                                     prev_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
                                 }
-                                prev_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                if let Some(graph) = prev_effect.render_graph() {
+                                    let mut external_textures = HashMap::new();
+                                    if let Some(ref at) = self.audio_texture {
+                                        external_textures.insert("audio".to_string(), &at.view);
+                                    }
+                                    graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                                } else {
+                                    prev_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                }
                                 fallback_active_idx = Some(prev_idx);
                                 fallback_success = true;
                             }
@@ -504,7 +561,15 @@ impl GpuRenderer {
                                     dt_secs,
                                     (self.config.width, self.config.height),
                                 );
-                                eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                if let Some(graph) = eq_effect.render_graph() {
+                                    let mut external_textures = HashMap::new();
+                                    if let Some(ref at) = self.audio_texture {
+                                        external_textures.insert("audio".to_string(), &at.view);
+                                    }
+                                    graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                                } else {
+                                    eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                }
                                 fallback_active_idx = Some(eq_idx);
                                 fallback_success = true;
                             }

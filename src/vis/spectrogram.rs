@@ -1,15 +1,15 @@
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline::create_fullscreen_pipeline;
-use crate::renderer::{RenderConfig, ShaderUniforms};
+use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, PassLoadOp, FullscreenQuadDraw};
 use super::VisualEffect;
 use bytemuck::cast_slice;
 use bytemuck::Zeroable;
 use wgpu::util::DeviceExt;
+use std::collections::HashMap;
 
 pub struct SpectrogramEffect {
     name: String,
-    pipeline: Option<wgpu::RenderPipeline>,
-    bind_group: Option<wgpu::BindGroup>,
+    render_graph: RenderGraph,
     uniform_buffer: Option<wgpu::Buffer>,
     uniforms: ShaderUniforms,
     // Ring buffer state
@@ -24,8 +24,7 @@ impl SpectrogramEffect {
     pub fn new() -> Self {
         Self {
             name: "Spectrogram".to_string(),
-            pipeline: None,
-            bind_group: None,
+            render_graph: RenderGraph::new(),
             uniform_buffer: None,
             uniforms: ShaderUniforms::zeroed(),
             texture: None,
@@ -57,7 +56,7 @@ impl VisualEffect for SpectrogramEffect {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-          format: wgpu::TextureFormat::Rgba16Float,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -150,7 +149,7 @@ impl VisualEffect for SpectrogramEffect {
             size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-         format: wgpu::TextureFormat::Rgba16Float,
+            format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -185,18 +184,32 @@ impl VisualEffect for SpectrogramEffect {
                 resource: wgpu::BindingResource::Sampler(self.sampler.as_ref().expect("sampler: set in init()")),
             });
         }
-        self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Spectrogram Bind Group"),
             layout: &bind_group_layout,
             entries: &bind_entries,
-        }));
+        });
 
-        self.pipeline = Some(create_fullscreen_pipeline(
+        let pipeline = create_fullscreen_pipeline(
             device,
             &shader,
             config.texture_format,
             &bind_group_layout,
-        ));
+        );
+
+        let mut graph = RenderGraph::new();
+        graph.add_node(RenderGraphNode {
+            name: "Spectrogram Pass".to_string(),
+            pipeline: Some(pipeline),
+            bind_group: Some(bind_group),
+            output: None,
+            inputs: vec![],
+            load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+            draw_call: Box::new(FullscreenQuadDraw),
+        });
+
+        let _ = graph.compile(device, config);
+        self.render_graph = graph;
     }
 
     fn update(
@@ -270,21 +283,11 @@ impl VisualEffect for SpectrogramEffect {
         _intermediate_view: Option<&wgpu::TextureView>,
         _feedback_view: Option<&wgpu::TextureView>,
     ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Spectrogram Render Pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            ..Default::default()
-        });
-        pass.set_pipeline(self.pipeline.as_ref().expect("pipeline: set in init()"));
-        pass.set_bind_group(0, self.bind_group.as_ref().expect("bind_group: set in init()"), &[]);
-        pass.draw(0..3, 0..1);
+        let external_textures = HashMap::new();
+        self.render_graph.execute(encoder, target_view, &external_textures, &AudioFeatures::default());
+    }
+
+    fn render_graph(&self) -> Option<&RenderGraph> {
+        Some(&self.render_graph)
     }
 }

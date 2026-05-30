@@ -1,15 +1,15 @@
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline::{create_fullscreen_pipeline, create_linear_sampler};
-use crate::renderer::{RenderConfig, ShaderUniforms};
+use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, PassLoadOp, FullscreenQuadDraw};
 use super::VisualEffect;
 use bytemuck::cast_slice;
 use bytemuck::Zeroable;
 use wgpu::util::DeviceExt;
+use std::collections::HashMap;
 
 pub struct EqualiserBarsEffect {
     name: String,
-    pipeline: Option<wgpu::RenderPipeline>,
-    bind_group: Option<wgpu::BindGroup>,
+    render_graph: RenderGraph,
     uniform_buffer: Option<wgpu::Buffer>,
     storage_buffer: Option<wgpu::Buffer>,
     uniforms: ShaderUniforms,
@@ -21,8 +21,7 @@ impl EqualiserBarsEffect {
     pub fn new() -> Self {
         Self {
             name: "Equaliser Bars".to_string(),
-            pipeline: None,
-            bind_group: None,
+            render_graph: RenderGraph::new(),
             uniform_buffer: None,
             storage_buffer: None,
             uniforms: ShaderUniforms::zeroed(),
@@ -140,18 +139,32 @@ impl VisualEffect for EqualiserBarsEffect {
                 resource: wgpu::BindingResource::Sampler(self.sampler.as_ref().expect("sampler: set in init()")),
             });
         }
-        self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Equaliser Bind Group"),
             layout: &bind_group_layout,
             entries: &bind_entries,
-        }));
+        });
 
-        self.pipeline = Some(create_fullscreen_pipeline(
+        let pipeline = create_fullscreen_pipeline(
             device,
             &shader,
             config.texture_format,
             &bind_group_layout,
-        ));
+        );
+
+        let mut graph = RenderGraph::new();
+        graph.add_node(RenderGraphNode {
+            name: "Equaliser Pass".to_string(),
+            pipeline: Some(pipeline),
+            bind_group: Some(bind_group),
+            output: None,
+            inputs: vec![],
+            load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+            draw_call: Box::new(FullscreenQuadDraw),
+        });
+
+        let _ = graph.compile(device, config);
+        self.render_graph = graph;
     }
 
     fn update(
@@ -163,13 +176,13 @@ impl VisualEffect for EqualiserBarsEffect {
         resolution: (u32, u32),
     ) {
         self.uniforms.update(features, time, dt, resolution);
-queue.write_buffer(
+        queue.write_buffer(
             self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
-             0,
-             cast_slice(&[self.uniforms]),
-         );
-         queue.write_buffer(
-             self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
+            0,
+            cast_slice(&[self.uniforms]),
+        );
+        queue.write_buffer(
+            self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
             0,
             bytemuck::cast_slice(&features.bins),
         );
@@ -182,21 +195,11 @@ queue.write_buffer(
         _intermediate_view: Option<&wgpu::TextureView>,
         _feedback_view: Option<&wgpu::TextureView>,
     ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Equaliser Render Pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            ..Default::default()
-        });
-        pass.set_pipeline(self.pipeline.as_ref().expect("pipeline: set in init()"));
-        pass.set_bind_group(0, self.bind_group.as_ref().expect("bind_group: set in init()"), &[]);
-        pass.draw(0..3, 0..1);
+        let external_textures = HashMap::new();
+        self.render_graph.execute(encoder, target_view, &external_textures, &AudioFeatures::default());
+    }
+
+    fn render_graph(&self) -> Option<&RenderGraph> {
+        Some(&self.render_graph)
     }
 }

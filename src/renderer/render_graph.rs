@@ -48,7 +48,7 @@ pub struct RenderGraph {
     // For feedback textures: tuple of (texture_a, texture_b)
     pub feedback_textures: HashMap<String, (wgpu::Texture, wgpu::Texture)>,
     pub feedback_texture_views: HashMap<String, (wgpu::TextureView, wgpu::TextureView)>,
-    pub feedback_swapped: HashMap<String, bool>,
+    pub feedback_swapped: std::cell::RefCell<HashMap<String, bool>>,
 }
 
 impl RenderGraph {
@@ -85,7 +85,7 @@ impl RenderGraph {
         self.texture_views.clear();
         self.feedback_textures.clear();
         self.feedback_texture_views.clear();
-        self.feedback_swapped.clear();
+        self.feedback_swapped.borrow_mut().clear();
 
         // 3. Allocate textures
         for name in intermediate_outputs {
@@ -128,7 +128,7 @@ impl RenderGraph {
 
                 self.feedback_textures.insert(name.clone(), (tex_a, tex_b));
                 self.feedback_texture_views.insert(name.clone(), (view_a, view_b));
-                self.feedback_swapped.insert(name, false);
+                self.feedback_swapped.borrow_mut().insert(name, false);
             } else {
                 // Standard intermediate texture
                 let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -158,14 +158,14 @@ impl RenderGraph {
 
     /// Run the graph: execute nodes in topological order using the command encoder.
     pub fn execute(
-        &mut self,
+        &self,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         _external_textures: &HashMap<String, &wgpu::TextureView>,
         features: &AudioFeatures,
     ) {
         // Swap feedback buffers at start of frame
-        for swapped in self.feedback_swapped.values_mut() {
+        for swapped in self.feedback_swapped.borrow_mut().values_mut() {
             *swapped = !*swapped;
         }
 
@@ -177,7 +177,7 @@ impl RenderGraph {
             let render_target = if let Some(out_name) = &node.output {
                 if self.feedback_textures.contains_key(out_name) {
                     let views = &self.feedback_texture_views[out_name];
-                    let swapped = self.feedback_swapped[out_name];
+                    let swapped = self.feedback_swapped.borrow()[out_name];
                     if swapped {
                         &views.1 // write to B
                     } else {
@@ -239,7 +239,7 @@ impl RenderGraph {
             NodeInput::Texture(name) => {
                 if self.feedback_texture_views.contains_key(name) {
                     let views = &self.feedback_texture_views[name];
-                    let swapped = self.feedback_swapped[name];
+                    let swapped = self.feedback_swapped.borrow()[name];
                     if swapped {
                         Ok(&views.1) // current write view
                     } else {
@@ -255,7 +255,7 @@ impl RenderGraph {
                 let views = self.feedback_texture_views.get(name).ok_or_else(|| {
                     format!("Feedback texture '{}' not found in graph", name)
                 })?;
-                let swapped = self.feedback_swapped[name];
+                let swapped = self.feedback_swapped.borrow()[name];
                 if swapped {
                     Ok(&views.0) // read from A (which was previous write view)
                 } else {

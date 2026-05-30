@@ -8,7 +8,7 @@ pub use gpu::GpuRenderer;
 pub use uniform::ShaderUniforms;
 pub use texture::RenderTexture;
 pub use texture::AudioTexture;
-pub use render_graph::{RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, RenderGraphDraw};
+pub use render_graph::{RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, RenderGraphDraw, FullscreenQuadDraw};
 
 #[derive(Clone)]
 pub struct RenderConfig {

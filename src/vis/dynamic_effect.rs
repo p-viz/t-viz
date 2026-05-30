@@ -276,12 +276,12 @@ impl VisualEffect for DynamicEffect {
         if self.math_engine.is_some() {
             let (warp_bg, comp_bg) = bind_group::recreate_bind_groups_milkdrop(
                 device,
-                self.bind_group_layout.as_ref().unwrap(),
-                self.uniform_buffer.as_ref().unwrap(),
-                self.storage_buffer.as_ref().unwrap(),
+                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
+                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
                 self.isf_uniform_buffer.as_ref(),
                 self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().unwrap(),
+                self.sampler.as_ref().expect("sampler: set in init()"),
                 &self.dummy_texture,
                 &dummy_view,
                 &dummy_view,
@@ -293,12 +293,12 @@ impl VisualEffect for DynamicEffect {
         } else {
             self.bind_group = Some(bind_group::recreate_bind_group(
                 device,
-                self.bind_group_layout.as_ref().unwrap(),
-                self.uniform_buffer.as_ref().unwrap(),
-                self.storage_buffer.as_ref().unwrap(),
+                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
+                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
                 self.isf_uniform_buffer.as_ref(),
                 self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().unwrap(),
+                self.sampler.as_ref().expect("sampler: set in init()"),
                 &self.dummy_texture,
                 &dummy_view,
                 &dummy_view,
@@ -308,7 +308,7 @@ impl VisualEffect for DynamicEffect {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(&format!("{} Pipeline Layout", self.name)),
-            bind_group_layouts: &[self.bind_group_layout.as_ref().unwrap()],
+            bind_group_layouts: &[self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()")],
             push_constant_ranges: &[],
         });
 
@@ -317,8 +317,8 @@ impl VisualEffect for DynamicEffect {
                 device,
                 config.texture_format,
                 &pipeline_layout,
-                self.warp_wgsl_source.as_ref().unwrap(),
-                self.composite_wgsl_source.as_ref().unwrap(),
+                self.warp_wgsl_source.as_ref().expect("warp_wgsl_source: set in init() for MilkDrop"),
+                self.composite_wgsl_source.as_ref().expect("composite_wgsl_source: set in init() for MilkDrop"),
             ));
         } else {
             let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
@@ -416,12 +416,12 @@ impl VisualEffect for DynamicEffect {
         let is_milkdrop = self.math_engine.is_some();
         self.uniforms.update_with_milkdrop(features, time, dt, resolution, is_milkdrop);
         queue.write_buffer(
-            self.uniform_buffer.as_ref().unwrap(),
+            self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
             0,
             cast_slice(&[self.uniforms]),
         );
         queue.write_buffer(
-            self.storage_buffer.as_ref().unwrap(),
+            self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
             0,
             bytemuck::cast_slice(&features.bins),
         );
@@ -431,7 +431,7 @@ impl VisualEffect for DynamicEffect {
             let isf_data = self.serialize_isf_data();
             if !isf_data.is_empty() {
                 queue.write_buffer(
-                    self.isf_uniform_buffer.as_ref().unwrap(),
+                    self.isf_uniform_buffer.as_ref().expect("isf_uniform_buffer: set in init()"),
                     0,
                     &isf_data,
                 );
@@ -492,7 +492,7 @@ impl VisualEffect for DynamicEffect {
                             ..Default::default()
                         });
 
-                        pass.set_vertex_buffer(0, self.geom_vertex_buffer.as_ref().unwrap().slice(..));
+                        pass.set_vertex_buffer(0, self.geom_vertex_buffer.as_ref().expect("geom_vertex_buffer: set in init() for MilkDrop").slice(..));
 
                         for draw in &self.geom_draw_calls {
                             if draw.vertex_count == 0 { continue; }
@@ -531,8 +531,8 @@ impl VisualEffect for DynamicEffect {
                     ..Default::default()
                 });
                 pass.set_pipeline(&mp.warp_pipeline);
-                pass.set_bind_group(0, self.warp_bind_group.as_ref().unwrap(), &[]);
-                pass.set_vertex_buffer(0, self.vertex_buffer.as_ref().unwrap().slice(..));
+                pass.set_bind_group(0, self.warp_bind_group.as_ref().expect("warp_bind_group: recreated in bind_textures()"), &[]);
+                pass.set_vertex_buffer(0, self.vertex_buffer.as_ref().expect("vertex_buffer: set in init() for MilkDrop").slice(..));
                 pass.draw(0..self.mesh_vertex_count, 0..1);
             }
 
@@ -552,7 +552,7 @@ impl VisualEffect for DynamicEffect {
                     ..Default::default()
                 });
                 pass.set_pipeline(&mp.composite_pipeline);
-                pass.set_bind_group(0, self.composite_bind_group.as_ref().unwrap(), &[]);
+                pass.set_bind_group(0, self.composite_bind_group.as_ref().expect("composite_bind_group: recreated in bind_textures()"), &[]);
                 pass.draw(0..3, 0..1);
             }
         } else {
@@ -569,8 +569,8 @@ impl VisualEffect for DynamicEffect {
                 depth_stencil_attachment: None,
                 ..Default::default()
             });
-            pass.set_pipeline(self.pipeline.as_ref().unwrap());
-            pass.set_bind_group(0, self.bind_group.as_ref().unwrap(), &[]);
+            pass.set_pipeline(self.pipeline.as_ref().expect("pipeline: set in init()"));
+            pass.set_bind_group(0, self.bind_group.as_ref().expect("bind_group: recreated in bind_textures()"), &[]);
             pass.draw(0..3, 0..1);
         }
     }
@@ -580,12 +580,12 @@ impl VisualEffect for DynamicEffect {
         if self.math_engine.is_some() {
             let (warp_bg, comp_bg) = bind_group::recreate_bind_groups_milkdrop(
                 device,
-                self.bind_group_layout.as_ref().unwrap(),
-                self.uniform_buffer.as_ref().unwrap(),
-                self.storage_buffer.as_ref().unwrap(),
+                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
+                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
                 self.isf_uniform_buffer.as_ref(),
                 self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().unwrap(),
+                self.sampler.as_ref().expect("sampler: set in init()"),
                 &self.dummy_texture,
                 view,
                 &dummy_view,
@@ -597,12 +597,12 @@ impl VisualEffect for DynamicEffect {
         } else {
             self.bind_group = Some(bind_group::recreate_bind_group(
                 device,
-                self.bind_group_layout.as_ref().unwrap(),
-                self.uniform_buffer.as_ref().unwrap(),
-                self.storage_buffer.as_ref().unwrap(),
+                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
+                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
                 self.isf_uniform_buffer.as_ref(),
                 self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().unwrap(),
+                self.sampler.as_ref().expect("sampler: set in init()"),
                 &self.dummy_texture,
                 view,
                 &dummy_view,
@@ -621,12 +621,12 @@ impl VisualEffect for DynamicEffect {
         if self.math_engine.is_some() {
             let (warp_bg, comp_bg) = bind_group::recreate_bind_groups_milkdrop(
                 device,
-                self.bind_group_layout.as_ref().unwrap(),
-                self.uniform_buffer.as_ref().unwrap(),
-                self.storage_buffer.as_ref().unwrap(),
+                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
+                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
                 self.isf_uniform_buffer.as_ref(),
                 self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().unwrap(),
+                self.sampler.as_ref().expect("sampler: set in init()"),
                 &self.dummy_texture,
                 audio_view,
                 feedback_view,
@@ -638,12 +638,12 @@ impl VisualEffect for DynamicEffect {
         } else {
             self.bind_group = Some(bind_group::recreate_bind_group(
                 device,
-                self.bind_group_layout.as_ref().unwrap(),
-                self.uniform_buffer.as_ref().unwrap(),
-                self.storage_buffer.as_ref().unwrap(),
+                self.bind_group_layout.as_ref().expect("bind_group_layout: set in init()"),
+                self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+                self.storage_buffer.as_ref().expect("storage_buffer: set in init()"),
                 self.isf_uniform_buffer.as_ref(),
                 self.milkdrop_uniform_buffer.as_ref(),
-                self.sampler.as_ref().unwrap(),
+                self.sampler.as_ref().expect("sampler: set in init()"),
                 &self.dummy_texture,
                 audio_view,
                 feedback_view,

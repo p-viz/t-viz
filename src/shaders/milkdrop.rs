@@ -1,9 +1,177 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::fs;
+use std::sync::LazyLock;
 use regex::Regex;
 
 use super::transpile::{glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga};
+
+// ── Static regexes (compiled once per process lifetime) ──
+
+static RE_VERSION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*#\s*version\s+\d+\s*(core|es|compatibility)\s*\n?")
+        .expect("RE_VERSION: valid GLSL version directive pattern")
+});
+
+static RE_TEX2D_3: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)")
+        .expect("RE_TEX2D_3: valid tex2D 3-arg pattern")
+});
+
+static RE_TEX2D_2: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)")
+        .expect("RE_TEX2D_2: valid tex2D 2-arg pattern")
+});
+
+static RE_TEX2D_1: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\btex2D\s*\(\s*((?:[^()]+|\([^()]*\))*)\s*\)")
+        .expect("RE_TEX2D_1: valid tex2D 1-arg pattern")
+});
+
+static RE_INT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)(^|[^a-zA-Z0-9_.])(\d+)([^0-9_.]|$)")
+        .expect("RE_INT: valid integer literal promotion pattern")
+});
+
+static RE_SPACE_PAREN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b([a-zA-Z0-9_]+)\s+\(")
+        .expect("RE_SPACE_PAREN: valid space-before-paren pattern")
+});
+
+static RE_FLOAT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bfloat1\b")
+        .expect("RE_FLOAT: valid float1 pattern")
+});
+
+static RE_FLOAT2: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bfloat2\b")
+        .expect("RE_FLOAT2: valid float2 pattern")
+});
+
+static RE_FLOAT3: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bfloat3\b")
+        .expect("RE_FLOAT3: valid float3 pattern")
+});
+
+static RE_FLOAT4: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bfloat4\b")
+        .expect("RE_FLOAT4: valid float4 pattern")
+});
+
+static RE_FLOAT2X2: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bfloat2x2\b")
+        .expect("RE_FLOAT2X2: valid float2x2 pattern")
+});
+
+static RE_FLOAT3X3: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bfloat3x3\b")
+        .expect("RE_FLOAT3X3: valid float3x3 pattern")
+});
+
+static RE_FLOAT4X4: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bfloat4x4\b")
+        .expect("RE_FLOAT4X4: valid float4x4 pattern")
+});
+
+static RE_LERP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\blerp\b")
+        .expect("RE_LERP: valid lerp pattern")
+});
+
+static RE_FRAC: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bfrac\b")
+        .expect("RE_FRAC: valid frac pattern")
+});
+
+static RE_ATAN2: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\batan2\b")
+        .expect("RE_ATAN2: valid atan2 pattern")
+});
+
+static RE_DDX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bddx\b")
+        .expect("RE_DDX: valid ddx pattern")
+});
+
+static RE_DDY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bddy\b")
+        .expect("RE_DDY: valid ddy pattern")
+});
+
+static RE_POW: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bpow\b")
+        .expect("RE_POW: valid pow pattern")
+});
+
+static RE_MUL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bmul\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)")
+        .expect("RE_MUL: valid mul function pattern")
+});
+
+static RE_SHADERBODY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bshader_body\b")
+        .expect("RE_SHADERBODY: valid shader_body pattern")
+});
+
+static RE_SAMPLERS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(sampler|sampler2D|sampler3D)\s+([a-zA-Z0-9_]+)\s*;")
+        .expect("RE_SAMPLERS: valid local sampler declaration pattern")
+});
+
+static RE_TEX_MUL_VEC2_R: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(GetPixel|GetBlur\d|tex2D)\s*\(\s*([^)]+)\s*\)\s*\*\s*(float2|vec2)\b")
+        .expect("RE_TEX_MUL_VEC2_R: valid texture-vec2 right-mul pattern")
+});
+
+static RE_TEX_MUL_VEC2_L: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(float2|vec2)\b\s*(\([^)]+\))\s*\*\s*\b(GetPixel|GetBlur\d|tex2D)\s*\(\s*([^)]+)\s*\)")
+        .expect("RE_TEX_MUL_VEC2_L: valid vec2-texture left-mul pattern")
+});
+
+static RE_RAND_FRAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\brand_frame\b([^.]|$)")
+        .expect("RE_RAND_FRAME: valid rand_frame scalar promotion pattern")
+});
+
+static RE_MUS_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bmus\s*=\s*([^;]+);")
+        .expect("RE_MUS_ASSIGN: valid mus assignment pattern")
+});
+
+static RE_BASE_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bbase\s*=\s*([^;]+);")
+        .expect("RE_BASE_ASSIGN: valid base assignment pattern")
+});
+
+static RE_V_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bv\s*=\s*([^;]+);")
+        .expect("RE_V_ASSIGN: valid v assignment pattern")
+});
+
+static RE_RET_LOCAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bret\s*=\s*local_fragColor\s*;")
+        .expect("RE_RET_LOCAL: valid ret=local_fragColor pattern")
+});
+
+static RE_COMMA_PAIR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?P<prefix>[^a-zA-Z0-9_]|^)\(\s*(?P<x>[a-zA-Z0-9_.-]+)\s*,\s*(?P<y>[a-zA-Z0-9_.-]+)\s*\)")
+        .expect("RE_COMMA_PAIR: valid comma pair pattern")
+});
+
+static RE_COMMA_TRIPLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?P<prefix>[^a-zA-Z0-9_]|^)\(\s*(?P<x>[a-zA-Z0-9_.-]+)\s*,\s*(?P<y>[a-zA-Z0-9_.-]+)\s*,\s*(?P<z>[a-zA-Z0-9_.-]+)\s*\)")
+        .expect("RE_COMMA_TRIPLE: valid comma triple pattern")
+});
+
+static RE_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(GetBlur\d|GetPixel|tex2D)\s*(\((?:[^()]+|\([^()]*\))*\))")
+        .expect("RE_LOOKUP: valid texture lookup pattern")
+});
+
+static RE_VAR_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(uv|uv_orig|d_uv|uv2|my_uv)\b")
+        .expect("RE_VAR_LOOKUP: valid uv variable pattern")
+});
 
 #[derive(Debug, Clone)]
 pub struct MilkDropPreset {
@@ -497,8 +665,7 @@ pub const MILKDROP_WGSL_MAPPING: &str = r#"
 "#;
 
 pub fn generate_milkdrop_injection(glsl: &str, tex_wrap: bool) -> String {
-    let version_re = Regex::new(r"(?m)^\s*#\s*version\s+\d+\s*(core|es|compatibility)\s*\n?").unwrap();
-    let stripped = version_re.replace_all(glsl, "").to_string();
+    let stripped = RE_VERSION.replace_all(glsl, "").to_string();
 
     let tex_func = if tex_wrap {
         "#define tex2D(s, uv) texture(s, fract(uv)).xyz\n"
@@ -523,27 +690,17 @@ pub fn transpile_milkdrop(source: &str, tex_wrap: bool) -> Result<String, String
     // while applying clamping or wrapping based on the tex_wrap configuration.
     // We use balanced parentheses matching to support nested parenthesis in the arguments (e.g. `floor(my_uv)`).
     let preprocessed = if tex_wrap {
-        let re_tex2d_3 = Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)").unwrap();
-        let s = re_tex2d_3.replace_all(source, "texture($1, fract(($2) + ($3))).xyz").to_string();
-
-        let re_tex2d_2 = Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)").unwrap();
-        let s = re_tex2d_2.replace_all(&s, "texture($1, fract($2)).xyz").to_string();
-
-        let re_tex2d_1 = Regex::new(r"\btex2D\s*\(\s*((?:[^()]+|\([^()]*\))*)\s*\)").unwrap();
-        re_tex2d_1.replace_all(&s, "texture(sampler_main, fract($1)).xyz").to_string()
+        let s = RE_TEX2D_3.replace_all(source, "texture($1, fract(($2) + ($3))).xyz").to_string();
+        let s = RE_TEX2D_2.replace_all(&s, "texture($1, fract($2)).xyz").to_string();
+        RE_TEX2D_1.replace_all(&s, "texture(sampler_main, fract($1)).xyz").to_string()
     } else {
-        let re_tex2d_3 = Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)").unwrap();
-        let s = re_tex2d_3.replace_all(source, 
+        let s = RE_TEX2D_3.replace_all(source, 
             "(texture($1, clamp(($2) + ($3), 0.0, 1.0)).xyz * (step(0.0, (($2) + ($3)).x) * step((($2) + ($3)).x, 1.0) * step(0.0, (($2) + ($3)).y) * step((($2) + ($3)).y, 1.0)))"
         ).to_string();
-
-        let re_tex2d_2 = Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)").unwrap();
-        let s = re_tex2d_2.replace_all(&s, 
+        let s = RE_TEX2D_2.replace_all(&s, 
             "(texture($1, clamp(($2), 0.0, 1.0)).xyz * (step(0.0, ($2).x) * step(($2).x, 1.0) * step(0.0, ($2).y) * step(($2).y, 1.0)))"
         ).to_string();
-
-        let re_tex2d_1 = Regex::new(r"\btex2D\s*\(\s*((?:[^()]+|\([^()]*\))*)\s*\)").unwrap();
-        re_tex2d_1.replace_all(&s, 
+        RE_TEX2D_1.replace_all(&s, 
             "(texture(sampler_main, clamp(($1), 0.0, 1.0)).xyz * (step(0.0, ($1).x) * step(($1).x, 1.0) * step(0.0, ($1).y) * step(($1).y, 1.0)))"
         ).to_string()
     };
@@ -582,92 +739,65 @@ pub fn translate_milkdrop_hlsl_to_glsl(
     let mut glsl = hlsl.to_string().replace("fragColor", "local_fragColor");
 
     // Promote integer literals to float (e.g. 2 -> 2.0, 32 -> 32.0) to prevent GLSL/Naga type errors
-    let re_int = regex::Regex::new(r"(?m)(^|[^a-zA-Z0-9_.])(\d+)([^0-9_.]|$)").unwrap();
-    while let Some(mat) = re_int.captures(&glsl) {
+    while let Some(mat) = RE_INT.captures(&glsl) {
         let num_range = mat.get(2).unwrap().range();
         let num_str = &glsl[num_range.clone()];
         glsl.replace_range(num_range, &format!("{}.0", num_str));
     }
 
     // Strip spaces between identifiers and parentheses to avoid mis-identification
-    let re_space_paren = regex::Regex::new(r"\b([a-zA-Z0-9_]+)\s+\(").unwrap();
-    glsl = re_space_paren.replace_all(&glsl, "$1(").to_string();
+    glsl = RE_SPACE_PAREN.replace_all(&glsl, "$1(").to_string();
 
     // Map types
-    let re_float = regex::Regex::new(r"\bfloat1\b").unwrap();
-    glsl = re_float.replace_all(&glsl, "float").to_string();
-    let re_float2 = regex::Regex::new(r"\bfloat2\b").unwrap();
-    glsl = re_float2.replace_all(&glsl, "vec2").to_string();
-    let re_float3 = regex::Regex::new(r"\bfloat3\b").unwrap();
-    glsl = re_float3.replace_all(&glsl, "vec3").to_string();
-    let re_float4 = regex::Regex::new(r"\bfloat4\b").unwrap();
-    glsl = re_float4.replace_all(&glsl, "vec4").to_string();
-    let re_float2x2 = regex::Regex::new(r"\bfloat2x2\b").unwrap();
-    glsl = re_float2x2.replace_all(&glsl, "mat2").to_string();
-    let re_float3x3 = regex::Regex::new(r"\bfloat3x3\b").unwrap();
-    glsl = re_float3x3.replace_all(&glsl, "mat3").to_string();
-    let re_float4x4 = regex::Regex::new(r"\bfloat4x4\b").unwrap();
-    glsl = re_float4x4.replace_all(&glsl, "mat4").to_string();
+    glsl = RE_FLOAT.replace_all(&glsl, "float").to_string();
+    glsl = RE_FLOAT2.replace_all(&glsl, "vec2").to_string();
+    glsl = RE_FLOAT3.replace_all(&glsl, "vec3").to_string();
+    glsl = RE_FLOAT4.replace_all(&glsl, "vec4").to_string();
+    glsl = RE_FLOAT2X2.replace_all(&glsl, "mat2").to_string();
+    glsl = RE_FLOAT3X3.replace_all(&glsl, "mat3").to_string();
+    glsl = RE_FLOAT4X4.replace_all(&glsl, "mat4").to_string();
 
     // Map functions
-    let re_lerp = regex::Regex::new(r"\blerp\b").unwrap();
-    glsl = re_lerp.replace_all(&glsl, "hlsl_lerp").to_string();
-    let re_frac = regex::Regex::new(r"\bfrac\b").unwrap();
-    glsl = re_frac.replace_all(&glsl, "fract").to_string();
-    let re_atan2 = regex::Regex::new(r"\batan2\b").unwrap();
-    glsl = re_atan2.replace_all(&glsl, "atan").to_string();
-    let re_ddx = regex::Regex::new(r"\bddx\b").unwrap();
-    glsl = re_ddx.replace_all(&glsl, "dFdx").to_string();
-    let re_ddy = regex::Regex::new(r"\bddy\b").unwrap();
-    glsl = re_ddy.replace_all(&glsl, "dFdy").to_string();
-    let re_pow = regex::Regex::new(r"\bpow\b").unwrap();
-    glsl = re_pow.replace_all(&glsl, "hlsl_pow").to_string();
+    glsl = RE_LERP.replace_all(&glsl, "hlsl_lerp").to_string();
+    glsl = RE_FRAC.replace_all(&glsl, "fract").to_string();
+    glsl = RE_ATAN2.replace_all(&glsl, "atan").to_string();
+    glsl = RE_DDX.replace_all(&glsl, "dFdx").to_string();
+    glsl = RE_DDY.replace_all(&glsl, "dFdy").to_string();
+    glsl = RE_POW.replace_all(&glsl, "hlsl_pow").to_string();
 
     // mul(a, b) -> ((a) * (b))
-    let re_mul = regex::Regex::new(r"\bmul\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)").unwrap();
-    glsl = re_mul.replace_all(&glsl, "(($1) * ($2))").to_string();
+    glsl = RE_MUL.replace_all(&glsl, "(($1) * ($2))").to_string();
 
-    let re_shaderbody = regex::Regex::new(r"\bshader_body\b").unwrap();
-    glsl = re_shaderbody.replace_all(&glsl, "void main()").to_string();
+    glsl = RE_SHADERBODY.replace_all(&glsl, "void main()").to_string();
 
     // Comment out local sampler declarations (which are invalid in GLSL/WGSL local scopes)
-    let re_samplers = regex::Regex::new(r"\b(sampler|sampler2D|sampler3D)\s+([a-zA-Z0-9_]+)\s*;").unwrap();
-    glsl = re_samplers.replace_all(&glsl, "// $1 $2;").to_string();
+    glsl = RE_SAMPLERS.replace_all(&glsl, "// $1 $2;").to_string();
 
-    // Promote texture/blur lookups to .xy when multiplied by vec2/float2
-    let re_tex_mul_vec2_r = regex::Regex::new(r"\b(GetPixel|GetBlur\d|tex2D)\s*\(\s*([^)]+)\s*\)\s*\*\s*(float2|vec2)\b").unwrap();
-    glsl = re_tex_mul_vec2_r.replace_all(&glsl, "$1($2).xy * $3").to_string();
+    // Promote texture/blur lookups to .xy when multiplied by float2/vec2
+    glsl = RE_TEX_MUL_VEC2_R.replace_all(&glsl, "$1($2).xy * $3").to_string();
 
     // Promote vector/scalar multiplications involving texture lookups on left
-    let re_tex_mul_vec2_l = regex::Regex::new(r"\b(float2|vec2)\b\s*(\([^)]+\))\s*\*\s*\b(GetPixel|GetBlur\d|tex2D)\s*\(\s*([^)]+)\s*\)").unwrap();
-    glsl = re_tex_mul_vec2_l.replace_all(&glsl, "$1$2 * $3($4).xy").to_string();
+    glsl = RE_TEX_MUL_VEC2_L.replace_all(&glsl, "$1$2 * $3($4).xy").to_string();
 
     // Emulate rand_frame scalar/vector promotion
-    let re_rand_frame = regex::Regex::new(r"\brand_frame\b([^.]|$)").unwrap();
-    glsl = re_rand_frame.replace_all(&glsl, "rand_frame.x${1}").to_string();
+    glsl = RE_RAND_FRAME.replace_all(&glsl, "rand_frame.x${1}").to_string();
 
     // Wrap assignments to mus in vec3(...) to promote float to vec3 (implicit promotion in HLSL)
-    let re_mus_assign = regex::Regex::new(r"\bmus\s*=\s*([^;]+);").unwrap();
-    glsl = re_mus_assign.replace_all(&glsl, "mus = vec3($1);").to_string();
+    glsl = RE_MUS_ASSIGN.replace_all(&glsl, "mus = vec3($1);").to_string();
 
     // Wrap assignments to base in vec3(...) to promote float to vec3
-    let re_base_assign = regex::Regex::new(r"\bbase\s*=\s*([^;]+);").unwrap();
-    glsl = re_base_assign.replace_all(&glsl, "base = vec3($1);").to_string();
+    glsl = RE_BASE_ASSIGN.replace_all(&glsl, "base = vec3($1);").to_string();
 
     // Wrap assignments to v in vec2(...) to promote float to vec2
-    let re_v_assign = regex::Regex::new(r"\bv\s*=\s*([^;]+);").unwrap();
-    glsl = re_v_assign.replace_all(&glsl, "v = vec2($1);").to_string();
+    glsl = RE_V_ASSIGN.replace_all(&glsl, "v = vec2($1);").to_string();
 
     // Convert ret = local_fragColor assignments to truncate to .xyz
-    let re_ret_local = regex::Regex::new(r"\bret\s*=\s*local_fragColor\s*;").unwrap();
-    glsl = re_ret_local.replace_all(&glsl, "ret = local_fragColor.xyz;").to_string();
+    glsl = RE_RET_LOCAL.replace_all(&glsl, "ret = local_fragColor.xyz;").to_string();
 
     // Translate parenthesized comma pairs/triplets like (q3, q3) to vec2/vec3
-    let re_comma_pair = regex::Regex::new(r"(?P<prefix>[^a-zA-Z0-9_]|^)\(\s*(?P<x>[a-zA-Z0-9_.-]+)\s*,\s*(?P<y>[a-zA-Z0-9_.-]+)\s*\)").unwrap();
-    glsl = re_comma_pair.replace_all(&glsl, "${prefix}vec2($x, $y)").to_string();
+    glsl = RE_COMMA_PAIR.replace_all(&glsl, "${prefix}vec2($x, $y)").to_string();
 
-    let re_comma_triple = regex::Regex::new(r"(?P<prefix>[^a-zA-Z0-9_]|^)\(\s*(?P<x>[a-zA-Z0-9_.-]+)\s*,\s*(?P<y>[a-zA-Z0-9_.-]+)\s*,\s*(?P<z>[a-zA-Z0-9_.-]+)\s*\)").unwrap();
-    glsl = re_comma_triple.replace_all(&glsl, "${prefix}vec3($x, $y, $z)").to_string();
+    glsl = RE_COMMA_TRIPLE.replace_all(&glsl, "${prefix}vec3($x, $y, $z)").to_string();
 
     glsl = apply_implicit_truncation(&glsl);
 
@@ -755,9 +885,6 @@ fn apply_implicit_truncation(glsl: &str) -> String {
         parts.push(&glsl[last..]);
     }
 
-    let re_lookup = regex::Regex::new(r"\b(GetBlur\d|GetPixel|tex2D)\s*(\((?:[^()]+|\([^()]*\))*\))").unwrap();
-    let re_var = regex::Regex::new(r"\b(uv|uv_orig|d_uv|uv2|my_uv)\b").unwrap();
-
     for part in parts {
         if part.trim().is_empty() {
             result.push_str(part);
@@ -772,7 +899,7 @@ fn apply_implicit_truncation(glsl: &str) -> String {
         }
         
         let mut lookups = Vec::new();
-        for cap in re_lookup.captures_iter(part) {
+        for cap in RE_LOOKUP.captures_iter(part) {
             let full_match = cap.get(0).unwrap();
             let paren_match = cap.get(2).unwrap();
             lookups.push(LookupCall {
@@ -788,7 +915,7 @@ fn apply_implicit_truncation(glsl: &str) -> String {
             continue;
         }
 
-        let var_indices: Vec<usize> = re_var.find_iter(part).map(|m| m.start()).collect();
+        let var_indices: Vec<usize> = RE_VAR_LOOKUP.find_iter(part).map(|m| m.start()).collect();
         let mut part_string = part.to_string();
 
         lookups.sort_by_key(|l| l.start);

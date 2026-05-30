@@ -1,7 +1,19 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 static G_MEGABUF: OnceLock<Mutex<HashMap<usize, f64>>> = OnceLock::new();
+
+// ── Static regexes (compiled once per process lifetime) ──
+
+static RE_HEX: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?i)\$x([0-9a-f]+)")
+        .expect("RE_HEX: valid hex buffer reference pattern")
+});
+
+static RE_CHAR: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"\$'([^'])'")
+        .expect("RE_CHAR: valid char literal pattern")
+});
 
 pub fn get_gmegabuf() -> &'static Mutex<HashMap<usize, f64>> {
     G_MEGABUF.get_or_init(|| Mutex::new(HashMap::new()))
@@ -85,8 +97,7 @@ pub fn find_base_start(s: &str, bracket_idx: usize) -> usize {
 pub fn rewrite_buffer_expressions(eq: &str) -> String {
     let mut s = eq.to_string();
 
-    let re_hex = regex::Regex::new(r"(?i)\$x([0-9a-f]+)").unwrap();
-    s = re_hex.replace_all(&s, |caps: &regex::Captures| {
+    s = RE_HEX.replace_all(&s, |caps: &regex::Captures| {
         let hex_str = &caps[1];
         if let Ok(val) = u64::from_str_radix(hex_str, 16) {
             format!("{}.0", val)
@@ -95,8 +106,7 @@ pub fn rewrite_buffer_expressions(eq: &str) -> String {
         }
     }).to_string();
 
-    let re_char = regex::Regex::new(r"\$'([^'])'").unwrap();
-    s = re_char.replace_all(&s, |caps: &regex::Captures| {
+    s = RE_CHAR.replace_all(&s, |caps: &regex::Captures| {
         let c_str = &caps[1];
         if let Some(c) = c_str.chars().next() {
             format!("{}.0", c as u32)

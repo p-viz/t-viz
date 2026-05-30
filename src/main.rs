@@ -717,14 +717,43 @@ fn main() {
                 // Read samples from the dedicated FFT snapshot buffer (updated by
                 // the decode thread each cycle — never shares a buffer with cpal)
                 let fft_buf = engine.player_fft_buffer();
-                let mut samples = vec![0.0f32; FFT_SIZE];
 
-                {
-                    let buf = fft_buf.lock().unwrap_or_else(|e| e.into_inner());
-                    let to_copy = buf.len().min(samples.len());
-                    let start_idx = buf.len().saturating_sub(to_copy);
-                    samples[..to_copy].copy_from_slice(&buf[start_idx..start_idx + to_copy]);
-                }
+                // Single lock — captures consistent snapshot of FFT buffer
+                // Replaces triple-lock pattern: samples copy, waveform copy, RMS computation
+                let (samples, waveform, rms_l, rms_r) = {
+                    let guard = fft_buf.lock().unwrap_or_else(|e| e.into_inner());
+
+                    // 1. Copy samples for FFT processing
+                    let to_copy = guard.len().min(FFT_SIZE);
+                    let start_idx = guard.len().saturating_sub(to_copy);
+                    let mut samples = vec![0.0f32; FFT_SIZE];
+                    samples[..to_copy].copy_from_slice(&guard[start_idx..start_idx + to_copy]);
+
+                    // 2. Copy waveform data
+                    let mut waveform = [0.0f32; 512];
+                    let wc = guard.len().min(512);
+                    let ws = guard.len().saturating_sub(wc);
+                    waveform[..wc].copy_from_slice(&guard[ws..ws + wc]);
+
+                    // 3. Compute RMS
+                    let sample_len = guard.len();
+                    let (rms_l, rms_r) = if sample_len >= 2 {
+                        let count = sample_len / 2;
+                        let mut sum_l = 0.0f32;
+                        let mut sum_r = 0.0f32;
+                        for i in 0..count {
+                            sum_l += guard[i * 2] * guard[i * 2];
+                            sum_r += guard[i * 2 + 1] * guard[i * 2 + 1];
+                        }
+                        ((sum_l / count as f32).sqrt(), (sum_r / count as f32).sqrt())
+                    } else {
+                        let sum: f32 = guard.iter().map(|s| s * s).sum();
+                        let rms = if sample_len > 0 { (sum / sample_len as f32).sqrt() } else { 0.0 };
+                        (rms, rms)
+                    };
+
+                    (samples, waveform, rms_l, rms_r)
+                }; // guard dropped here — buffer is unlocked
 
                 // Run FFT on the samples
                 let spectrum = fft_processor.process(&samples);
@@ -743,32 +772,6 @@ fn main() {
                     0.9995,     // Rolling max decay per frame
                     cli.gain,
                 );
-
-                let waveform: [f32; 512] = {
-                    let buf = &fft_buf.lock().unwrap_or_else(|e| e.into_inner());
-                    let mut wave = [0.0f32; 512];
-                    let to_copy = buf.len().min(512);
-                    let start_idx = buf.len().saturating_sub(to_copy);
-                    wave[..to_copy].copy_from_slice(&buf[start_idx..start_idx + to_copy]);
-                    wave
-                };
-
-                let fft_samples = &fft_buf.lock().unwrap_or_else(|e| e.into_inner());
-                let sample_len = fft_samples.len();
-                let (rms_l, rms_r) = if sample_len >= 2 {
-                    let mut sum_l: f32 = 0.0;
-                    let mut sum_r: f32 = 0.0;
-                    let count = sample_len / 2;
-                    for i in 0..count {
-                        sum_l += fft_samples[i * 2] * fft_samples[i * 2];
-                        sum_r += fft_samples[i * 2 + 1] * fft_samples[i * 2 + 1];
-                    }
-                    ((sum_l / count as f32).sqrt(), (sum_r / count as f32).sqrt())
-                } else {
-                    let sum: f32 = fft_samples.iter().map(|s| s * s).sum();
-                    let rms = if sample_len > 0 { (sum / sample_len as f32).sqrt() } else { 0.0 };
-                    (rms, rms)
-                };
 
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

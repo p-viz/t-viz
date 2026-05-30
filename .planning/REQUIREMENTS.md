@@ -39,9 +39,9 @@
 
 ### Built-in Effects Cleanup (DEBT-10)
 
-- [ ] **BLTN-01**: Apply debt fixes to Equaliser Bars effect (unwrap→?, no behavior change)
-- [ ] **BLTN-02**: Apply debt fixes to Spectrogram effect (unwrap→?, no behavior change)
-- [ ] **BLTN-03**: Apply debt fixes to Glitch effect (unwrap→?, no behavior change)
+- [x] **BLTN-01**: Apply debt fixes to Equaliser Bars effect (unwrap→?, no behavior change)
+- [x] **BLTN-02**: Apply debt fixes to Spectrogram effect (unwrap→?, no behavior change)
+- [x] **BLTN-03**: Apply debt fixes to Glitch effect (unwrap→?, no behavior change)
 
 ### Multi-Pass Features (FEAT-01, FEAT-02)
 
@@ -96,9 +96,9 @@
 | TEST-01 | Phase 4 | Pending |
 | TEST-02 | Phase 4 | Pending |
 | TEST-03 | Phase 4 | Pending |
-| BLTN-01 | Phase 4 | Pending |
-| BLTN-02 | Phase 4 | Pending |
-| BLTN-03 | Phase 4 | Pending |
+| BLTN-01 | Phase 4 | Complete |
+| BLTN-02 | Phase 4 | Complete |
+| BLTN-03 | Phase 4 | Complete |
 | FEAT-01 | Phase 5 | Pending |
 | FEAT-02 | Phase 5 | Pending |
 | DOCS-01 | Phase 6 | Pending |

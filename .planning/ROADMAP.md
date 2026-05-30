@@ -124,7 +124,7 @@ Plans:
 
 Plans:
 **Wave 1**
-- [ ] 04-01-PLAN.md — Player poison recovery (4 lock().unwrap() → poison recovery) + BLTN-01/02/03 verification
+- [x] 04-01-PLAN.md — Player poison recovery (4 lock().unwrap() → poison recovery) + BLTN-01/02/03 verification
 - [ ] 04-02-PLAN.md — SeekTarget unit tests + AudioLoader format detection tests (synthetic WAV)
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 04-03-PLAN.md — AudioPlayer resampler init, construction, and play-behavior tests

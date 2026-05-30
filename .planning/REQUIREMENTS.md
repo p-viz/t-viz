@@ -7,28 +7,28 @@
 
 ### Error Handling & Safety (DEBT-01, DEBT-02)
 
-- [ ] **SAFE-01**: Replace unwrap() with ? propagation in main.rs (all 18+ instances)
-- [ ] **SAFE-02**: Replace unwrap() with ? propagation in gpu.rs (all 6+ instances)
-- [ ] **SAFE-03**: Replace unwrap() with ? propagation in hot_reload.rs (all 5+ instances)
-- [ ] **SAFE-04**: Fix mutex lock().unwrap() patterns with poison recovery across all modules
-- [ ] **SAFE-05**: Add catch_unwind guard outside main loop for terminal cleanup on panic
-- [ ] **SAFE-06**: Deferred unwrap() audit for non-critical modules (dynamic_effect, vis, audio, shaders)
+- [x] **SAFE-01**: Replace unwrap() with ? propagation in main.rs (all 18+ instances)
+- [x] **SAFE-02**: Replace unwrap() with ? propagation in gpu.rs (all 6+ instances)
+- [x] **SAFE-03**: Replace unwrap() with ? propagation in hot_reload.rs (all 5+ instances)
+- [x] **SAFE-04**: Fix mutex lock().unwrap() patterns with poison recovery across all modules
+- [x] **SAFE-05**: Add catch_unwind guard outside main loop for terminal cleanup on panic
+- [x] **SAFE-06**: Deferred unwrap() audit for non-critical modules (dynamic_effect, vis, audio, shaders)
 
 ### Monolithic File Splitting (DEBT-03)
 
 - [x] **SPLT-01**: Split main.rs (~1084 lines) — extract main loop into dedicated orchestrator module
-- [ ] **SPLT-02**: Split dynamic_effect.rs (~1231 lines) — extract pipeline creation, bind group helpers
-- [ ] **SPLT-03**: Split math_engine.rs (~1702 lines) — extract into per-pass evaluator modules
+- [x] **SPLT-02**: Split dynamic_effect.rs (~1231 lines) — extract pipeline creation, bind group helpers
+- [x] **SPLT-03**: Split math_engine.rs (~1702 lines) — extract into per-pass evaluator modules
 
 ### Build & Configuration (DEBT-04, DEBT-08, DEBT-09, DEBT-11)
 
-- [ ] **CFG-01**: Fix build.rs parent-path chain fragility — use CARGO_MANIFEST_DIR
+- [x] **CFG-01**: Fix build.rs parent-path chain fragility — use CARGO_MANIFEST_DIR
 - [x] **CFG-02**: Fix 60fps frame limiter to respect --refresh-rate CLI arg
-- [ ] **CFG-03**: Align all code/docs to canonical name "t-viz"
+- [x] **CFG-03**: Align all code/docs to canonical name "t-viz"
 
 ### Performance & Correctness (DEBT-05, DEBT-06)
 
-- [ ] **PERF-01**: Move regex compilation to OnceLock/LazyLock statics in milkdrop.rs, transpile.rs, isf.rs, shadertoy.rs
+- [x] **PERF-01**: Move regex compilation to OnceLock/LazyLock statics in milkdrop.rs, transpile.rs, isf.rs, shadertoy.rs
 - [x] **PERF-02**: Fix redundant FFT buffer triple-locking — lock once per frame
 
 ### Testing (DEBT-07)
@@ -79,20 +79,20 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SAFE-01 | Phase 1 | Pending |
-| SAFE-02 | Phase 1 | Pending |
-| SAFE-03 | Phase 1 | Pending |
-| SAFE-04 | Phase 1 | Pending |
-| SAFE-05 | Phase 1 | Pending |
-| SAFE-06 | Phase 3 | Pending |
+| SAFE-01 | Phase 1 | Complete |
+| SAFE-02 | Phase 1 | Complete |
+| SAFE-03 | Phase 1 | Complete |
+| SAFE-04 | Phase 1 | Complete |
+| SAFE-05 | Phase 1 | Complete |
+| SAFE-06 | Phase 3 | Complete |
 | SPLT-01 | Phase 2 | Complete |
-| SPLT-02 | Phase 2 | Pending |
-| SPLT-03 | Phase 2 | Pending |
-| CFG-01 | Phase 1 | Pending |
-| CFG-02 | Phase 3 | Pending |
-| CFG-03 | Phase 3 | Pending |
-| PERF-01 | Phase 3 | Pending |
-| PERF-02 | Phase 3 | Pending |
+| SPLT-02 | Phase 2 | Complete |
+| SPLT-03 | Phase 2 | Complete |
+| CFG-01 | Phase 1 | Complete |
+| CFG-02 | Phase 3 | Complete |
+| CFG-03 | Phase 3 | Complete |
+| PERF-01 | Phase 3 | Complete |
+| PERF-02 | Phase 3 | Complete |
 | TEST-01 | Phase 4 | Pending |
 | TEST-02 | Phase 4 | Pending |
 | TEST-03 | Phase 4 | Pending |
@@ -112,4 +112,4 @@
 
 ---
 *Requirements defined: 2026-05-29*
-*Last updated: 2026-05-29 after initial definition*
+*Last updated: 2026-05-30 — Phases 1-3 requirements marked complete*

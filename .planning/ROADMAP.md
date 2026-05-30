@@ -20,8 +20,10 @@ This project uses MVP-mode phases — each phase delivers a complete vertical sl
 ## Phases
 
 - [x] **Phase 1: Critical Safety & Build Fix** — Replace unwrap() with ? in critical paths, fix mutex poisoning, add panic guard, fix build.rs (completed 2026-05-30)
-- [ ] **Phase 2: Big File Splitting** — Split main.rs, dynamic_effect.rs, math_engine.rs into focused modules
-- [ ] **Phase 3: Performance & Name Alignment** — Regex OnceLock caching, FFT lock once, frame limiter respects --refresh-rate, name alignment, deferred unwrap audit
+- [x] **Phase 2: Big File Splitting** — Split main.rs, dynamic_effect.rs, math_engine.rs into focused modules
+ (completed 2026-05-30)
+- [x] **Phase 3: Performance & Name Alignment** — Regex OnceLock caching, FFT lock once, frame limiter respects --refresh-rate, name alignment, deferred unwrap audit
+ (completed 2026-05-30)
 - [ ] **Phase 4: Audio Tests & Built-in Cleanup** — Unit tests for audio core + debt fixes to Equaliser/Spectrogram/Glitch
 - [ ] **Phase 5: Multi-Pass Features** — ShaderToy JSON Buffers A-D + ISF multi-pass via MilkDrop pipeline
 - [ ] **Phase 6: Documentation** — Update README, DEVELOPMENT.md, COMPATIBILITY.md
@@ -101,7 +103,7 @@ Plans:
 - [x] 03-02-PLAN.md — FFT single-lock + frame limiter respects --refresh-rate (PERF-02, CFG-02)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 03-03-PLAN.md — Unwrap audit in vis/*, audio/*, shaders/* + name alignment (SAFE-06, CFG-03)
+- [x] 03-03-PLAN.md — Unwrap audit in vis/*, audio/*, shaders/* + name alignment (SAFE-06, CFG-03)
 
 ### Phase 4: Audio Tests & Built-in Cleanup
 
@@ -159,7 +161,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 1. Critical Safety & Build Fix | 2/2 | Complete | 2026-05-30 |
 | 2. Big File Splitting | 3/3 | Complete | 2026-05-30 |
-| 3. Performance & Name Alignment | 2/3 | Executing | - |
+| 3. Performance & Name Alignment | 3/3 | Complete | 2026-05-30 |
 | 4. Audio Tests & Built-in Cleanup | 0/0 | Not started | - |
 | 5. Multi-Pass Features | 0/0 | Not started | - |
 | 6. Documentation | 0/0 | Not started | - |

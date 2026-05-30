@@ -33,7 +33,7 @@
 
 ### Testing (DEBT-07)
 
-- [ ] **TEST-01**: Add unit tests for audio engine core (player decode loop, resampler init)
+- [x] **TEST-01**: Add unit tests for audio engine core (player decode loop, resampler init)
 - [x] **TEST-02**: Add unit tests for AudioLoader (file probe, format detection)
 - [x] **TEST-03**: Add unit tests for SeekTarget logic
 
@@ -93,7 +93,7 @@
 | CFG-03 | Phase 3 | Complete |
 | PERF-01 | Phase 3 | Complete |
 | PERF-02 | Phase 3 | Complete |
-| TEST-01 | Phase 4 | Pending |
+| TEST-01 | Phase 4 | Complete |
 | TEST-02 | Phase 4 | Complete |
 | TEST-03 | Phase 4 | Complete |
 | BLTN-01 | Phase 4 | Complete |

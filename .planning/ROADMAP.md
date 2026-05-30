@@ -24,7 +24,7 @@ This project uses MVP-mode phases — each phase delivers a complete vertical sl
  (completed 2026-05-30)
 - [x] **Phase 3: Performance & Name Alignment** — Regex OnceLock caching, FFT lock once, frame limiter respects --refresh-rate, name alignment, deferred unwrap audit
  (completed 2026-05-30)
-- [ ] **Phase 4: Audio Tests & Built-in Cleanup** — Unit tests for audio core + debt fixes to Equaliser/Spectrogram/Glitch
+- [x] **Phase 4: Audio Tests & Built-in Cleanup** — Unit tests for audio core + debt fixes to Equaliser/Spectrogram/Glitch (completed 2026-05-30)
 - [ ] **Phase 5: Multi-Pass Features** — ShaderToy JSON Buffers A-D + ISF multi-pass via MilkDrop pipeline
 - [ ] **Phase 6: Documentation** — Update README, DEVELOPMENT.md, COMPATIBILITY.md
 
@@ -127,7 +127,7 @@ Plans:
 - [x] 04-01-PLAN.md — Player poison recovery (4 lock().unwrap() → poison recovery) + BLTN-01/02/03 verification
 - [x] 04-02-PLAN.md — SeekTarget unit tests + AudioLoader format detection tests (synthetic WAV)
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 04-03-PLAN.md — AudioPlayer resampler init, construction, and play-behavior tests
+- [x] 04-03-PLAN.md — AudioPlayer resampler init, construction, and play-behavior tests
 
 ### Phase 5: Multi-Pass Features
 

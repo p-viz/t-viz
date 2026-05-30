@@ -177,7 +177,14 @@ Plans:
   4. All code references, CLI usage examples, and paths in docs match the actual codebase
 
 **Risks**: Docs may drift again if future changes aren't documented; low risk for final pass
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+
+- [x] 06-01-PLAN.md — README.md update (DOCS-01): fix typos, update effect count, add CLI reference, document multi-pass
+- [x] 06-02-PLAN.md — DEVELOPMENT.md update (DOCS-02): update project structure, add preset formats, document --dev-mode
+- [x] 06-03-PLAN.md — COMPATIBILITY.md update (DOCS-03): rewrite ShaderToy JSON multi-pass section, add Phase 5 notes
 
 ## Progress
 
@@ -188,4 +195,4 @@ Plans:
 | 3. Performance & Name Alignment | 3/3 | Complete | 2026-05-30 |
 | 4. Audio Tests & Built-in Cleanup | 3/3 | Complete | 2026-05-30 |
 | 5. Multi-Pass Features | 5/5 | Complete | 2026-05-30 |
-| 6. Documentation | 0/0 | Not started | - |
+| 6. Documentation | 3/3 | Complete | 2026-05-30 |

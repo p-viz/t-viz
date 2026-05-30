@@ -888,8 +888,8 @@ fn main() {
                 }
             }
 
-            // Frame rate limiting (target 60fps = 16666 microseconds per frame)
-            let target_frame_time = std::time::Duration::from_micros(16666);
+            // Frame rate limiting (target user-configured FPS)
+            let target_frame_time = std::time::Duration::from_micros(1_000_000 / refresh_rate as u64);
             let elapsed = now.elapsed();
             if elapsed < target_frame_time {
                 std::thread::sleep(target_frame_time - elapsed);

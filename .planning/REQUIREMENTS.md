@@ -32,17 +32,17 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PLAY-01 | Phase 1 | Pending |
-| PLAY-02 | Phase 1 | Pending |
-| PLAY-03 | Phase 1 | Pending |
-| SEEK-01 | Phase 2 | Pending |
-| NAV-01 | Phase 3 | Pending |
-| NAV-02 | Phase 3 | Pending |
+| PLAY-01 | Phase 7 | Pending |
+| PLAY-02 | Phase 7 | Pending |
+| PLAY-03 | Phase 7 | Pending |
+| SEEK-01 | Phase 8 | Pending |
+| NAV-01 | Phase 9 | Pending |
+| NAV-02 | Phase 9 | Pending |
 
 **Coverage:**
 - v0.81 requirements: 6 total
-- Mapped to phases: 0
-- Unmapped: 6 ⚠️
+- Mapped to phases: 6
+- Unmapped: 0 ✅
 
 ---
 *Requirements defined: 2026-05-31*

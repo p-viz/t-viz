@@ -1,74 +1,26 @@
----
-gsd_state_version: 1.0
-milestone: v0.81
-milestone_name: Bug Fixes
-status: planning
-last_updated: "2026-05-30T23:49:10.619Z"
-last_activity: 2026-05-30
-progress:
-  total_phases: 0
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
----
+# State: t-viz v0.81
 
-# Project State
+## Milestone Progress
 
-## Project Reference
+| Phase | Name | Requirements | Status |
+|-------|------|-------------|--------|
+| 7 | Playback End Handling | PLAY-01, PLAY-02, PLAY-03 | Pending |
+| 8 | Seek Time Alignment | SEEK-01 | Pending |
+| 9 | Navigation Fixes | NAV-01, NAV-02 | Pending |
 
-See: .planning/PROJECT.md (updated 2026-05-30)
+## Coverage
 
-**Core value:** Users see real-time GPU-accelerated audio visualization in their terminal from local audio files.
-**Current focus:** Planning next milestone
+- **Total requirements:** 6
+- **Mapped to phases:** 6
+- **Unmapped:** 0 ✅
 
-## Current Position
+## Phase Dependencies
 
-Phase: Not started (defining requirements)
-Plan: —
-Status: Defining requirements
-Last activity: 2026-05-30 — Milestone v0.81 started
-
-## Performance Metrics
-
-**Velocity:**
-
-- Total plans completed: 19
-- Total execution time: ~7 hours (single day)
-- Commits: 76
-
-**By Phase:**
-
-| Phase | Plans | Duration | Key Files |
-|-------|-------|----------|-----------|
-| 01-critical-safety-build-fix | 2 | ~25min | build.rs, gpu.rs, hot_reload.rs, main.rs |
-| 02-big-file-splitting | 3 | ~4h | main.rs, dynamic_effect.rs, math_engine.rs (16 new files) |
-| 03-performance-name-alignment | 3 | ~18min | 6 shader files, main.rs, 11 vis/audio/shader files |
-| 04-audio-tests-built-in-cleanup | 3 | ~23min | player.rs, seek.rs, loader.rs |
-| 05-multi-pass-features | 5 | ~72min | render_graph.rs, gpu.rs, dynamic_effect.rs, isf.rs, loader.rs |
-| 06-documentation | 3 | ~12min | README.md, DEVELOPMENT.md, COMPATIBILITY.md |
-
-**Recent Trend:**
-
-- All 19 plans completed in single day
-- Trend: efficient
-
-## Accumulated Context
-
-### Decisions
-
-Decisions are logged in PROJECT.md Key Decisions table.
-All v0.8 decisions have validated outcomes.
-
-### Blockers/Concerns
-
-None yet.
+- Phase 7 → Phase 8 (no hard dependency, sequential execution)
+- Phase 8 → Phase 9 (no hard dependency, sequential execution)
 
 ## Deferred Items
 
-| Category | Item | Status | Deferred At |
-|----------|------|--------|-------------|
-| feature | main.rs main loop extraction (SPLT-01 partial) | Adjusted | v0.8 close |
-| feature | PERF-03: Configurable preset cache size | Planned for v2 | v0.8 close |
-| feature | PERF-04: Async GPU readback with double-buffering | Planned for v2 | v0.8 close |
-| safety | SAFE-07: Full unwrap() audit of all remaining modules | Planned for v2 | v0.8 close |
+- Visual feedback when track ends — low priority, cosmetic
+- Resume playback from seek position in shader — out of scope for bug fix milestone
+- Previous track single-tap behavior change — current double-tap UX is intentional design

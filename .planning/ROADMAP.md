@@ -3,6 +3,7 @@
 ## Milestones
 
 - ✅ **v0.8 Debt Cleanup & Multi-Pass** — Phases 1-6 (shipped 2026-05-30)
+- 🚧 **v0.81 Bug Fixes** — Phases 7-9
 
 ## Phases
 
@@ -18,6 +19,15 @@
 
 </details>
 
+<details>
+<summary>🚧 v0.81 Bug Fixes (Phases 7-9)</summary>
+
+- [ ] Phase 7: Playback End Handling — PLAY-01, PLAY-02, PLAY-03
+- [ ] Phase 8: Seek Time Alignment — SEEK-01
+- [ ] Phase 9: Navigation Fixes — NAV-01, NAV-02
+
+</details>
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -28,3 +38,20 @@
 | 4. Audio Tests & Built-in Cleanup | v0.8 | 3/3 | Complete | 2026-05-30 |
 | 5. Multi-Pass Features | v0.8 | 5/5 | Complete | 2026-05-30 |
 | 6. Documentation | v0.8 | 3/3 | Complete | 2026-05-30 |
+| 7. Playback End Handling | v0.81 | 0/0 | Pending | — |
+| 8. Seek Time Alignment | v0.81 | 0/0 | Pending | — |
+| 9. Navigation Fixes | v0.81 | 0/0 | Pending | — |
+
+## Success Criteria
+
+### Phase 7 — Playback End Handling
+1. Single file playback stops at track end; clock halts; app enters Paused state when repeat is Off
+2. Repeat One mode reloads and restarts the single track without infinite reload loops
+3. Repeat All mode wraps to first track after last track ends
+
+### Phase 8 — Seek Time Alignment
+1. After seek, GPU shader elapsed time matches audio position (no visual discontinuity)
+
+### Phase 9 — Navigation Fixes
+1. `previous_track()` single-tap returns current track; double-tap goes to previous track
+2. At index 0, double-tap stays at index 0 (no wrap-around to last track)

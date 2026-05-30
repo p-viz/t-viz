@@ -216,7 +216,7 @@ impl GpuRenderer {
     }
 
     pub fn set_effect_registry(&mut self, registry: EffectRegistry) {
-        *self.effects.lock().unwrap() = Some(registry);
+        *self.effects.lock().unwrap_or_else(|e| e.into_inner()) = Some(registry);
     }
 
     pub fn set_engine_state(&mut self, state: Arc<Mutex<EngineState>>) {
@@ -244,7 +244,7 @@ impl GpuRenderer {
         self.readback_buffer = buffer;
         self.padded_bytes_per_row = padded;
 
-        if let Some(ref mut registry) = *self.effects.lock().unwrap() {
+        if let Some(ref mut registry) = *self.effects.lock().unwrap_or_else(|e| e.into_inner()) {
             registry.init_all(&self.device, &self.config);
         }
 
@@ -256,19 +256,19 @@ impl GpuRenderer {
     }
 
     pub fn effect_count(&self) -> usize {
-        self.effects.lock().unwrap().as_ref().map_or(0, |r| r.len())
+        self.effects.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |r| r.len())
     }
 
     pub fn active_effect_name(&self) -> String {
-        self.effects.lock().unwrap().as_ref().map_or(String::new(), |r| r.active_name().to_string())
+        self.effects.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(String::new(), |r| r.active_name().to_string())
     }
 
     pub fn active_effect_index(&self) -> usize {
-        self.effects.lock().unwrap().as_ref().map_or(0, |r| r.active_index())
+        self.effects.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |r| r.active_index())
     }
 
     pub fn activate_effect(&mut self, index: usize) {
-        if let Some(ref mut registry) = *self.effects.lock().unwrap() {
+        if let Some(ref mut registry) = *self.effects.lock().unwrap_or_else(|e| e.into_inner()) {
             registry.activate(index);
         }
     }

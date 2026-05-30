@@ -145,13 +145,19 @@ if (u_beat > 0) {
 
 ## Contributing Presets
 
-### Format Requirements
+### Supported Preset Formats
 
-1. Use `.glsl` extension
-2. Include `#version 300 es` or any version (automatically normalized)
-3. Define `void mainImage(out vec4 fragColor, in vec2 fragCoord)`
-4. Use standard GLSL math functions (`sin`, `cos`, `mix`, `step`, etc.)
-5. Reference audio variables via `u_bass`, `u_mid`, `u_treble`, etc.
+t-viz supports multiple preset formats:
+
+| Format | Extension | Description |
+|--------|-----------|-------------|
+| Native WGSL | `.wgsl` | Direct WGSL shader (no transpilation) |
+| ShaderToy GLSL | `.glsl`, `.frag` | ShaderToy-style GLSL transpiled to WGSL |
+| ShaderToy JSON | `.json` | Multi-pass ShaderToy export with Buffers A-D |
+| ISF | `.fs`, `.vs` | Interactive Shader Format with metadata |
+| MilkDrop | `.milk` | Legacy MilkDrop preset (HLSL→GLSL→WGSL) |
+
+Each format has specific requirements documented in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ### Naming Conventions
 

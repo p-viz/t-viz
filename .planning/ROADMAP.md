@@ -19,7 +19,7 @@ This project uses MVP-mode phases — each phase delivers a complete vertical sl
 
 ## Phases
 
-- [ ] **Phase 1: Critical Safety & Build Fix** — Replace unwrap() with ? in critical paths, fix mutex poisoning, add panic guard, fix build.rs
+- [x] **Phase 1: Critical Safety & Build Fix** — Replace unwrap() with ? in critical paths, fix mutex poisoning, add panic guard, fix build.rs (completed 2026-05-30)
 - [ ] **Phase 2: Big File Splitting** — Split main.rs, dynamic_effect.rs, math_engine.rs into focused modules
 - [ ] **Phase 3: Performance & Name Alignment** — Regex OnceLock caching, FFT lock once, frame limiter respects --refresh-rate, name alignment, deferred unwrap audit
 - [ ] **Phase 4: Audio Tests & Built-in Cleanup** — Unit tests for audio core + debt fixes to Equaliser/Spectrogram/Glitch
@@ -48,11 +48,11 @@ This project uses MVP-mode phases — each phase delivers a complete vertical sl
 Plans:
 **Wave 1**
 
-- [ ] 01-01-PLAN.md — Crash resilience: build.rs path determinism, gpu.rs poison recovery, hot_reload.rs last_err fix
+- [x] 01-01-PLAN.md — Crash resilience: build.rs path determinism, gpu.rs poison recovery, hot_reload.rs last_err fix
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 01-02-PLAN.md — Terminal safety: main.rs poison recovery, TerminalGuard RAII, catch_unwind guard
+- [x] 01-02-PLAN.md — Terminal safety: main.rs poison recovery, TerminalGuard RAII, catch_unwind guard
 
 ### Phase 2: Big File Splitting
 

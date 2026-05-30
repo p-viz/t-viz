@@ -47,6 +47,8 @@ t-viz/
 3. Watch the terminal — the effect updates within ~200ms (debounce delay)
 4. If the preset has issues, `[HOT-RELOAD ERROR]` appears in the info bar
 
+**Using --dev-mode:** Run `cargo run --release -- <audio> --dev-mode` to enable shader hot-reload debugging. In dev mode, failed shader compilations show detailed error information in the info bar and `shader-errors.log` is updated more frequently.
+
 ### Debugging Tips
 
 **Check the info bar:**
@@ -60,9 +62,9 @@ t-viz/
 ```
 
 **Use `tracing` output:**
-Set `RUST_LOG=info` for detailed shader loading messages:
+Set `RUST_LOG=info` for detailed shader loading messages. For verbose output including shader loading details, use `RUST_LOG=debug` with `--dev-mode`:
 ```bash
-RUST_LOG=info t-viz song.mp3
+RUST_LOG=debug cargo run --release -- <audio> --dev-mode
 ```
 
 Look for:

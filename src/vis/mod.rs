@@ -7,6 +7,7 @@ pub mod spectrogram;
 pub mod isf_uniform;
 pub mod bind_group;
 pub mod geom_pipelines;
+pub mod milkdrop_pipelines;
 
 pub use dynamic_effect::DynamicEffect;
 pub use effect_registry::EffectRegistry;
@@ -17,3 +18,4 @@ pub use effect_trait::RenderConfig;
 pub use isf_uniform::*;
 pub use bind_group::*;
 pub use geom_pipelines::GeometryPipelines;
+pub use milkdrop_pipelines::MilkDropPipelines;

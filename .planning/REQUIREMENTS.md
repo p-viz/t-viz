@@ -45,14 +45,14 @@
 
 ### Multi-Pass Features (FEAT-01, FEAT-02)
 
-- [ ] **FEAT-01**: Full multi-pass for ShaderToy JSON presets (Buffers A-D) using MilkDrop pipeline
-- [ ] **FEAT-02**: ISF multi-pass support using MilkDrop pipeline
+- [x] **FEAT-01**: Full multi-pass for ShaderToy JSON presets (Buffers A-D) using MilkDrop pipeline
+- [x] **FEAT-02**: ISF multi-pass support using MilkDrop pipeline
 
 ### Documentation (DOCS-01)
 
-- [ ] **DOCS-01**: Update README.md to reflect current feature set
-- [ ] **DOCS-02**: Update DEVELOPMENT.md to reflect current workflow and capabilities
-- [ ] **DOCS-03**: Update COMPATIBILITY.md to reflect current transpilation support
+- [x] **DOCS-01**: Update README.md to reflect current feature set
+- [x] **DOCS-02**: Update DEVELOPMENT.md to reflect current workflow and capabilities
+- [x] **DOCS-03**: Update COMPATIBILITY.md to reflect current transpilation support
 
 ## v2 Requirements
 
@@ -99,11 +99,11 @@
 | BLTN-01 | Phase 4 | Complete |
 | BLTN-02 | Phase 4 | Complete |
 | BLTN-03 | Phase 4 | Complete |
-| FEAT-01 | Phase 5 | Pending |
-| FEAT-02 | Phase 5 | Pending |
-| DOCS-01 | Phase 6 | Pending |
-| DOCS-02 | Phase 6 | Pending |
-| DOCS-03 | Phase 6 | Pending |
+| FEAT-01 | Phase 5 | Complete |
+| FEAT-02 | Phase 5 | Complete |
+| DOCS-01 | Phase 6 | Complete |
+| DOCS-02 | Phase 6 | Complete |
+| DOCS-03 | Phase 6 | Complete |
 
 **Coverage:**
 - v1 requirements: 27 total
@@ -112,4 +112,4 @@
 
 ---
 *Requirements defined: 2026-05-29*
-*Last updated: 2026-05-30 — Phases 1-3 requirements marked complete*
+*Last updated: 2026-05-30 — All v1 requirements complete*

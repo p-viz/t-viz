@@ -2,7 +2,7 @@
 
 ## What This Is
 
-GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, WAV, OGG) and renders real-time GPU shader effects in the terminal. Supports ShaderToy GLSL, ISF, and MilkDrop preset formats alongside built-in visualizations.
+GPU-accelerated terminal audio visualizer with multi-pass rendering. Plays local audio files (MP3, FLAC, WAV, OGG) and renders real-time GPU shader effects in the terminal. Supports 5 preset formats: native WGSL, ShaderToy GLSL, ShaderToy JSON (multi-pass Buffers A-D), ISF (multi-pass), and MilkDrop (.milk with 4-pass pipeline) alongside 3 built-in visualizations.
 
 ## Core Value
 
@@ -25,23 +25,24 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 - ✓ Crossfade between presets — existing
 - ✓ Audio texture binding for shader iChannels — existing
 - ✓ CLI argument parsing (gain, resolution, grid, preset, refresh-rate, etc.) — existing
+- ✓ Replace unwrap() with ? propagation / match throughout codebase — v0.8
+- ✓ Fix mutex poisoning patterns with poison recovery — v0.8
+- ✓ Moderate splitting of monolithic files (>500 lines each) — v0.8
+- ✓ Fix build.rs parent-path chain fragility — v0.8
+- ✓ Move regex compilation to OnceLock/LazyLock statics — v0.8
+- ✓ Fix redundant FFT buffer triple-locking per frame — v0.8
+- ✓ Add unit tests for audio engine/player/seek core logic — v0.8
+- ✓ Fix 60fps frame limiter to respect --refresh-rate CLI arg — v0.8
+- ✓ Fix terminal not restored on panic outside catch_unwind — v0.8
+- ✓ Clean up built-in effects (apply debt fixes, no behavior change) — v0.8
+- ✓ Align docs / code to canonical name "t-viz" — v0.8
+- ✓ Full multi-pass for ShaderToy JSON presets (Buffers A-D) — v0.8
+- ✓ ISF multi-pass support via RenderGraph pipeline — v0.8
+- ✓ Update README, DEVELOPMENT.md, COMPATIBILITY.md — v0.8
 
 ### Active
 
-- [ ] **DEBT-01**: Replace unwrap() with ? propagation / match throughout codebase
-- [ ] **DEBT-02**: Fix mutex poisoning patterns (lock().unwrap()) with poison recovery
-- [ ] **DEBT-03**: Moderate splitting of monolithic files (>500 lines each)
-- [ ] **DEBT-04**: Fix build.rs parent-path chain fragility
-- [ ] **DEBT-05**: Move regex compilation to OnceLock/LazyLock statics
-- [ ] **DEBT-06**: Fix redundant FFT buffer triple-locking per frame
-- [ ] **DEBT-07**: Add unit tests for audio engine/player/seek core logic
-- [ ] **DEBT-08**: Fix 60fps frame limiter to respect --refresh-rate CLI arg
-- [ ] **DEBT-09**: Fix terminal not restored on panic outside catch_unwind
-- [ ] **DEBT-10**: Clean up built-in effects (apply debt fixes, no behavior change)
-- [ ] **DEBT-11**: Align docs / code to canonical name "t-viz"
-- [ ] **FEAT-01**: Full multi-pass for ShaderToy JSON presets (Buffers A-D)
-- [ ] **FEAT-02**: ISF multi-pass support using MilkDrop pipeline
-- [ ] **DOCS-01**: Update README, DEVELOPMENT.md, COMPATIBILITY.md
+(No active requirements — next milestone to be defined via /gsd-new-milestone)
 
 ### Out of Scope
 
@@ -49,14 +50,17 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 - Async GPU readback — deferred, too complex for current milestone
 - Global gmegabuf isolation — deferred, low risk for local-only app
 - Render resolution auto-scaling — deferred, minor optimization
-- New built-in visual effects — scope is cleanup, not new features
+- New built-in visual effects — scope was cleanup, not new features
 - wgpu version upgrade — stay pinned to 22 for stability
+- main.rs main loop extraction — architectural debt, deferred from SPLT-01
 
 ## Context
 
-t-viz started as a GLSL-only ShaderToy viewer, then expanded to support MilkDrop .milk presets. The MilkDrop implementation added a multi-pass rendering pipeline, CPU-side math expression evaluator (MathEngine), and HLSL-to-GLSL translator. These additions happened rapidly, creating technical debt: excessive unwrap(), monolithic files, redundant regex compilation, mutex patterns without poison recovery, and untested audio core. Docs fell out of sync.
-
-The codebase is a single binary with ~7 modules (audio, config, controls, engine, fft, renderer, shaders, transport, vis). Architecture is main-loop orchestration with layered module decomposition.
+Shipped v0.8 with ~14,000 LOC Rust across 60 source files in 9 modules.
+Tech stack: Rust 2024, wgpu 22, naga 22, symphonia, cpal, rubato, rustfft, crossterm, clap.
+RenderGraph DAG-based multi-pass pipeline handles ShaderToy, ISF, and MilkDrop presets.
+56 static LazyLock<Regex> patterns for zero-recompilation shader transpilation.
+84 unit tests passing (including 13 audio core tests with synthetic WAV fixtures).
 
 ## Constraints
 
@@ -70,12 +74,19 @@ The codebase is a single binary with ~7 modules (audio, config, controls, engine
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Debt-first ordering | Stability and maintainability before feature expansion | — Pending |
-| Moderate file splitting | Extract obvious modules without over-engineering | — Pending |
-| All CONCERNS.md items in scope | Comprehensive cleanup pass | — Pending |
-| Docs last | Avoid rewriting docs that would change during refactors | — Pending |
-| Presets stay gitignored | Keep current behavior, no change | — Pending |
+| Debt-first ordering | Stability and maintainability before feature expansion | ✓ Good — no crashes during feature work |
+| Moderate file splitting | Extract obvious modules without over-engineering | ✓ Good — 16 new focused modules |
+| All CONCERNS.md items in scope | Comprehensive cleanup pass | ✓ Good — 27/27 requirements complete |
+| Docs last | Avoid rewriting docs that would change during refactors | ✓ Good — accurate final state |
+| Presets stay gitignored | Keep current behavior, no change | ✓ Good — no disruption |
+| LazyLock<Regex> statics | Compiled once per process lifetime | ✓ Good — eliminated regex recompilation |
+| Single MutexGuard scope for FFT | Lock once per frame, drop before GPU work | ✓ Good — reduced contention |
+| Configurable frame limiter | 1_000_000 / refresh_rate, clamped 10-60 | ✓ Good — user control over FPS |
+| RenderGraph for multi-pass | Unified DAG pipeline for all formats | ✓ Good — ShaderToy, ISF, MilkDrop unified |
+| expect() message convention | field_name: set in init() format | ✓ Good — immediate identification |
+| Mutex poison recovery pattern | .unwrap_or_else(\|e\| e.into_inner()) | ✓ Good — consistent across all modules |
+| main.rs not fully split | Main loop too coupled to extract safely | ⚠️ Revisit — still 902 lines |
 
 ---
 
-*Last updated: 2026-05-29 after initialization*
+*Last updated: 2026-05-30 after v0.8 milestone*

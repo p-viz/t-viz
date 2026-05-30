@@ -6,9 +6,11 @@ pub mod milkdrop;
 pub mod shadertoy;
 pub mod transpile;
 pub mod math_engine;
+pub mod milkdrop_rewriter;
 pub mod vertex_types;
 
 pub use isf::{IsfMetadata, IsfParam, IsfField, transpile_isf};
+pub use milkdrop_rewriter::*;
 pub use vertex_types::*;
 
 use std::path::PathBuf;

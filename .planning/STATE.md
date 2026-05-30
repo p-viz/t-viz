@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-stopped_at: Completed 02-02-PLAN.md
-last_updated: "2026-05-30T14:57:00.000Z"
+status: verifying
+stopped_at: Completed 02-03-PLAN.md
+last_updated: "2026-05-30T16:30:00.000Z"
 last_activity: 2026-05-30
 progress:
   total_phases: 6
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 5
-  completed_plans: 4
-  percent: 20
+  completed_plans: 5
+  percent: 33
 ---
 
 # Project State
@@ -27,10 +27,10 @@ See: .planning/PROJECT.md (updated 2026-05-29)
 
 Phase: 02 (big-file-splitting) — EXECUTING
 Plan: 3 of 3
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-05-30
 
-Progress: [██████░░░░] 67%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -54,6 +54,7 @@ Progress: [██████░░░░] 67%
 *Updated after each plan completion*
 | Phase 02-big-file-splitting P01 | 21min | 4 tasks | 8 files |
 | Phase 02-big-file-splitting P02 | 22min | 5 tasks | 6 files |
+| Phase 02-big-file-splitting P03 | 210min | 10 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -61,6 +62,10 @@ Progress: [██████░░░░] 67%
 
 Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
+
+- **Explicit-parameter pattern**: Extracted standalone functions take parameters they need rather than &self, enabling testability without MathEngine
+- **Re-exports in math_engine.rs**: Type re-exports kept for external consumers (dynamic_effect.rs, milkdrop_pipelines.rs, geom_pipelines.rs) to prevent import breakage
+- **No equation_parser dependency on rewrite_buffer_expressions**: Variable discovery happens in MathEngine::new(), not inside parse_equations()
 
 - **Roadmap structure**: 6 phases ordered debt-first (safety → splitting → perf → tests → features → docs)
 - **Phase 1 scope**: Critical-path unwrap cleanup (main.rs/gpu.rs/hot_reload) + mutex poison recovery + panic guard + build.rs fix — highest-risk items first
@@ -84,6 +89,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-05-30T14:57:00.000Z
-Stopped at: Completed 02-02-PLAN.md
+Last session: 2026-05-30T16:30:00.000Z
+Stopped at: Completed 02-03-PLAN.md
 Resume file: None

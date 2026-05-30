@@ -76,7 +76,7 @@ Plans:
 
 - [x] 02-01-PLAN.md — Split main.rs (~1102→~350 lines): extract audio scanning, CLI config, TerminalGuard, and main loop orchestration into focused modules
 - [x] 02-02-PLAN.md — Split dynamic_effect.rs (~1231→~660 lines): extract ISF uniforms, bind groups, geometry pipelines, MilkDrop multi-pass pipelines
-- [ ] 02-03-PLAN.md — Split math_engine.rs (~1702→~350 lines): extract rewriter, math context factory, equation parser, vertex types, warp mesh, custom shapes/waves, built-in waves
+- [x] 02-03-PLAN.md — Split math_engine.rs (~1702→~577 lines, 369 non-test): extract rewriter, math context factory, equation parser, vertex types, warp mesh, custom shapes/waves, built-in waves
 
 ### Phase 3: Performance & Name Alignment
 
@@ -150,7 +150,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Critical Safety & Build Fix | 2/2 | Complete | 2026-05-30 |
-| 2. Big File Splitting | 2/3 | In Progress | - |
+| 2. Big File Splitting | 3/3 | Complete | 2026-05-30 |
 | 3. Performance & Name Alignment | 0/0 | Not started | - |
 | 4. Audio Tests & Built-in Cleanup | 0/0 | Not started | - |
 | 5. Multi-Pass Features | 0/0 | Not started | - |

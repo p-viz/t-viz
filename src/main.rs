@@ -466,7 +466,7 @@ fn main() {
                     tracing::warn!("Skipping {}: incompatible shader", preset_path.display());
                     skipped_presets.push((name, "incompatible shader".to_string()));
                 }
-            } else if let Some(r) = gpu_renderer.effects.lock().unwrap().as_mut() {
+            } else if let Some(r) = gpu_renderer.effects.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 r.register_external(name, preset_path.clone(), format, diag);
             }
         } else {
@@ -492,7 +492,7 @@ fn main() {
                 }
                 continue;
             }
-            if let Some(r) = gpu_renderer.effects.lock().unwrap().as_mut() {
+            if let Some(r) = gpu_renderer.effects.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 r.register_external(name, path.clone(), format.clone(), diagnostic.clone());
             }
         }
@@ -900,7 +900,7 @@ fn main() {
                 let mut samples = vec![0.0f32; FFT_SIZE];
 
                 {
-                    let buf = fft_buf.lock().unwrap();
+                    let buf = fft_buf.lock().unwrap_or_else(|e| e.into_inner());
                     let to_copy = buf.len().min(samples.len());
                     let start_idx = buf.len().saturating_sub(to_copy);
                     samples[..to_copy].copy_from_slice(&buf[start_idx..start_idx + to_copy]);
@@ -925,7 +925,7 @@ fn main() {
                 );
 
                 let waveform: [f32; 512] = {
-                    let buf = &fft_buf.lock().unwrap();
+                    let buf = &fft_buf.lock().unwrap_or_else(|e| e.into_inner());
                     let mut wave = [0.0f32; 512];
                     let to_copy = buf.len().min(512);
                     let start_idx = buf.len().saturating_sub(to_copy);
@@ -933,7 +933,7 @@ fn main() {
                     wave
                 };
 
-                let fft_samples = &fft_buf.lock().unwrap();
+                let fft_samples = &fft_buf.lock().unwrap_or_else(|e| e.into_inner());
                 let sample_len = fft_samples.len();
                 let (rms_l, rms_r) = if sample_len >= 2 {
                     let mut sum_l: f32 = 0.0;

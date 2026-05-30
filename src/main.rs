@@ -211,6 +211,23 @@ fn duration_from_format(format: &AudioFormat) -> Option<Duration> {
     }
 }
 
+/// RAII guard for terminal state (raw mode + alternate screen).
+/// Restores the terminal on Drop — runs on normal exit, early return, and panic unwinding.
+struct TerminalGuard;
+
+impl TerminalGuard {
+    fn new() -> Result<Self, String> {
+        KeyboardInput::setup()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        KeyboardInput::cleanup();
+    }
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -230,12 +247,15 @@ fn main() {
         tracing::warn!("[warning] --shader-dir/--shader is deprecated, use --preset instead");
     }
 
-    // Setup terminal
+    // Setup terminal with RAII guard — cleanup always runs on Drop
     let mut keyboard = KeyboardInput::new();
-    if let Err(e) = KeyboardInput::setup() {
-        tracing::error!("Failed to setup terminal: {}", e);
-        return;
-    }
+    let _guard = match TerminalGuard::new() {
+        Ok(g) => g,
+        Err(e) => {
+            tracing::error!("Failed to setup terminal: {}", e);
+            return;
+        }
+    };
 
     // Initialize engine
     let mut engine = Engine::new();
@@ -1079,6 +1099,4 @@ fn main() {
         eprintln!("Application panicked: {:?}", err);
     }
 
-    // Cleanup: leave alternate screen and restore terminal
-    KeyboardInput::cleanup();
 }

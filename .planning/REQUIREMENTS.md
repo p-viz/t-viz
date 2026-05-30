@@ -34,8 +34,8 @@
 ### Testing (DEBT-07)
 
 - [ ] **TEST-01**: Add unit tests for audio engine core (player decode loop, resampler init)
-- [ ] **TEST-02**: Add unit tests for AudioLoader (file probe, format detection)
-- [ ] **TEST-03**: Add unit tests for SeekTarget logic
+- [x] **TEST-02**: Add unit tests for AudioLoader (file probe, format detection)
+- [x] **TEST-03**: Add unit tests for SeekTarget logic
 
 ### Built-in Effects Cleanup (DEBT-10)
 
@@ -94,8 +94,8 @@
 | PERF-01 | Phase 3 | Complete |
 | PERF-02 | Phase 3 | Complete |
 | TEST-01 | Phase 4 | Pending |
-| TEST-02 | Phase 4 | Pending |
-| TEST-03 | Phase 4 | Pending |
+| TEST-02 | Phase 4 | Complete |
+| TEST-03 | Phase 4 | Complete |
 | BLTN-01 | Phase 4 | Complete |
 | BLTN-02 | Phase 4 | Complete |
 | BLTN-03 | Phase 4 | Complete |

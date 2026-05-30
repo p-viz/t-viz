@@ -32,4 +32,41 @@ pub struct SeekTarget {
     pub position: Duration,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn test_seek_target_construction() {
+        let target = SeekTarget {
+            position: Duration::from_secs(30),
+        };
+        assert_eq!(target.position, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn test_seek_target_zero() {
+        let target = SeekTarget {
+            position: Duration::ZERO,
+        };
+        assert_eq!(target.position, Duration::ZERO);
+    }
+
+    #[test]
+    fn test_seek_target_large() {
+        let target = SeekTarget {
+            position: Duration::from_secs(999_999),
+        };
+        assert_eq!(target.position, Duration::from_secs(999_999));
+    }
+
+    #[test]
+    fn test_seek_target_millis() {
+        let target = SeekTarget {
+            position: Duration::from_millis(1500),
+        };
+        assert_eq!(target.position, Duration::from_secs_f64(1.5));
+    }
+}
 

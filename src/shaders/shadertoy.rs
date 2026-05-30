@@ -1,4 +1,5 @@
 use regex::Regex;
+use std::sync::LazyLock;
 
 use super::isf;
 use super::transpile::{preprocess_for_naga, postprocess_wgsl, WGSL_ICANAL_PREAMBLE};
@@ -24,9 +25,45 @@ pub struct ShaderToyMetadata {
     pub audio_channel: usize,
 }
 
+// ── Static regexes (compiled once per process lifetime) ──
+
+static RE_MAT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(mat[34])\s*\("#)
+        .expect("RE_MAT: valid matrix constructor pattern")
+});
+
+static RE_DECL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(ivec[234]|vec[234]|uvec[234])\s+(\w+)\b"#)
+        .expect("RE_DECL: valid vector type declaration pattern")
+});
+
+static RE_SWIZZLE_OP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b\w+\.(xy|xz|yz|xyz|rgb|xyzw|xz)\s*(\*=|\+=|-=|/=)"#)
+        .expect("RE_SWIZZLE_OP: valid swizzle operator assignment pattern")
+});
+
+static RE_VERSION_SHADERTOY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*#\s*version\s+\d+\s*(core|es|compatibility)\s*$")
+        .expect("RE_VERSION_SHADERTOY: valid GLSL version directive pattern")
+});
+
+static RE_UNIFORM_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"uniform\s+(std140|std430|packed|buffer)?\s*(\w+)\s*\{"#)
+        .expect("RE_UNIFORM_BLOCK: valid uniform block declaration pattern")
+});
+
+static RE_MAIN_IMAGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bmainImage\b")
+        .expect("RE_MAIN_IMAGE: valid mainImage function pattern")
+});
+
+static RE_ICHANNEL_DIGIT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\biChannel(\d)\b")
+        .expect("RE_ICHANNEL_DIGIT: valid iChannel reference pattern")
+});
+
 fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
-    let mat_re = Regex::new(r#"\b(mat[34])\s*\("#).unwrap();
-    for mat in mat_re.find_iter(glsl) {
+    for mat in RE_MAT.find_iter(glsl) {
         let start = mat.end();
         let mut depth = 0;
         let mut comma_found = false;
@@ -67,7 +104,6 @@ fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
 }
 
 fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
-    let decl_re = Regex::new(r#"\b(ivec[234]|vec[234]|uvec[234])\s+(\w+)\b"#).unwrap();
     let mut vec_vars = std::collections::HashSet::new();
     vec_vars.insert("gl_FragCoord".to_string());
     vec_vars.insert("fragCoord".to_string());
@@ -75,7 +111,7 @@ fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
     vec_vars.insert("pos".to_string());
     vec_vars.insert("coord".to_string());
     
-    for cap in decl_re.captures_iter(glsl_source) {
+    for cap in RE_DECL.captures_iter(glsl_source) {
         if let Some(var_name) = cap.get(2) {
             vec_vars.insert(var_name.as_str().to_string());
         }
@@ -149,8 +185,7 @@ pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagno
         return Err(diag);
     }
     if is_isf {
-        let re_swizzle_op = Regex::new(r#"\b\w+\.(xy|xz|yz|xyz|rgb|xyzw|xz)\s*(\*=|\+=|-=|/=)"#).unwrap();
-        if let Some(mat) = re_swizzle_op.find(glsl_source) {
+        if let Some(mat) = RE_SWIZZLE_OP.find(glsl_source) {
             return Err(Diagnostic {
                 feature: "Swizzle Operator Assignment".to_string(),
                 description: "In-place operator assignment to swizzles (e.g., p.xz *= rot) is not supported. Use explicit temporary assignments or scalar arithmetic instead.".to_string(),
@@ -169,8 +204,7 @@ pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagno
 /// If no version directive exists, returns the source unchanged
 /// (the caller's preamble injection will add one).
 pub fn normalize_version(glsl_source: &str) -> String {
-    let version_re = Regex::new(r"(?m)^\s*#\s*version\s+\d+\s*(core|es|compatibility)\s*$").unwrap();
-    version_re.replace(glsl_source, "#version 440 core").to_string()
+    RE_VERSION_SHADERTOY.replace(glsl_source, "#version 440 core").to_string()
 }
 
 /// Detect if the shader already has a uniform block declaration.
@@ -179,8 +213,7 @@ pub fn normalize_version(glsl_source: &str) -> String {
 /// Matches GLSL uniform block syntax including layout qualifiers
 /// (std140, std430, packed, buffer).
 pub fn detect_uniform_block(glsl_source: &str) -> Option<String> {
-    let block_re = Regex::new(r#"uniform\s+(std140|std430|packed|buffer)?\s*(\w+)\s*\{"#).unwrap();
-    block_re.captures(glsl_source).map(|c| c[2].to_string())
+    RE_UNIFORM_BLOCK.captures(glsl_source).map(|c| c[2].to_string())
 }
 
 /// Find the end of a uniform block declaration by counting braces.
@@ -204,8 +237,7 @@ fn find_uniform_block_end(glsl_source: &str, start: usize) -> Option<usize> {
 /// Find the span of a uniform block starting from the "uniform" keyword.
 /// Returns (start_of_uniform, end_after_brace) or None.
 fn find_uniform_block_span(glsl_source: &str) -> Option<(usize, usize)> {
-    let block_re = Regex::new(r#"uniform\s+(std140|std430|packed|buffer)?\s*(\w+)\s*\{"#).unwrap();
-    if let Some(cap) = block_re.captures(glsl_source) {
+    if let Some(cap) = RE_UNIFORM_BLOCK.captures(glsl_source) {
         let start = cap.get(0).unwrap().start();
         let after_brace = cap.get(0).unwrap().end();
         let end = find_uniform_block_end(glsl_source, after_brace)?;
@@ -257,8 +289,7 @@ pub fn inject_shadertoy_preamble(glsl_source: &str) -> String {
         normalized.to_string()
     };
 
-    let main_image_re = Regex::new(r"\bmainImage\b").unwrap();
-    let renamed = main_image_re.replace_all(&source_after_uniform, "shadertoy_main").to_string();
+    let renamed = RE_MAIN_IMAGE.replace_all(&source_after_uniform, "shadertoy_main").to_string();
 
     let wrapper = format!(
         "{}\n\nvoid main() {{\n    vec2 fragCoord = gl_FragCoord.xy;\n\
@@ -420,8 +451,7 @@ pub fn has_shadertoy_entry_point(glsl_source: &str) -> bool {
 /// Detect which iChannelN references exist in shader source.
 /// Returns a sorted Vec of unique channel indices (0-9) that are referenced.
 pub fn detect_ichannel_references(glsl_source: &str) -> Vec<usize> {
-    let re = regex::Regex::new(r"\biChannel(\d)\b").unwrap();
-    let mut channels: Vec<usize> = re
+    let mut channels: Vec<usize> = RE_ICHANNEL_DIGIT
         .captures_iter(glsl_source)
         .filter_map(|cap| cap[1].parse().ok())
         .filter(|&n| n <= 9)

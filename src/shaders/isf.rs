@@ -1,5 +1,6 @@
 use regex::Regex;
 use serde::Deserialize;
+use std::sync::LazyLock;
 
 use super::transpile::{
     glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga,
@@ -50,20 +51,45 @@ pub struct IsfMetadata {
     pub passes: Vec<IsfPass>,
 }
 
+// ── Static regexes (compiled once per process lifetime) ──
+
+static RE_SHADERDATA: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"/\*\*\s*SHADERDATA\s*\n?(.*?)\n?\s*\*/")
+        .expect("RE_SHADERDATA: valid SHADERDATA comment pattern")
+});
+
+static RE_ISF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)/\*[\s\n]*(\{.*?\})[\s\n]*\*/")
+        .expect("RE_ISF: valid ISF JSON block pattern")
+});
+
+static RE_UNIFORM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*uniform\s+(\w+)\s+(\w+)\s*;\s*")
+        .expect("RE_UNIFORM: valid uniform declaration pattern")
+});
+
+static RE_INPUTS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*(varying|in)\s+[^;]+;\s*\n?")
+        .expect("RE_INPUTS: valid varying/in declaration pattern")
+});
+
+static RE_MAIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)\bvoid\s+main\s*\(\s*[^)]*\)\s*\{")
+        .expect("RE_MAIN: valid void main function pattern")
+});
+
 /// Extract the SHADERDATA block or standard ISF metadata block from GLSL shader source.
 ///
 /// Returns the JSON content (trimmed) or None if no block is found.
 pub fn extract_isf_block(source: &str) -> Option<String> {
     // Try SHADERDATA format first (backwards compatibility)
-    let re_shaderdata = Regex::new(r"/\*\*\s*SHADERDATA\s*\n?(.*?)\n?\s*\*/").unwrap();
-    if let Some(caps) = re_shaderdata.captures(source) {
+    if let Some(caps) = RE_SHADERDATA.captures(source) {
         return Some(caps[1].trim().to_string());
     }
 
     // Try standard ISF format: /*{ ... }*/ or /* { ... } */
     // Using inline flag (?s) for dot_matches_new_line
-    let re_isf = Regex::new(r"(?s)/\*[\s\n]*(\{.*?\})[\s\n]*\*/").unwrap();
-    if let Some(caps) = re_isf.captures(source) {
+    if let Some(caps) = RE_ISF.captures(source) {
         return Some(caps[1].trim().to_string());
     }
 
@@ -291,10 +317,8 @@ pub fn transpile_isf(source: &str, metadata: &IsfMetadata) -> Result<String, Str
 
     // 3. Strip ISF metadata block from source (so Naga preprocessor doesn't get confused)
     let mut clean_source = expanded;
-    let re_isf = Regex::new(r"(?s)/\*[\s\n]*(\{.*?\})[\s\n]*\*/").unwrap();
-    clean_source = re_isf.replace(&clean_source, "").to_string();
-    let re_shaderdata = Regex::new(r"/\*\*\s*SHADERDATA\s*\n?(.*?)\n?\s*\*/").unwrap();
-    clean_source = re_shaderdata.replace(&clean_source, "").to_string();
+    clean_source = RE_ISF.replace(&clean_source, "").to_string();
+    clean_source = RE_SHADERDATA.replace(&clean_source, "").to_string();
 
     // Apply the replacements with word boundaries to map variables to iChannel variables
     for (old_name, new_name) in replacements {
@@ -305,8 +329,7 @@ pub fn transpile_isf(source: &str, metadata: &IsfMetadata) -> Result<String, Str
     // Strip standalone uniforms that don't have layout bindings
     // and replace them with standard global variable declarations.
     // This allows them to compile with Naga.
-    let re_uniform = Regex::new(r"(?m)^\s*uniform\s+(\w+)\s+(\w+)\s*;\s*").unwrap();
-    clean_source = re_uniform.replace_all(&clean_source, |caps: &regex::Captures| {
+    clean_source = RE_UNIFORM.replace_all(&clean_source, |caps: &regex::Captures| {
         let type_ = &caps[1];
         let name = &caps[2];
         let default_val = match type_ {
@@ -325,8 +348,7 @@ pub fn transpile_isf(source: &str, metadata: &IsfMetadata) -> Result<String, Str
     }).to_string();
 
     // 4. Strip input variable declarations (varying / in)
-    let re_inputs = Regex::new(r"(?m)^\s*(varying|in)\s+[^;]+;\s*\n?").unwrap();
-    clean_source = re_inputs.replace_all(&clean_source, "").to_string();
+    clean_source = RE_INPUTS.replace_all(&clean_source, "").to_string();
 
     // Extract and move non-constant global initializers to main()
     let (mut clean_source, assignments) = extract_and_move_global_initializers(&clean_source);
@@ -339,9 +361,8 @@ pub fn transpile_isf(source: &str, metadata: &IsfMetadata) -> Result<String, Str
         }
     }
 
-    let re_main = Regex::new(r"(?m)\bvoid\s+main\s*\(\s*[^)]*\)\s*\{").unwrap();
     let replacement = format!("void main() {{\n{}", assignments);
-    clean_source = re_main.replace(&clean_source, &replacement).to_string();
+    clean_source = RE_MAIN.replace(&clean_source, &replacement).to_string();
 
     // Ensure all control paths in non-void functions return a value
     clean_source = ensure_all_paths_return(&clean_source);

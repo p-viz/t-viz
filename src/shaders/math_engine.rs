@@ -1,6 +1,6 @@
 use evalexpr::*;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::shaders::equation_parser::parse_equations;
 use crate::shaders::math_context::{create_math_context, get_context_f64, get_args, val_to_f64};
@@ -12,6 +12,13 @@ use crate::shaders::custom_waves;
 use crate::shaders::warp_mesh;
 
 pub use crate::shaders::vertex_types::{WarpVertex, GeometryVertex, DynamicDrawCall};
+
+// ── Static regex (compiled once per process lifetime) ──
+
+static RE_VAR: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b")
+        .expect("RE_VAR: valid variable name pattern")
+});
 
 pub struct MathEngine {
     per_frame_ast: Vec<Node>,
@@ -130,7 +137,6 @@ impl MathEngine {
             }
         }
 
-        let re_var = regex::Regex::new(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b").unwrap();
         let mut found_vars = std::collections::HashSet::new();
 
         let all_eqs = per_frame_init_eqs.iter()
@@ -144,7 +150,7 @@ impl MathEngine {
 
         for eq in all_eqs {
             let eq_rewritten = rewrite_buffer_expressions(eq);
-            for cap in re_var.captures_iter(&eq_rewritten) {
+            for cap in RE_VAR.captures_iter(&eq_rewritten) {
                 let var_name = cap[0].to_lowercase();
                 let is_fn = matches!(
                     var_name.as_str(),

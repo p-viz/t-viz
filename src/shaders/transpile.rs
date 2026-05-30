@@ -2,6 +2,7 @@ use naga::front::glsl::{Frontend, Options};
 use naga::back::wgsl;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use regex::Regex;
+use std::sync::LazyLock;
 
 pub fn glsl_to_wgsl(glsl_source: &str) -> Result<String, String> {
     let mut frontend = Frontend::default();
@@ -50,6 +51,48 @@ pub const WGSL_ICANAL_PREAMBLE: &str = r#"// iChannel bindings (injected after G
 @group(0) @binding(23) var iChannelSampler9: sampler;
 
 "#;
+
+// ── Static regexes (compiled once per process lifetime) ──
+
+static RE_AMOD_SWIZZLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^([ \t]*)([^ \t=\n][^=\n]*)\s*=\s*amod\(([^,]+),([^,]+),([^,]+),\s*(\w+)\.(\w+)\)\s*;")
+        .expect("RE_AMOD_SWIZZLE: valid amod swizzle pattern")
+});
+
+static RE_FUNC_DEF_SAMPLER2D: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^[ \t]*\w+[ \t]+\w+[ \t]*\(([^)]*?sampler2D[^)]*?)\)")
+        .expect("RE_FUNC_DEF_SAMPLER2D: valid function def with sampler2D pattern")
+});
+
+static RE_CONST_INT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*const\s+int\s+(\w+)\s*=\s*(\d+)\s*;")
+        .expect("RE_CONST_INT: valid const int declaration pattern")
+});
+
+static RE_PRECISION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bprecision\s+\w+\s+\w+\s*;")
+        .expect("RE_PRECISION: valid precision statement pattern")
+});
+
+static RE_UNIFORM_SAMPLER_ICHANNEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*uniform\s+sampler2D\s+iChannel\d\s*;\s*\n?")
+        .expect("RE_UNIFORM_SAMPLER_ICHANNEL: valid uniform sampler2D iChannel pattern")
+});
+
+static RE_SAMPLER2D_DECL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"sampler2D\s+\w+;\s*\n?")
+        .expect("RE_SAMPLER2D_DECL: valid sampler2D declaration pattern")
+});
+
+static RE_ICHANNEL_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"layout\(binding\s*=\s*\d+\)\s+uniform\s+iChannelBlock\s*\{[^}]*\};\s*\n?")
+        .expect("RE_ICHANNEL_BLOCK: valid iChannelBlock uniform pattern")
+});
+
+static RE_ICHANNEL_REF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\biChannel(\d)\b")
+        .expect("RE_ICHANNEL_REF: valid iChannel reference pattern")
+});
 
 /// Parse GLSL and replace texture/textureLod calls on iChannels with helper calls.
 pub fn replace_texture_calls(source: &str) -> String {
@@ -182,22 +225,17 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
 }
 
 pub fn rewrite_amod_swizzle(glsl: &str) -> String {
-    let amod_swizzle_re = Regex::new(
-        r"(?m)^([ \t]*)([^ \t=\n][^=\n]*)\s*=\s*amod\(([^,]+),([^,]+),([^,]+),\s*(\w+)\.(\w+)\)\s*;"
-    ).unwrap();
-    
-    amod_swizzle_re.replace_all(glsl, "${1}float _tmp_amod = ${6}.${7};\n${1}${2} = amod(${3},${4},${5}, _tmp_amod);\n${1}${6}.${7} = _tmp_amod;").to_string()
+    RE_AMOD_SWIZZLE.replace_all(glsl, "${1}float _tmp_amod = ${6}.${7};\n${1}${2} = amod(${3},${4},${5}, _tmp_amod);\n${1}${6}.${7} = _tmp_amod;").to_string()
 }
 
 pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
     let mut result = glsl.to_string();
-    let func_def_re = Regex::new(r"(?m)^[ \t]*\w+[ \t]+\w+[ \t]*\(([^)]*?sampler2D[^)]*?)\)").unwrap();
     
     loop {
         let mut found = false;
         let glsl_clone = result.clone();
         
-        for cap in func_def_re.captures_iter(&glsl_clone) {
+        for cap in RE_FUNC_DEF_SAMPLER2D.captures_iter(&glsl_clone) {
             let full_args_span = cap.get(1).unwrap();
             let args_str = full_args_span.as_str();
             
@@ -287,27 +325,20 @@ pub fn preprocess_for_naga(glsl: &str) -> String {
     result = rewrite_amod_swizzle(&result);
 
     // Convert local const int variables to defines for array sizing compatibility
-    let const_int_re = Regex::new(r"(?m)^\s*const\s+int\s+(\w+)\s*=\s*(\d+)\s*;").unwrap();
-    result = const_int_re.replace_all(&result, "#define $1 $2").to_string();
+    result = RE_CONST_INT.replace_all(&result, "#define $1 $2").to_string();
 
     // Strip precision statements
-    let precision_re = Regex::new(r"\bprecision\s+\w+\s+\w+\s*;").unwrap();
-    result = precision_re.replace_all(&result, "").to_string();
+    result = RE_PRECISION.replace_all(&result, "").to_string();
 
     // Map old texture2D syntax to modern texture calls
     result = result.replace("texture2D", "texture");
 
     // Strip sampler2D declarations (standalone and in uniform blocks)
-    let re = regex::Regex::new(r"(?m)^\s*uniform\s+sampler2D\s+iChannel\d\s*;\s*\n?").unwrap();
-    result = re.replace_all(&result, "").to_string();
-    let re2 = regex::Regex::new(r"sampler2D\s+\w+;\s*\n?").unwrap();
-    result = re2.replace_all(&result, "").to_string();
+    result = RE_UNIFORM_SAMPLER_ICHANNEL.replace_all(&result, "").to_string();
+    result = RE_SAMPLER2D_DECL.replace_all(&result, "").to_string();
 
     // Strip uniform block containing sampler2D (iChannelBlock)
-    let block_re = regex::Regex::new(
-        r"layout\(binding\s*=\s*\d+\)\s+uniform\s+iChannelBlock\s*\{[^}]*\};\s*\n?",
-    ).unwrap();
-    result = block_re.replace_all(&result, "").to_string();
+    result = RE_ICHANNEL_BLOCK.replace_all(&result, "").to_string();
 
     // Parse and replace texture/textureLod calls
     result = replace_texture_calls(&result);
@@ -649,8 +680,7 @@ pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
 }
 
 pub fn detect_ichannel_references(glsl_source: &str) -> Vec<usize> {
-    let re = regex::Regex::new(r"\biChannel(\d)\b").unwrap();
-    let mut channels: Vec<usize> = re
+    let mut channels: Vec<usize> = RE_ICHANNEL_REF
         .captures_iter(glsl_source)
         .filter_map(|cap| cap[1].parse().ok())
         .filter(|&n| n <= 9)

@@ -81,6 +81,8 @@ We have first-class support for Interactive Shader Format (ISF) presets (`.fs` a
 - **Global Initializer Relocation:** Non-constant global variable declarations initialized with uniforms (e.g., `float TT = TIME * rate;` or `vec3 iResolution = vec3(RENDERSIZE, 1.0);`) are automatically split: they are declared globally but initialized dynamically at the start of `main()`, ensuring they are updated on each frame.
 - **Built-in Functions:** Automatic routing of `IMG_THIS_PIXEL`, `IMG_NORM_PIXEL`, and `IMG_PIXEL` macros.
 
+**Implementation Note:** ISF multi-pass support was fully implemented in Phase 5 via the RenderGraph pipeline. All PASSINDEX routing and target texture handling works correctly.
+
 ---
 
 ## Supported MilkDrop Preset (.milk) Features
@@ -101,6 +103,8 @@ We have built-in support for MilkDrop presets (`.milk` files), implementing a mu
   - Auto-binds the audio texture (`audio_texture` at binding slot 4, `audio_sampler` at binding slot 5).
   - Exposes `get_fft(pos)` and `get_fft_hz(freq)` utility functions to allow custom shaders to react directly to audio.
 - **Panic Protection**: Wrap effect initialization in `catch_unwind` to prevent driver or compiler errors in the preset shaders from crashing the application.
+
+**RenderGraph Integration (Phase 5):** The MilkDrop multi-pass pipeline was ported to the unified RenderGraph framework in Phase 5, ensuring consistent scheduling and resource management across all shader types.
 
 ---
 
@@ -182,9 +186,13 @@ When a `.glsl` file is modified while the application is running:
 
 ## ShaderToy JSON Format Support
 
-The visualizer supports ShaderToy's native JSON format exported from the ShaderToy API. This format encapsulates multiple render passes (e.g., `Image`, `Buffer A`, `Common`) and input texture/audio channel bindings.
+The visualizer supports ShaderToy's native JSON format exported from the ShaderToy API. This format encapsulates multiple render passes (e.g., `Image`, `Buffer A`, `Buffer B`, `Buffer C`, `Buffer D`, `Common`) and input texture/audio channel bindings.
 
-1. **Common Pass Consolidation**: The preprocessor automatically extracts any helper functions, macros, and global variables declared in the `"common"` pass and prepends them to the active `"image"` pass code prior to WGSL transpilation.
-2. **Audio-reactive bindings**: Inputs of type `music`, `musicstream`, or `mic` are dynamically detected and their audio channel is mapped to `iChannelN`.
-3. **Multipass Fallback (Robust Visuals)**: Since the terminal visualizer engine executes a single-pass rendering of the `"image"` pass (ignoring `"Buffer A-D"` passes), any multipass shader that samples a buffer texture (e.g., `iChannel0` pointing to `Buffer A`) would normally render a blank screen. To prevent this, the active audio texture view is bound to all 10 `iChannel` slots `0..9` by default. Any pass sampling those slots gets the audio texture, rendering a reactive waveform/spectrum visualization instead of black.
-4. **Registry Separation**: To prevent prefetch/cache collisions in the preset registry, any loaded `.json` preset has `(JSON)` appended to its name (e.g. `boringuna (JSON)`), allowing it to compile and cache independently from its `.glsl` companion.
+**Multi-Pass Rendering (Phase 5):** The RenderGraph pipeline fully supports ShaderToy multi-pass presets:
+
+1. **Buffer Passes A-D:** Each buffer is executed as a separate render pass in the correct dependency order. Feedback textures are allocated for buffers that sample their own output.
+2. **Common Pass:** Helper code from the "common" pass is automatically prepended to each pass that uses it.
+3. **Pass Ordering:** The renderer automatically determines correct execution order from input/output dependencies in the JSON.
+4. **Audio Binding:** Inputs of type `music`, `musicstream`, or `mic` are dynamically detected and mapped to the audio texture channel.
+
+**Preset Name Tagging:** To prevent cache collisions, loaded `.json` presets have `(JSON)` appended to their display name (e.g., `boringuna (JSON)`).

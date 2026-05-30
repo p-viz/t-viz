@@ -93,7 +93,15 @@ Plans:
   5. Non-critical modules (dynamic_effect, vis/*, audio/*, shaders/*) have unwrap() instances audited and resolved with ?/match
 
 **Risks**: OnceLock initialization order could introduce subtle bugs if statics are accessed before init; SAFE-06 audit may be broad — defer if too large
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 03-01-PLAN.md — Regex LazyLock caching across 6 shader files (PERF-01)
+- [ ] 03-02-PLAN.md — FFT single-lock + frame limiter respects --refresh-rate (PERF-02, CFG-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 03-03-PLAN.md — Unwrap audit in vis/*, audio/*, shaders/* + name alignment (SAFE-06, CFG-03)
 
 ### Phase 4: Audio Tests & Built-in Cleanup
 
@@ -151,7 +159,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 1. Critical Safety & Build Fix | 2/2 | Complete | 2026-05-30 |
 | 2. Big File Splitting | 3/3 | Complete | 2026-05-30 |
-| 3. Performance & Name Alignment | 0/0 | Not started | - |
+| 3. Performance & Name Alignment | 0/3 | In-planning | - |
 | 4. Audio Tests & Built-in Cleanup | 0/0 | Not started | - |
 | 5. Multi-Pass Features | 0/0 | Not started | - |
 | 6. Documentation | 0/0 | Not started | - |

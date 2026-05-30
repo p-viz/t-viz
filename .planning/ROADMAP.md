@@ -69,7 +69,14 @@ Plans:
   5. `cargo test` passes and the binary compiles without warnings
 
 **Risks**: Rust module visibility issues during extraction may require temporary `pub(crate)` adjustments; git blame history lost on moved code
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+
+- [x] 02-01-PLAN.md — Split main.rs (~1102→~350 lines): extract audio scanning, CLI config, TerminalGuard, and main loop orchestration into focused modules
+- [ ] 02-02-PLAN.md — Split dynamic_effect.rs (~1231→~450 lines): extract ISF uniforms, bind groups, geometry pipelines, MilkDrop multi-pass pipelines
+- [ ] 02-03-PLAN.md — Split math_engine.rs (~1702→~350 lines): extract rewriter, math context factory, equation parser, vertex types, warp mesh, custom shapes/waves, built-in waves
 
 ### Phase 3: Performance & Name Alignment
 
@@ -142,8 +149,8 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Critical Safety & Build Fix | 0/2 | Not started | - |
-| 2. Big File Splitting | 0/0 | Not started | - |
+| 1. Critical Safety & Build Fix | 0/2 | In Progress | - |
+| 2. Big File Splitting | 0/3 | Planned | - |
 | 3. Performance & Name Alignment | 0/0 | Not started | - |
 | 4. Audio Tests & Built-in Cleanup | 0/0 | Not started | - |
 | 5. Multi-Pass Features | 0/0 | Not started | - |

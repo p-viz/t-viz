@@ -16,7 +16,7 @@
 
 ### Monolithic File Splitting (DEBT-03)
 
-- [ ] **SPLT-01**: Split main.rs (~1084 lines) — extract main loop into dedicated orchestrator module
+- [x] **SPLT-01**: Split main.rs (~1084 lines) — extract main loop into dedicated orchestrator module
 - [ ] **SPLT-02**: Split dynamic_effect.rs (~1231 lines) — extract pipeline creation, bind group helpers
 - [ ] **SPLT-03**: Split math_engine.rs (~1702 lines) — extract into per-pass evaluator modules
 
@@ -85,7 +85,7 @@
 | SAFE-04 | Phase 1 | Pending |
 | SAFE-05 | Phase 1 | Pending |
 | SAFE-06 | Phase 3 | Pending |
-| SPLT-01 | Phase 2 | Pending |
+| SPLT-01 | Phase 2 | Complete |
 | SPLT-02 | Phase 2 | Pending |
 | SPLT-03 | Phase 2 | Pending |
 | CFG-01 | Phase 1 | Pending |

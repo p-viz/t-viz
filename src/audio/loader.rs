@@ -235,4 +235,110 @@ pub fn decode_packet_to_f32(
     Ok(sample_buf.samples().to_vec())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// Write a minimal valid PCM WAV file to the given path.
+    #[allow(unused)]
+    fn write_test_wav(path: &Path, sample_rate: u32, channels: u16) -> std::io::Result<()> {
+        let bits_per_sample: u16 = 16;
+        let num_samples: u32 = 8;
+        let data_size = num_samples * channels as u32 * (bits_per_sample as u32 / 8);
+        let file_size = 36 + data_size;
+
+        let mut buf = Vec::new();
+        // RIFF header
+        buf.extend_from_slice(b"RIFF");
+        buf.extend_from_slice(&(file_size).to_le_bytes());
+        buf.extend_from_slice(b"WAVE");
+        // fmt chunk
+        buf.extend_from_slice(b"fmt ");
+        buf.extend_from_slice(&16u32.to_le_bytes());
+        buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        buf.extend_from_slice(&channels.to_le_bytes());
+        buf.extend_from_slice(&sample_rate.to_le_bytes());
+        // byte_rate
+        buf.extend_from_slice(
+            &(sample_rate * channels as u32 * (bits_per_sample as u32 / 8)).to_le_bytes(),
+        );
+        // block_align
+        buf.extend_from_slice(&(channels * bits_per_sample / 8).to_le_bytes());
+        buf.extend_from_slice(&bits_per_sample.to_le_bytes());
+        // data chunk
+        buf.extend_from_slice(b"data");
+        buf.extend_from_slice(&data_size.to_le_bytes());
+        // 8 samples of silence (16-bit PCM = 0)
+        for _ in 0..num_samples {
+            buf.extend_from_slice(&0i16.to_le_bytes());
+        }
+        std::fs::write(path, &buf)
+    }
+
+    #[test]
+    fn test_loader_synthetic_wav_44100_mono() {
+        let dir = std::env::temp_dir().join(format!("t_viz_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("test_44100_mono.wav");
+
+        write_test_wav(&path, 44100, 1).expect("failed to write test WAV");
+
+        let loader = AudioLoader::new();
+        let result = loader.load(path.to_str().unwrap());
+        assert!(result.is_ok());
+
+        let (loaded, _meta) = result.unwrap();
+        assert_eq!(loaded.format.sample_rate, 44100);
+        assert_eq!(loaded.format.channels, 1);
+        assert!(loaded.format.total_samples > 0, "total_samples should be > 0");
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_loader_file_not_found() {
+        let loader = AudioLoader::new();
+        let result = loader.load("C:\\non_existent_file_xyz.wav");
+        assert!(result.is_err());
+        assert!(matches!(result, Err(AudioError::NotFound)));
+    }
+
+    #[test]
+    fn test_loader_txt_as_audio() {
+        let dir = std::env::temp_dir().join(format!("t_viz_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("not_audio.wav");
+
+        std::fs::write(&path, b"not a real audio file").expect("failed to write test file");
+
+        let loader = AudioLoader::new();
+        let result = loader.load(path.to_str().unwrap());
+        assert!(result.is_err(), "expected Err, got Ok");
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_loader_synthetic_wav_different_rate() {
+        let dir = std::env::temp_dir().join(format!("t_viz_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("test_22050_stereo.wav");
+
+        write_test_wav(&path, 22050, 2).expect("failed to write test WAV");
+
+        let loader = AudioLoader::new();
+        let result = loader.load(path.to_str().unwrap());
+        assert!(result.is_ok());
+
+        let (loaded, _meta) = result.unwrap();
+        assert_eq!(loaded.format.sample_rate, 22050);
+        assert_eq!(loaded.format.channels, 2);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+}
 

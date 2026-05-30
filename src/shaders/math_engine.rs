@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use crate::shaders::equation_parser::parse_equations;
 use crate::shaders::math_context::{create_math_context, get_context_f64, get_map_f64, get_args, val_to_f64};
 use crate::shaders::milkdrop_rewriter::{rewrite_buffer_expressions, get_gmegabuf};
+use crate::shaders::vertex_context::VertexContext;
 
 pub use crate::shaders::vertex_types::{WarpVertex, GeometryVertex, DynamicDrawCall};
 
@@ -1155,28 +1156,5 @@ mod tests {
 
         // Shape state: 120.0 + 20.0 = 140.0. x = 0.14
         assert_eq!(engine_pers.custom_shape_states[0][0].get("my_shape_state").unwrap().as_float().unwrap(), 140.0);
-    }
-}
-
-
-struct VertexContext<'a, 'b> {
-    local_vars: &'b mut HashMap<String, Value>,
-    parent: &'a HashMapContext,
-}
-
-impl<'a, 'b> Context for VertexContext<'a, 'b> {
-    fn get_value(&self, identifier: &str) -> Option<&Value> {
-        self.local_vars.get(identifier).or_else(|| self.parent.get_value(identifier))
-    }
-
-    fn call_function(&self, identifier: &str, argument: &Value) -> Result<Value, EvalexprError> {
-        self.parent.call_function(identifier, argument)
-    }
-}
-
-impl<'a, 'b> ContextWithMutableVariables for VertexContext<'a, 'b> {
-    fn set_value(&mut self, identifier: String, value: Value) -> Result<(), EvalexprError> {
-        self.local_vars.insert(identifier, value);
-        Ok(())
     }
 }

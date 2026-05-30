@@ -9,11 +9,13 @@ pub mod math_engine;
 pub mod equation_parser;
 pub mod math_context;
 pub mod milkdrop_rewriter;
+pub mod vertex_context;
 pub mod vertex_types;
 
 pub use isf::{IsfMetadata, IsfParam, IsfField, transpile_isf};
 pub use math_context::*;
 pub use milkdrop_rewriter::*;
+pub use vertex_context::VertexContext;
 pub use vertex_types::*;
 
 use std::path::PathBuf;

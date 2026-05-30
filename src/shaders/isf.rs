@@ -1,0 +1,635 @@
+use regex::Regex;
+use serde::Deserialize;
+
+use super::transpile::{
+    glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga,
+    extract_and_move_global_initializers, ensure_all_paths_return,
+    WGSL_ICANAL_PREAMBLE,
+};
+use super::shadertoy::normalize_version;
+
+/// ISF input parameter (uniform)
+#[derive(Debug, Clone, Deserialize)]
+pub struct IsfParam {
+    #[serde(alias = "NAME")]
+    pub name: String,
+    #[serde(rename = "type", alias = "TYPE")]
+    pub type_: String,
+    #[serde(alias = "MIN")]
+    pub min: Option<serde_json::Value>,
+    #[serde(alias = "MAX")]
+    pub max: Option<serde_json::Value>,
+    #[serde(alias = "DEFAULT")]
+    pub default: Option<serde_json::Value>,
+}
+
+/// ISF metadata field
+#[derive(Debug, Clone, Deserialize)]
+pub struct IsfField {
+    #[serde(alias = "NAME")]
+    pub name: String,
+    #[serde(rename = "type", alias = "TYPE")]
+    pub type_: String,
+}
+
+/// ISF pass description
+#[derive(Debug, Clone, Deserialize)]
+pub struct IsfPass {
+    #[serde(alias = "TARGET")]
+    pub target: Option<String>,
+}
+
+/// Top-level ISF metadata extracted from SHADERDATA block or standard ISF comment block
+#[derive(Debug, Clone, Deserialize)]
+pub struct IsfMetadata {
+    #[serde(alias = "INPUTS", default)]
+    pub inputs: Vec<IsfParam>,
+    #[serde(alias = "FIELDS", default)]
+    pub fields: Vec<IsfField>,
+    #[serde(alias = "PASSES", default)]
+    pub passes: Vec<IsfPass>,
+}
+
+/// Extract the SHADERDATA block or standard ISF metadata block from GLSL shader source.
+///
+/// Returns the JSON content (trimmed) or None if no block is found.
+pub fn extract_isf_block(source: &str) -> Option<String> {
+    // Try SHADERDATA format first (backwards compatibility)
+    let re_shaderdata = Regex::new(r"/\*\*\s*SHADERDATA\s*\n?(.*?)\n?\s*\*/").unwrap();
+    if let Some(caps) = re_shaderdata.captures(source) {
+        return Some(caps[1].trim().to_string());
+    }
+
+    // Try standard ISF format: /*{ ... }*/ or /* { ... } */
+    // Using inline flag (?s) for dot_matches_new_line
+    let re_isf = Regex::new(r"(?s)/\*[\s\n]*(\{.*?\})[\s\n]*\*/").unwrap();
+    if let Some(caps) = re_isf.captures(source) {
+        return Some(caps[1].trim().to_string());
+    }
+
+    None
+}
+
+/// Deserialize ISF JSON string into IsfMetadata.
+pub fn deserialize_isf(json_str: &str) -> Result<IsfMetadata, serde_json::Error> {
+    serde_json::from_str(json_str)
+}
+
+/// Generate a GLSL uniform block from ISF parameters.
+///
+/// Type mapping:
+/// - "float" → "float"
+/// - "integer"/"long" → "int"
+/// - "color" → "vec4" (Std140 aligned vec4 for RGBA)
+/// - "point2D" → "vec2"
+/// - "bool" → "bool"
+pub fn generate_uniform_struct(params: &[IsfParam]) -> String {
+    let mut fields = String::new();
+
+    for param in params {
+        match param.type_.as_str() {
+            "float" => fields.push_str(&format!("    float {};\n", param.name)),
+            "integer" | "long" => fields.push_str(&format!("    int {};\n", param.name)),
+            "color" => fields.push_str(&format!("    vec4 {};\n", param.name)),
+            "point2D" => fields.push_str(&format!("    vec2 {};\n", param.name)),
+            "bool" => fields.push_str(&format!("    int _isf_bool_{};\n", param.name)),
+            "image" | "audio" | "audioFFT" | "texture" => {
+                // Skip texture/image params — handled as samplers separately
+                continue;
+            }
+            _ => {
+                // Unknown type — treat as float
+                fields.push_str(&format!("    float {};\n", param.name));
+            }
+        }
+    }
+
+    if fields.is_empty() {
+        String::new()
+    } else {
+        format!("layout(binding = 2) uniform IsfUniformBlock {{\n{}}};", fields)
+    }
+}
+
+const ISF_PREAMBLE_VARS: &str = r#"// ISF preamble variables and helper macros
+#define gl_FragCoord vec4(gl_FragCoord.x * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
+#define RENDERSIZE (resolution.y > 0.0 ? resolution * (1080.0 / resolution.y) : resolution)
+#define TIME time
+#define FRAMEINDEX int(time * 60.0)
+#define DATE vec4(iDate_x, iDate_y, iDate_z, iDate_w)
+#define isf_FragNormCoord (gl_FragCoord.xy / RENDERSIZE)
+#define vv_FragNormCoord isf_FragNormCoord
+#define gl_FragColor fragColor
+
+// ISF pixel fetching functions
+#define IMG_THIS_PIXEL(img) texture(img, gl_FragCoord.xy / RENDERSIZE)
+#define IMG_NORM_PIXEL(img, uv) texture(img, uv)
+#define IMG_PIXEL(img, uv) texture(img, uv / RENDERSIZE)
+
+// Custom varying/in offsets mapping
+#define left_coord (isf_FragNormCoord + vec2(-1.0 / RENDERSIZE.x, 0.0))
+#define right_coord (isf_FragNormCoord + vec2(1.0 / RENDERSIZE.x, 0.0))
+#define above_coord (isf_FragNormCoord + vec2(0.0, 1.0 / RENDERSIZE.y))
+#define below_coord (isf_FragNormCoord + vec2(0.0, -1.0 / RENDERSIZE.y))
+#define lefta_coord (isf_FragNormCoord + vec2(-2.0 / RENDERSIZE.x, 0.0))
+#define righta_coord (isf_FragNormCoord + vec2(2.0 / RENDERSIZE.x, 0.0))
+#define leftb_coord (isf_FragNormCoord + vec2(-3.0 / RENDERSIZE.x, 0.0))
+#define rightb_coord (isf_FragNormCoord + vec2(3.0 / RENDERSIZE.x, 0.0))
+
+// iChannel helper function placeholders for Naga transpiler compatibility
+vec4 ichannel_sample_0(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_0(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_0(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_1(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_1(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_2(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_2(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_3(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_3(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_4(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_4(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_5(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_5(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_6(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_6(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_7(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_7(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_8(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_8(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_lod_9(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_9(ivec2 uv, int lod) { return vec4(0.0); }
+"#;
+
+fn expand_isf_macros(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut result = String::new();
+    let mut idx = 0;
+    while idx < chars.len() {
+        let matched = if idx + 14 <= chars.len() && chars[idx..idx+14].iter().collect::<String>() == "IMG_THIS_PIXEL" {
+            Some((14, "this"))
+        } else if idx + 14 <= chars.len() && chars[idx..idx+14].iter().collect::<String>() == "IMG_NORM_PIXEL" {
+            Some((14, "norm"))
+        } else if idx + 9 <= chars.len() && chars[idx..idx+9].iter().collect::<String>() == "IMG_PIXEL" {
+            Some((9, "pixel"))
+        } else {
+            None
+        };
+
+        if let Some((keyword_len, kind)) = matched {
+            let mut search_idx = idx + keyword_len;
+            while search_idx < chars.len() && chars[search_idx].is_whitespace() {
+                search_idx += 1;
+            }
+            if search_idx < chars.len() && chars[search_idx] == '(' {
+                // Find matching closing parenthesis
+                let start_args = search_idx + 1;
+                let mut end_args = start_args;
+                let mut paren_count = 1;
+                while end_args < chars.len() {
+                    match chars[end_args] {
+                        '(' => paren_count += 1,
+                        ')' => {
+                            paren_count -= 1;
+                            if paren_count == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    end_args += 1;
+                }
+
+                if paren_count == 0 {
+                    let args_str: String = chars[start_args..end_args].iter().collect();
+                    match kind {
+                        "this" => {
+                            let img = args_str.trim();
+                            result.push_str(&format!("texture({}, gl_FragCoord.xy / resolution)", img));
+                        }
+                        "norm" => {
+                            if let Some(comma_pos) = args_str.find(',') {
+                                let img = args_str[..comma_pos].trim();
+                                let uv = args_str[comma_pos + 1..].trim();
+                                result.push_str(&format!("texture({}, {})", img, uv));
+                            } else {
+                                result.push_str(&format!("texture({}, vec2(0.5))", args_str.trim()));
+                            }
+                        }
+                        "pixel" => {
+                            if let Some(comma_pos) = args_str.find(',') {
+                                let img = args_str[..comma_pos].trim();
+                                let uv = args_str[comma_pos + 1..].trim();
+                                result.push_str(&format!("texture({}, {} / resolution)", img, uv));
+                            } else {
+                                result.push_str(&format!("texture({}, vec2(0.5))", args_str.trim()));
+                            }
+                        }
+                        _ => {}
+                    }
+                    idx = end_args + 1;
+                    continue;
+                }
+            }
+        }
+
+        result.push(chars[idx]);
+        idx += 1;
+    }
+    result
+}
+
+pub fn transpile_isf(source: &str, metadata: &IsfMetadata) -> Result<String, String> {
+    // 1. Normalize version directive
+    let normalized = normalize_version(source);
+
+    // Expand ISF macros (IMG_THIS_PIXEL, IMG_NORM_PIXEL, IMG_PIXEL) to standard texture calls
+    let expanded = expand_isf_macros(&normalized);
+
+    // 2. Map ISF image/texture/buffer inputs to iChannel variables in the source text
+    let has_audio_input = metadata.inputs.iter().any(|p| p.type_ == "audio" || p.type_ == "audioFFT");
+    let mut next_channel = 1;
+    let mut mapped_first_image = false;
+    let mut replacements = Vec::new();
+
+    for param in &metadata.inputs {
+        match param.type_.as_str() {
+            "image" | "audio" | "audioFFT" | "texture" => {
+                let channel_num = if param.type_ == "audio" || param.type_ == "audioFFT" {
+                    0
+                } else {
+                    if !has_audio_input && !mapped_first_image {
+                        mapped_first_image = true;
+                        0
+                    } else {
+                        let ch = next_channel.min(9);
+                        next_channel += 1;
+                        ch
+                    }
+                };
+                replacements.push((param.name.clone(), format!("iChannel{}", channel_num)));
+            }
+            _ => {}
+        }
+    }
+
+    for pass in &metadata.passes {
+        if let Some(ref target) = pass.target {
+            let ch = next_channel.min(9);
+            next_channel += 1;
+            replacements.push((target.clone(), format!("iChannel{}", ch)));
+        }
+    }
+
+    // 3. Strip ISF metadata block from source (so Naga preprocessor doesn't get confused)
+    let mut clean_source = expanded;
+    let re_isf = Regex::new(r"(?s)/\*[\s\n]*(\{.*?\})[\s\n]*\*/").unwrap();
+    clean_source = re_isf.replace(&clean_source, "").to_string();
+    let re_shaderdata = Regex::new(r"/\*\*\s*SHADERDATA\s*\n?(.*?)\n?\s*\*/").unwrap();
+    clean_source = re_shaderdata.replace(&clean_source, "").to_string();
+
+    // Apply the replacements with word boundaries to map variables to iChannel variables
+    for (old_name, new_name) in replacements {
+        let re = Regex::new(&format!(r"\b{}\b", old_name)).unwrap();
+        clean_source = re.replace_all(&clean_source, &new_name).to_string();
+    }
+
+    // Strip standalone uniforms that don't have layout bindings
+    // and replace them with standard global variable declarations.
+    // This allows them to compile with Naga.
+    let re_uniform = Regex::new(r"(?m)^\s*uniform\s+(\w+)\s+(\w+)\s*;\s*").unwrap();
+    clean_source = re_uniform.replace_all(&clean_source, |caps: &regex::Captures| {
+        let type_ = &caps[1];
+        let name = &caps[2];
+        let default_val = match type_ {
+            "float" | "double" => "0.0",
+            "int" | "uint" => "0",
+            "bool" => "false",
+            "vec2" => "vec2(0.0)",
+            "vec3" => "vec3(0.0)",
+            "vec4" => "vec4(0.0)",
+            "ivec2" => "ivec2(0)",
+            "ivec3" => "ivec3(0)",
+            "ivec4" => "ivec4(0)",
+            _ => "0.0",
+        };
+        format!("{} {} = {};\n", type_, name, default_val)
+    }).to_string();
+
+    // 4. Strip input variable declarations (varying / in)
+    let re_inputs = Regex::new(r"(?m)^\s*(varying|in)\s+[^;]+;\s*\n?").unwrap();
+    clean_source = re_inputs.replace_all(&clean_source, "").to_string();
+
+    // Extract and move non-constant global initializers to main()
+    let (mut clean_source, assignments) = extract_and_move_global_initializers(&clean_source);
+
+    // Map boolean variables inside IsfUniformBlock (which are int in WebGPU) to global defines
+    let mut bool_defines = String::new();
+    for param in &metadata.inputs {
+        if param.type_ == "bool" {
+            bool_defines.push_str(&format!("#define {} (_isf_bool_{} != 0)\n", param.name, param.name));
+        }
+    }
+
+    let re_main = Regex::new(r"(?m)\bvoid\s+main\s*\(\s*[^)]*\)\s*\{").unwrap();
+    let replacement = format!("void main() {{\n{}", assignments);
+    clean_source = re_main.replace(&clean_source, &replacement).to_string();
+
+    // Ensure all control paths in non-void functions return a value
+    clean_source = ensure_all_paths_return(&clean_source);
+
+    // 5. Inject ISF preamble
+    let pass_index = metadata.passes.len().saturating_sub(1);
+    let isf_preamble = format!(
+        "#version 440 core\n\
+        layout(location = 0) out vec4 fragColor;\n\
+        \n\
+        layout(binding = 0) uniform AudioBlock {{\n\
+            float bass;\n\
+            float mid;\n\
+            float treble;\n\
+            float total_energy;\n\
+            float spectral_flux;\n\
+            int beat;\n\
+            float time;\n\
+            float delta_time;\n\
+            vec2 resolution;\n\
+            float iAudioLevel_x;\n\
+            float iAudioLevel_y;\n\
+            float iAudio_total;\n\
+            float iDate_x;\n\
+            float iDate_y;\n\
+            float iDate_z;\n\
+            float iDate_w;\n\
+            vec4 iChannelResolution[10];\n\
+            vec4 iMouse;\n\
+            int iMouseButton;\n\
+            float iSampleRate;\n\
+            vec2 _pad;\n\
+            vec4 rand_frame;\n\
+        }};\n\n\
+        #define PASSINDEX {}\n\
+        {}\n\
+        {}",
+        pass_index,
+        ISF_PREAMBLE_VARS,
+        bool_defines
+    );
+
+    // Let's inject uniforms struct generated from input metadata
+    let struct_str = generate_uniform_struct(&metadata.inputs);
+    let full_source = format!("{}\n{}\n\n{}", isf_preamble, struct_str, clean_source);
+
+    // 6. Preprocess for Naga (strips sampler2D, replaces texture() calls on iChannel variables)
+    let preprocessed = preprocess_for_naga(&full_source);
+
+    // 7. Transpile via Naga
+    let wgsl = match glsl_to_wgsl(&preprocessed) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("--- PREPROCESSED GLSL ---");
+            for (i, line) in preprocessed.lines().enumerate() {
+                eprintln!("{:4}: {}", i + 1, line);
+            }
+            eprintln!("-------------------------");
+            return Err(e);
+        }
+    };
+    let wgsl = postprocess_wgsl(&wgsl);
+
+    // Prepend iChannel bindings
+    Ok(format!("{}\n{}", WGSL_ICANAL_PREAMBLE, wgsl))
+}
+
+/// Extracts SHADERDATA block, deserializes ISF metadata, generates GLSL struct,
+/// and prepends it to the source. Returns original source unchanged if no
+/// SHADERDATA block is found or if deserialization fails.
+pub fn inject_isf_uniforms(glsl_source: &str) -> String {
+    match extract_isf_block(glsl_source) {
+        None => glsl_source.to_string(),
+        Some(json_str) => match deserialize_isf(&json_str) {
+            Err(_) => glsl_source.to_string(),
+            Ok(metadata) => {
+                let struct_str = generate_uniform_struct(&metadata.inputs);
+                format!("{}\n\n{}", struct_str, glsl_source)
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_isf_block_found() {
+        let source = r#"#version 440 core
+/** SHADERDATA { "inputs": [{"name": "test", "type": "float"}] } */
+void main() {}
+"#;
+        let result = extract_isf_block(source);
+        assert!(result.is_some());
+        let json = result.unwrap();
+        assert!(json.contains("inputs"));
+        assert!(json.contains("test"));
+    }
+
+    #[test]
+    fn test_extract_isf_block_missing() {
+        let source = "#version 440 core\nvoid main() {}";
+        let result = extract_isf_block(source);
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_deserialize_valid_json() {
+        let json = r#"{
+            "inputs": [
+                {"name": "param1", "type": "float", "default": 0.5},
+                {"name": "param2", "type": "integer", "min": 0, "max": 10}
+            ],
+            "fields": [
+                {"name": "width", "type": "int"}
+            ]
+        }"#;
+        let result = deserialize_isf(json);
+        assert!(result.is_ok());
+        let metadata = result.unwrap();
+        assert_eq!(metadata.inputs.len(), 2);
+        assert_eq!(metadata.inputs[0].name, "param1");
+        assert_eq!(metadata.inputs[0].type_, "float");
+        assert_eq!(metadata.inputs[0].default, Some(serde_json::Value::from(0.5f64)));
+        assert_eq!(metadata.inputs[1].name, "param2");
+        assert_eq!(metadata.inputs[1].type_, "integer");
+        assert_eq!(metadata.inputs[1].min, Some(serde_json::Value::from(0)));
+        assert_eq!(metadata.inputs[1].max, Some(serde_json::Value::from(10)));
+        assert_eq!(metadata.fields.len(), 1);
+        assert_eq!(metadata.fields[0].name, "width");
+    }
+
+    #[test]
+    fn test_deserialize_uppercase_json() {
+        let json = r#"{
+            "INPUTS": [
+                {"NAME": "param1", "TYPE": "color", "DEFAULT": [1.0, 0.0, 0.0, 1.0]}
+            ]
+        }"#;
+        let result = deserialize_isf(json);
+        assert!(result.is_ok());
+        let metadata = result.unwrap();
+        assert_eq!(metadata.inputs.len(), 1);
+        assert_eq!(metadata.inputs[0].name, "param1");
+        assert_eq!(metadata.inputs[0].type_, "color");
+        assert!(metadata.inputs[0].default.is_some());
+    }
+
+    #[test]
+    fn test_extract_isf_block_standard_comment() {
+        let source = r#"/*
+{
+  "INPUTS": []
+}
+*/
+void main() {}"#;
+        let result = extract_isf_block(source);
+        assert!(result.is_some());
+        let json = result.unwrap();
+        assert!(json.contains("INPUTS"));
+    }
+
+    #[test]
+    fn test_deserialize_invalid_json() {
+        let json = "{ invalid json }";
+        let result = deserialize_isf(json);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_generate_uniform_struct_float() {
+        let params = vec![IsfParam {
+            name: "paramName".to_string(),
+            type_: "float".to_string(),
+            min: None,
+            max: None,
+            default: None,
+        }];
+        let result = generate_uniform_struct(&params);
+        assert!(result.contains("float paramName;"));
+        assert!(result.contains("uniform IsfUniformBlock"));
+    }
+
+    #[test]
+    fn test_generate_uniform_struct_mixed() {
+        let params = vec![
+            IsfParam {
+                name: "floatParam".to_string(),
+                type_: "float".to_string(),
+                min: None,
+                max: None,
+                default: None,
+            },
+            IsfParam {
+                name: "intParam".to_string(),
+                type_: "integer".to_string(),
+                min: None,
+                max: None,
+                default: None,
+            },
+            IsfParam {
+                name: "colorParam".to_string(),
+                type_: "color".to_string(),
+                min: None,
+                max: None,
+                default: None,
+            },
+            IsfParam {
+                name: "texParam".to_string(),
+                type_: "texture".to_string(),
+                min: None,
+                max: None,
+                default: None,
+            },
+            IsfParam {
+                name: "boolParam".to_string(),
+                type_: "bool".to_string(),
+                min: None,
+                max: None,
+                default: None,
+            },
+        ];
+        let result = generate_uniform_struct(&params);
+        assert!(result.contains("float floatParam;"));
+        assert!(result.contains("int intParam;"));
+        assert!(result.contains("vec4 colorParam;"));
+        assert!(result.contains("int _isf_bool_boolParam;"));
+        assert!(!result.contains("texParam"), "texture type should be skipped");
+    }
+
+    #[test]
+    fn test_isf_presets_compilation() {
+        let dir = std::path::Path::new("presets/isf");
+        if !dir.exists() {
+            return;
+        }
+
+        // Initialize wgpu device for verification
+        let (device, has_gpu) = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                ..Default::default()
+            });
+            let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await;
+            if let Some(adapter) = adapter {
+                if let Ok((device, _)) = adapter.request_device(&wgpu::DeviceDescriptor::default(), None).await {
+                    (Some(device), true)
+                } else {
+                    (None, false)
+                }
+            } else {
+                (None, false)
+            }
+        });
+
+        let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
+        let mut compiled_count = 0;
+        for entry in paths {
+            let entry = entry.expect("Failed to read directory entry");
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("fs") {
+                let content = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|_| panic!("Failed to read {}", path.display()));
+                let metadata_str = extract_isf_block(&content)
+                    .unwrap_or_else(|| panic!("Failed to extract ISF block from {}", path.display()));
+                let metadata = deserialize_isf(&metadata_str)
+                    .unwrap_or_else(|e| panic!("Failed to deserialize ISF metadata from {}: {}", path.display(), e));
+                
+                crate::shaders::shadertoy::check_compatibility(&content, true)
+                    .unwrap_or_else(|e| panic!("Preset {} failed compatibility check: {}", path.display(), e.human_readable()));
+                
+                let wgsl = transpile_isf(&content, &metadata)
+                    .unwrap_or_else(|e| panic!("Failed to transpile {} to WGSL: {}", path.display(), e));
+                assert!(wgsl.contains("fn fs_main("), "WGSL for {} should contain fs_main entry point", path.display());
+
+                if has_gpu {
+                    if let Some(ref dev) = device {
+                        // Attempt to compile to actual ShaderModule
+                        let _module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+                            label: Some(&format!("Test Module: {}", path.display())),
+                            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&wgsl)),
+                        });
+                    }
+                }
+                compiled_count += 1;
+            }
+        }
+        assert!(compiled_count > 0, "Should have compiled at least one ISF preset");
+    }
+}

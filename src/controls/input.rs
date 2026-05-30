@@ -1,0 +1,154 @@
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use std::time::Duration;
+
+/// Keyboard event types supported by the application.
+#[derive(Debug, PartialEq)]
+pub enum KeyEvent {
+    PlayPause,
+    Stop,
+    Quit,
+    SeekForward,
+    SeekBackward,
+    NextTrack,
+    PreviousTrack,
+    ToggleInfo,
+    ToggleShuffle,
+    ToggleRepeat,
+    PresetLock,
+    PresetShuffle,
+    PresetPrev,
+    PresetNext,
+}
+
+/// Handles keyboard input via crossterm event polling.
+///
+/// Provides setup/cleanup for crossterm raw mode and alternate screen,
+/// and a poll() method that maps key presses to KeyEvent variants.
+pub struct KeyboardInput {
+    poll_timeout: Duration,
+    pub last_resize: Option<(u16, u16)>,
+}
+
+impl KeyboardInput {
+    /// Create a new KeyboardInput with ~60fps polling interval (16ms).
+    pub fn new() -> Self {
+        Self {
+            poll_timeout: Duration::from_millis(16),
+            last_resize: None,
+        }
+    }
+
+    /// Poll for a keyboard event. Returns None if no event available within timeout.
+    ///
+    /// Uses crossterm's event::poll() with 16ms timeout for ~60fps polling rate.
+    /// Only processes KeyEventKind::Press events (ignores releases/repeats).
+    /// Modifier-only presses (Shift, Ctrl, Alt) are ignored.
+    pub fn poll(&mut self) -> Option<KeyEvent> {
+        self.last_resize = None;
+        if event::poll(self.poll_timeout).unwrap_or(false) {
+            match event::read() {
+                Ok(Event::Key(key_event)) => {
+                    if key_event.kind == KeyEventKind::Press {
+                        return self.map_key(key_event.code, key_event.modifiers);
+                    }
+                }
+                Ok(Event::Resize(cols, rows)) => {
+                    self.last_resize = Some((cols, rows));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Map a key code to a KeyEvent variant.
+    /// When adding mappings with the SHIFT for example,
+    /// (KeyCode::Char('s'), KeyModifiers::SHIFT) does not get picked up by the app as PresetShuffle, however, (KeyCode::Char('S'), KeyModifiers::SHIFT) does 
+    /// (KeyCode::Char('s'), KeyModifiers::NONE) => Some(KeyEvent::ToggleShuffle) continues to work as expceted and applies shuffle to audio
+    /// Keyboard mapping now follows the same pattern for both Audio and Presets just using the uppercase output with SHIFT modifier for presets
+    /// s for audio shuffle is (KeyCode::Char('s'), KeyModifiers::NONE) ad S for preset shuffle is (KeyCode::Char('S'), KeyModifiers::SHIFT)
+    /// In essence quit, info and audio commands will use lowercase characters and preset commands will use uppercase characters
+    /// Special character may differ by keyoard layout, this system is UK layout so [ becomes { which is what the mappings follow
+    /// Key mappings:
+    /// - 'p' → PlayPause
+    /// - 'r' → ToggleRepeat, 'R' → PresetRepeat
+    /// - 's' → ToggleShuffle, 'S' → PresetShuffle
+    /// - '[' → SeekBackward, '{' → PresetPrev
+    /// - ']' → SeekForward, '}' → PresetNext
+    /// - 'q' → Quit, 'Ctrl-c' → Quit
+    fn map_key(&self, code: KeyCode, modifiers: KeyModifiers) -> Option<KeyEvent> {
+        match (code, modifiers) {
+            // PlayPause for audio, x to stop has been remvoved as Paused state if sufficient
+            (KeyCode::Char('p'), KeyModifiers::NONE) => Some(KeyEvent::PlayPause),
+            // Audio shuffle (PRES-03) — remapped from 'z' to 's'
+            (KeyCode::Char('s'), KeyModifiers::NONE) => Some(KeyEvent::ToggleShuffle),
+            // Quit mapped to q and ctrl-c
+            (KeyCode::Char('q'), KeyModifiers::NONE) => Some(KeyEvent::Quit),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL) => Some(KeyEvent::Quit),
+            // Seek controls (AUDIO-04) keeping Right and Left for now but expect to remove on the future to reduce number of controls
+            (KeyCode::Right, KeyModifiers::NONE) => Some(KeyEvent::SeekForward),
+            (KeyCode::Left, KeyModifiers::NONE) => Some(KeyEvent::SeekBackward),
+            (KeyCode::Char(']'), KeyModifiers::NONE) => Some(KeyEvent::SeekForward),
+            (KeyCode::Char('['), KeyModifiers::NONE) => Some(KeyEvent::SeekBackward),
+            // Playlist navigation (PLAY-03) leavng as n and b for now but need to investigate a different approach
+            // current thoughts are to use the double click but applied to seek so seek backward/forward double click
+            // but not 100% yet so deferring
+            (KeyCode::Char('n'), KeyModifiers::NONE) => Some(KeyEvent::NextTrack),
+            (KeyCode::Char('b'), KeyModifiers::NONE) => Some(KeyEvent::PreviousTrack),
+            // Info bar toggle (INFO-02) i
+            (KeyCode::Char('i'), KeyModifiers::NONE) => Some(KeyEvent::ToggleInfo),
+            // Repeat cycle (REPEAT-01)
+            (KeyCode::Char('r'), KeyModifiers::NONE) => Some(KeyEvent::ToggleRepeat),
+            // Preset lock (PRES-02) R
+            (KeyCode::Char('R'), KeyModifiers::SHIFT) => Some(KeyEvent::PresetLock),
+            // Preset shuffle (PRES-03) S
+            (KeyCode::Char('S'), KeyModifiers::SHIFT) => Some(KeyEvent::PresetShuffle),
+            // Preset prev (PRES-03) {
+            (KeyCode::Char('{'), KeyModifiers::SHIFT) => Some(KeyEvent::PresetPrev),
+            // Preset next (PRES-03) }
+            (KeyCode::Char('}'), KeyModifiers::SHIFT) => Some(KeyEvent::PresetNext),
+            _ => None,
+        }
+    }
+
+    /// Setup crossterm: enter raw mode and alternate screen.
+    ///
+    /// Disables terminal echo and switches to alternate screen buffer
+    /// for clean visualization rendering.
+    pub fn setup() -> Result<(), String> {
+        use crossterm::cursor::Hide;
+        use crossterm::execute;
+        use crossterm::terminal::{enable_raw_mode, DisableLineWrap, EnterAlternateScreen};
+
+        enable_raw_mode().map_err(|e| e.to_string())?;
+        execute!(std::io::stdout(), EnterAlternateScreen, Hide, DisableLineWrap)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Cleanup crossterm: restore terminal to original state.
+    ///
+    /// Leaves alternate screen, disables raw mode, and shows cursor.
+    /// Should be called on exit (or via TerminalGuard Drop).
+    pub fn cleanup() {
+        use crossterm::cursor::Show;
+        use crossterm::execute;
+        use crossterm::terminal::{disable_raw_mode, EnableLineWrap, LeaveAlternateScreen};
+
+        let _ = execute!(
+            std::io::stdout(),
+            LeaveAlternateScreen,
+            Show,
+            EnableLineWrap,
+        );
+        let _ = disable_raw_mode();
+    }
+}
+
+impl Default for KeyboardInput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+

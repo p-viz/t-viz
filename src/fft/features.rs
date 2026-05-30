@@ -1,0 +1,199 @@
+use crate::fft::bands::BandEnergy;
+
+/// Audio features extracted from FFT analysis.
+#[derive(Clone, Copy, Debug)]
+pub struct AudioFeatures {
+    pub bass: f32,
+    pub mid: f32,
+    pub treble: f32,
+    pub total_energy: f32,
+    pub bass_rel: f32,
+    pub mid_rel: f32,
+    pub treble_rel: f32,
+    pub total_energy_rel: f32,
+    pub spectral_flux: f32,
+    pub beat: bool,
+    pub i_audio_level: [f32; 2],
+    pub i_date: [f32; 4],
+    pub bins: [f32; 512],
+    pub waveform: [f32; 512],
+}
+
+impl Default for AudioFeatures {
+    fn default() -> Self {
+        Self {
+            bass: 0.0,
+            mid: 0.0,
+            treble: 0.0,
+            total_energy: 0.0,
+            bass_rel: 0.0,
+            mid_rel: 0.0,
+            treble_rel: 0.0,
+            total_energy_rel: 0.0,
+            spectral_flux: 0.0,
+            beat: false,
+            i_audio_level: [0.0, 0.0],
+            i_date: [0.0, 0.0, 0.0, 0.0],
+            bins: [0.0f32; 512],
+            waveform: [0.0f32; 512],
+        }
+    }
+}
+
+impl AudioFeatures {
+    /// Construct AudioFeatures from BandEnergy.
+    ///
+    /// Sets spectral_flux and beat to defaults (0.0 and false).
+    /// These are updated by BeatDetector::detect().
+    pub fn from_band_energy(bands: &BandEnergy) -> Self {
+        let total_energy = bands.bass + bands.mid + bands.treble;
+        let total_energy_rel = bands.bass_rel + bands.mid_rel + bands.treble_rel;
+        Self {
+            bass: bands.bass,
+            mid: bands.mid,
+            treble: bands.treble,
+            total_energy,
+            bass_rel: bands.bass_rel,
+            mid_rel: bands.mid_rel,
+            treble_rel: bands.treble_rel,
+            total_energy_rel,
+            spectral_flux: 0.0,
+            beat: false,
+            i_audio_level: [0.0, 0.0],
+            i_date: [0.0, 0.0, 0.0, 0.0],
+            bins: [0.0f32; 512],
+            waveform: [0.0f32; 512],
+        }
+    }
+
+    /// Set bins data and return self (builder pattern).
+    pub fn with_flux(mut self, flux: f32) -> Self {
+        self.spectral_flux = flux;
+        self
+    }
+
+    /// Set beat flag and return self (builder pattern).
+    pub fn with_beat(mut self, beat: bool) -> Self {
+        self.beat = beat;
+        self
+    }
+
+    /// Set bins data and return self (builder pattern).
+    pub fn with_bins(mut self, bins: [f32; 512]) -> Self {
+        self.bins = bins;
+        self
+    }
+
+    /// Set waveform data and return self (builder pattern).
+    pub fn with_waveform(mut self, waveform: [f32; 512]) -> Self {
+        self.waveform = waveform;
+        self
+    }
+
+    /// Set iAudioLevel (left/right RMS) and return self (builder pattern).
+    pub fn with_i_audio_level(mut self, l: f32, r: f32) -> Self {
+        self.i_audio_level = [l, r];
+        self
+    }
+
+    /// Set iDate (year, month, day, seconds) and return self (builder pattern).
+    pub fn with_i_date(mut self, date: [f32; 4]) -> Self {
+        self.i_date = date;
+        self
+    }
+}
+
+/// Beat detector using energy-based onset detection.
+///
+/// Tracks rolling energy history and detects beats when spectral flux
+/// (energy change from previous frame) exceeds a threshold.
+pub struct BeatDetector {
+    energy_history: Vec<f32>,
+    threshold: f32,
+    min_beat_interval: usize,
+    last_beat_index: usize,
+    frame_index: usize,
+    /// Energy from the immediately previous frame, used for per-frame spectral flux.
+    previous_energy: f32,
+}
+
+impl BeatDetector {
+    /// Create a new BeatDetector.
+    ///
+    /// # Arguments
+    /// * `threshold` — flux must exceed `threshold * avg_energy` to trigger a beat
+    /// * `history_len` — number of frames of energy history to keep (~2s at 60fps = 120)
+    pub fn new(threshold: f32, history_len: usize) -> Self {
+        Self {
+            energy_history: vec![0.0; history_len],
+            threshold,
+            min_beat_interval: 15, // ~250ms at 60fps
+            last_beat_index: 0,
+            frame_index: 0,
+            previous_energy: 0.0,
+        }
+    }
+
+    /// Detect a beat in the given audio features.
+    ///
+    /// Computes spectral flux from the rolling energy history, compares against
+    /// threshold * average energy. Respects minimum beat interval.
+    /// Updates internal energy history state.
+    pub fn detect(&mut self, features: &AudioFeatures) -> bool {
+        let energy = features.total_energy;
+
+        // WR-03: Suppress false beat on first frame.
+        // previous_energy is initialized to 0.0; comparing against it would
+        // produce flux = abs(first_real_energy - 0.0) which always exceeds
+        // threshold * 0.0 (avg_energy is also 0), causing a false beat.
+        if self.frame_index == 0 {
+            self.previous_energy = energy;
+            let len = self.energy_history.len();
+            self.energy_history.rotate_left(1);
+            self.energy_history[len - 1] = energy;
+            self.frame_index += 1;
+            return false;
+        }
+
+        // Calculate spectral flux against immediately previous frame's energy
+        // FIX CR-01: Was comparing against energy_history[0] (120 frames old),
+        // causing false positives when old energy spikes rotated through.
+        let flux = (energy - self.previous_energy).abs();
+
+        // Calculate rolling average energy
+        let avg_energy: f32 =
+            self.energy_history.iter().sum::<f32>() / self.energy_history.len() as f32;
+
+        // Detect beat: flux exceeds threshold * average energy
+        let is_beat = flux > self.threshold * avg_energy;
+
+        // Check minimum beat interval — use frame_index for monotonic comparison
+        let current_index = self.frame_index;
+        let beat_detected = is_beat && (current_index - self.last_beat_index >= self.min_beat_interval);
+
+        // Update last beat index
+        if beat_detected {
+            self.last_beat_index = current_index;
+        }
+
+        // Store current energy as previous for next frame's flux computation
+        self.previous_energy = energy;
+
+        // Update energy history (shift left, push new)
+        // energy_history is still maintained for avg_energy calculation
+        let len = self.energy_history.len();
+        self.energy_history.rotate_left(1);
+        self.energy_history[len - 1] = energy;
+
+        self.frame_index += 1;
+
+        beat_detected
+    }
+
+    /// Returns the threshold used by this detector.
+    pub fn threshold(&self) -> f32 {
+        self.threshold
+    }
+}
+
+

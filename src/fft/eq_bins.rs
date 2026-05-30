@@ -1,0 +1,109 @@
+use rustfft::num_complex::Complex;
+
+/// Fixed FFT size used throughout the application.
+pub const FFT_SIZE: usize = 4096;
+
+/// Number of output EQ bins for shader audio data.
+pub const NUM_EQ_BINS: usize = 512;
+
+/// Logarithmic frequency range for EQ bins (human hearing range).
+const EQ_BIN_MIN_FREQ: f32 = 20.0;
+const EQ_BIN_MAX_FREQ: f32 = 16000.0;
+
+/// Pre-computed logarithmically-spaced EQ-style bin center frequencies
+/// covering ~20 Hz to 16 kHz (roll off above 16 kHz per recommended practice).
+pub struct EqBinCenters {
+    pub centers: [f32; NUM_EQ_BINS],
+}
+
+impl EqBinCenters {
+    /// Compute 512 logarithmically-spaced center frequencies from ~20 Hz to ~16 kHz.
+    pub fn new() -> Self {
+        let mut centers = [0.0f32; NUM_EQ_BINS];
+        let log_min = EQ_BIN_MIN_FREQ.ln();
+        let log_max = EQ_BIN_MAX_FREQ.ln();
+        for i in 0..NUM_EQ_BINS {
+            let t = i as f32 / (NUM_EQ_BINS - 1) as f32;
+            centers[i] = (log_min + t * (log_max - log_min)).exp();
+        }
+        Self { centers }
+    }
+
+    /// Map raw FFT complex spectrum to 512 EQ-style bins.
+    ///
+    /// For each EQ center frequency:
+    /// 1. Locate the corresponding raw FFT bin position
+    /// 2. Apply Gaussian-weighted averaging of ±3 adjacent raw bins
+    /// 3. Exponential smoothing using `smooth_factor`
+    /// 4. Normalize by a global rolling maximum (fast attack, slow decay)
+    ///
+    /// # Arguments
+    /// * `spectrum` — Raw complex FFT spectrum (fft_size/2 + 1 bins)
+    /// * `sample_rate` — Audio sample rate in Hz
+    /// * `prev_bins` — Previous frame's smoothed bins (in-out, updated in place)
+    /// * `smooth_factor` — EMA smoothing factor (0.0 = no update, 1.0 = no smoothing)
+    /// * `rolling_max` — Global rolling maximum tracker (in-out)
+    /// * `max_decay` — Per-frame decay factor for rolling max (e.g. 0.9995)
+    /// * `gain` — Post-normalization gain multiplier
+    pub fn process(
+        &self,
+        spectrum: &[Complex<f32>],
+        sample_rate: f32,
+        prev_bins: &mut [f32; NUM_EQ_BINS],
+        smooth_factor: f32,
+        rolling_max: &mut f32,
+        max_decay: f32,
+        gain: f32,
+    ) -> [f32; NUM_EQ_BINS] {
+        let nyquist = sample_rate / 2.0;
+        let num_raw = spectrum.len();
+        let mut bins = [0.0f32; NUM_EQ_BINS];
+        let half_width = 3;
+
+        for (i, &center_freq) in self.centers.iter().enumerate() {
+            let raw_value = if center_freq >= nyquist || num_raw == 0 {
+                0.0
+            } else {
+                // Map center frequency to raw FFT bin index
+                // Bin i corresponds to frequency: i * sample_rate / fft_size
+                let center_bin = center_freq * FFT_SIZE as f32 / sample_rate;
+
+                // Gaussian-weighted average of ±half_width raw bins
+                let mut sum = 0.0f32;
+                let mut weight_sum = 0.0f32;
+                for offset in -half_width..=half_width {
+                    let raw_idx = (center_bin + offset as f32).round() as i32;
+                    if raw_idx >= 0 && (raw_idx as usize) < num_raw {
+                        let gaussian = (-((offset as f32).powi(2)) / 4.0).exp();
+                        let c = &spectrum[raw_idx as usize];
+                        let mag = (c.re * c.re + c.im * c.im).sqrt();
+                        sum += mag * gaussian;
+                        weight_sum += gaussian;
+                    }
+                }
+                if weight_sum > 0.0 { sum / weight_sum } else { 0.0 }
+            };
+
+            // Exponential smoothing
+            let smoothed = prev_bins[i] * (1.0 - smooth_factor) + raw_value * smooth_factor;
+            prev_bins[i] = smoothed;
+            bins[i] = smoothed;
+        }
+
+        // Update global rolling maximum (fast attack, slow decay)
+        let frame_max = bins.iter().copied().fold(0.0f32, f32::max);
+        if frame_max > *rolling_max {
+            *rolling_max = frame_max;
+        } else {
+            *rolling_max *= max_decay;
+        }
+
+        // Normalize to [0, 1] and apply gain
+        let inv_max = if *rolling_max > 1e-8 { 1.0 / *rolling_max } else { 1.0 };
+        for b in bins.iter_mut() {
+            *b = (*b * inv_max * gain).min(1.0);
+        }
+
+        bins
+    }
+}

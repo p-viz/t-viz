@@ -1,0 +1,290 @@
+use crate::fft::features::AudioFeatures;
+use crate::renderer::pipeline::create_fullscreen_pipeline;
+use crate::renderer::{RenderConfig, ShaderUniforms};
+use super::VisualEffect;
+use bytemuck::cast_slice;
+use bytemuck::Zeroable;
+use wgpu::util::DeviceExt;
+
+pub struct SpectrogramEffect {
+    name: String,
+    pipeline: Option<wgpu::RenderPipeline>,
+    bind_group: Option<wgpu::BindGroup>,
+    uniform_buffer: Option<wgpu::Buffer>,
+    uniforms: ShaderUniforms,
+    // Ring buffer state
+    texture: Option<wgpu::Texture>,
+    texture_view: Option<wgpu::TextureView>,
+    sampler: Option<wgpu::Sampler>,
+    write_offset: u32,
+    dummy_texture: Option<wgpu::Texture>,
+}
+
+impl SpectrogramEffect {
+    pub fn new() -> Self {
+        Self {
+            name: "Spectrogram".to_string(),
+            pipeline: None,
+            bind_group: None,
+            uniform_buffer: None,
+            uniforms: ShaderUniforms::zeroed(),
+            texture: None,
+            texture_view: None,
+            sampler: None,
+            write_offset: 0,
+            dummy_texture: None,
+        }
+    }
+}
+
+impl VisualEffect for SpectrogramEffect {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/spectrogram.wgsl"));
+
+        // Create 16x256 texture for spectrogram ring buffer (16 RGBA16Float pixels = 64 f16 slots)
+        let tex_size = wgpu::Extent3d {
+            width: 16,
+            height: 256,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Spectrogram Texture"),
+            size: tex_size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+          format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        self.texture = Some(texture);
+
+        let view = self
+            .texture
+            .as_ref()
+            .unwrap()
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.texture_view = Some(view);
+
+        // Create sampler
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Spectrogram Sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        self.sampler = Some(sampler);
+
+        // Three bindings: binding 0 = uniform, binding 1 = texture, binding 2 = sampler
+        let mut layout_entries = vec![
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ];
+        // iChannel bindings: textures at 4+2N, samplers at 5+2N for N=0..9
+        for n in 0..10 {
+            let tex_binding = 4 + n * 2;
+            let samp_binding = 4 + n * 2 + 1;
+            layout_entries.push(wgpu::BindGroupLayoutEntry {
+                binding: tex_binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            });
+            layout_entries.push(wgpu::BindGroupLayoutEntry {
+                binding: samp_binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            });
+        }
+        let bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Spectrogram Bind Group Layout"),
+                entries: &layout_entries,
+            });
+
+        self.uniform_buffer = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Spectrogram Uniforms"),
+                contents: cast_slice(&[self.uniforms]),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }),
+        );
+
+        // Create dummy texture for iChannel slots
+        let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Dummy iChannel Texture"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+         format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.dummy_texture = Some(dummy_tex);
+
+        let mut bind_entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(
+                    self.texture_view.as_ref().unwrap(),
+                ),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(
+                    self.sampler.as_ref().unwrap(),
+                ),
+            },
+        ];
+        for n in 0..10 {
+            bind_entries.push(wgpu::BindGroupEntry {
+                binding: 4 + n * 2,
+                resource: wgpu::BindingResource::TextureView(&dummy_view),
+            });
+            bind_entries.push(wgpu::BindGroupEntry {
+                binding: 4 + n * 2 + 1,
+                resource: wgpu::BindingResource::Sampler(self.sampler.as_ref().unwrap()),
+            });
+        }
+        self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Spectrogram Bind Group"),
+            layout: &bind_group_layout,
+            entries: &bind_entries,
+        }));
+
+        self.pipeline = Some(create_fullscreen_pipeline(
+            device,
+            &shader,
+            config.texture_format,
+            &bind_group_layout,
+        ));
+    }
+
+    fn update(
+        &mut self,
+        queue: &wgpu::Queue,
+        features: &AudioFeatures,
+        time: f32,
+        dt: f32,
+        resolution: (u32, u32),
+    ) {
+        self.uniforms.update(features, time, dt, resolution);
+        // Set write_offset in uniform padding slot before writing uniform buffer
+        self.uniforms._pad[0] = self.write_offset as f32;
+        queue.write_buffer(
+            self.uniform_buffer.as_ref().unwrap(),
+            0,
+            cast_slice(&[self.uniforms]),
+        );
+
+        // Write one column to texture ring buffer at current write_offset
+        // Pack all 512 bins into 16 RGBA16Float pixels (64 f16 slots).
+        // Each slot represents 8 adjacent log-spaced bins, covering 20Hz-16kHz.
+        // Pixel layout: R=slot 0, G=slot 1, B=slot 2, A=slot 3 (per pixel).
+        // D3D12 requires bytes_per_row to be a multiple of 256 (COPY_BYTES_PER_ROW_ALIGNMENT)
+        // 16 pixels * 4 channels * 2 bytes (f16) = 128 bytes data, padded to 256
+        let mut packed = [0u8; 256];
+        for slot in 0..64u32 {
+            let bin_start = (slot * 8) as usize;
+            let bin_end = bin_start + 8;
+            let sum: f32 = features.bins[bin_start..bin_end].iter().sum();
+            let avg = (sum / 8.0).clamp(0.0, 1.0);
+            let f16_val = crate::renderer::texture::f32_to_f16_bits(avg);
+            let pixel = (slot / 4) as usize;
+            let ch = (slot % 4) as usize;
+            let offset = pixel * 8 + ch * 2;
+            packed[offset] = f16_val as u8;
+            packed[offset + 1] = (f16_val >> 8) as u8;
+        }
+
+        queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: self.texture.as_ref().unwrap(),
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: self.write_offset,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &packed,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(256),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 16,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        self.write_offset = (self.write_offset + 1) % 256;
+    }
+
+    fn render(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        _intermediate_view: Option<&wgpu::TextureView>,
+        _feedback_view: Option<&wgpu::TextureView>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Spectrogram Render Pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        pass.set_pipeline(self.pipeline.as_ref().unwrap());
+        pass.set_bind_group(0, self.bind_group.as_ref().unwrap(), &[]);
+        pass.draw(0..3, 0..1);
+    }
+}

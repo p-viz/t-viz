@@ -1,0 +1,95 @@
+use crate::fft::features::AudioFeatures;
+use bytemuck::Zeroable;
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ShaderUniforms {
+    pub bass: f32,
+    pub mid: f32,
+    pub treble: f32,
+    pub total_energy: f32,
+    pub spectral_flux: f32,
+    pub beat: u32,
+    pub time: f32,
+    pub delta_time: f32,
+    pub resolution: [f32; 2],
+    pub i_audio_level_l: f32,
+    pub i_audio_level_r: f32,
+    pub i_audio: f32,
+    pub i_date_year: f32,
+    pub i_date_month: f32,
+    pub i_date_day: f32,
+    pub i_date_seconds: f32,
+    // std140: vec4[10] requires 16-byte alignment → offset 80
+    pub _ichan_pad: [u8; 12],
+    pub i_channel_resolution: [[f32; 4]; 10],
+    pub i_mouse: [f32; 4],
+    pub i_mouse_button: u32,
+    pub i_sample_rate: f32,
+    pub _pad: [f32; 2],
+    pub rand_frame: [f32; 4],
+}
+
+impl Default for ShaderUniforms {
+    fn default() -> Self {
+        Self::zeroed()
+    }
+}
+
+impl ShaderUniforms {
+    pub fn update(&mut self, features: &AudioFeatures, time: f32, dt: f32, resolution: (u32, u32)) {
+        self.update_with_milkdrop(features, time, dt, resolution, false);
+    }
+
+    pub fn update_with_milkdrop(
+        &mut self,
+        features: &AudioFeatures,
+        time: f32,
+        dt: f32,
+        resolution: (u32, u32),
+        is_milkdrop: bool,
+    ) {
+        if is_milkdrop {
+            self.bass = features.bass_rel;
+            self.mid = features.mid_rel;
+            self.treble = features.treble_rel;
+            self.total_energy = features.total_energy_rel;
+            self.i_audio = features.total_energy_rel;
+        } else {
+            self.bass = features.bass;
+            self.mid = features.mid;
+            self.treble = features.treble;
+            self.total_energy = features.total_energy;
+            self.i_audio = features.total_energy;
+        }
+        self.spectral_flux = features.spectral_flux;
+        self.beat = if features.beat { 1 } else { 0 };
+        self.time = time;
+        self.delta_time = dt;
+        self.resolution = [resolution.0 as f32, resolution.1 as f32];
+        self.i_audio_level_l = features.i_audio_level[0];
+        self.i_audio_level_r = features.i_audio_level[1];
+        self.i_date_year = features.i_date[0];
+        self.i_date_month = features.i_date[1];
+        self.i_date_day = features.i_date[2];
+        self.i_date_seconds = features.i_date[3];
+        self._ichan_pad = [0u8; 12];
+        // Audio texture is 512×2 (from Phase 21)
+        self.i_channel_resolution[0] = [512.0, 2.0, 0.0, 0.0];
+        for n in 1..10 {
+            self.i_channel_resolution[n] = [0.0, 0.0, 0.0, 0.0];
+        }
+        self.i_mouse = [0.0, 0.0, 0.0, 0.0];
+        self.i_mouse_button = 0;
+        self.i_sample_rate = 44100.0;
+        self._pad = [0.0; 2];
+        self.rand_frame = [
+            rand::random::<f32>(),
+            rand::random::<f32>(),
+            rand::random::<f32>(),
+            rand::random::<f32>(),
+        ];
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<ShaderUniforms>() % 16 == 0);

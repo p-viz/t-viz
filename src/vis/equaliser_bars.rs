@@ -1,0 +1,202 @@
+use crate::fft::features::AudioFeatures;
+use crate::renderer::pipeline::{create_fullscreen_pipeline, create_linear_sampler};
+use crate::renderer::{RenderConfig, ShaderUniforms};
+use super::VisualEffect;
+use bytemuck::cast_slice;
+use bytemuck::Zeroable;
+use wgpu::util::DeviceExt;
+
+pub struct EqualiserBarsEffect {
+    name: String,
+    pipeline: Option<wgpu::RenderPipeline>,
+    bind_group: Option<wgpu::BindGroup>,
+    uniform_buffer: Option<wgpu::Buffer>,
+    storage_buffer: Option<wgpu::Buffer>,
+    uniforms: ShaderUniforms,
+    dummy_texture: Option<wgpu::Texture>,
+    sampler: Option<wgpu::Sampler>,
+}
+
+impl EqualiserBarsEffect {
+    pub fn new() -> Self {
+        Self {
+            name: "Equaliser Bars".to_string(),
+            pipeline: None,
+            bind_group: None,
+            uniform_buffer: None,
+            storage_buffer: None,
+            uniforms: ShaderUniforms::zeroed(),
+            dummy_texture: None,
+            sampler: None,
+        }
+    }
+}
+
+impl VisualEffect for EqualiserBarsEffect {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/equaliser.wgsl"));
+
+        let mut layout_entries = vec![
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ];
+        // iChannel bindings: textures at 4+2N, samplers at 5+2N for N=0..9
+        for n in 0..10 {
+            let tex_binding = 4 + n * 2;
+            let samp_binding = 4 + n * 2 + 1;
+            layout_entries.push(wgpu::BindGroupLayoutEntry {
+                binding: tex_binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            });
+            layout_entries.push(wgpu::BindGroupLayoutEntry {
+                binding: samp_binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            });
+        }
+        let bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Equaliser Bind Group Layout"),
+                entries: &layout_entries,
+            });
+
+        self.uniform_buffer = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Equaliser Uniforms"),
+                contents: cast_slice(&[self.uniforms]),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }),
+        );
+
+        self.storage_buffer = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Equaliser Bins"),
+                contents: bytemuck::cast_slice(&[0.0f32; 512]),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            }),
+        );
+
+        // Create dummy texture for iChannel slots
+        let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Dummy iChannel Texture"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let sampler = create_linear_sampler(device);
+        self.dummy_texture = Some(dummy_tex);
+        self.sampler = Some(sampler);
+
+        let mut bind_entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: self.storage_buffer.as_ref().unwrap().as_entire_binding(),
+            },
+        ];
+        for n in 0..10 {
+            bind_entries.push(wgpu::BindGroupEntry {
+                binding: 4 + n * 2,
+                resource: wgpu::BindingResource::TextureView(&dummy_view),
+            });
+            bind_entries.push(wgpu::BindGroupEntry {
+                binding: 4 + n * 2 + 1,
+                resource: wgpu::BindingResource::Sampler(self.sampler.as_ref().unwrap()),
+            });
+        }
+        self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Equaliser Bind Group"),
+            layout: &bind_group_layout,
+            entries: &bind_entries,
+        }));
+
+        self.pipeline = Some(create_fullscreen_pipeline(
+            device,
+            &shader,
+            config.texture_format,
+            &bind_group_layout,
+        ));
+    }
+
+    fn update(
+        &mut self,
+        queue: &wgpu::Queue,
+        features: &AudioFeatures,
+        time: f32,
+        dt: f32,
+        resolution: (u32, u32),
+    ) {
+        self.uniforms.update(features, time, dt, resolution);
+        queue.write_buffer(
+            self.uniform_buffer.as_ref().unwrap(),
+            0,
+            cast_slice(&[self.uniforms]),
+        );
+        queue.write_buffer(
+            self.storage_buffer.as_ref().unwrap(),
+            0,
+            bytemuck::cast_slice(&features.bins),
+        );
+    }
+
+    fn render(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        _intermediate_view: Option<&wgpu::TextureView>,
+        _feedback_view: Option<&wgpu::TextureView>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Equaliser Render Pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        pass.set_pipeline(self.pipeline.as_ref().unwrap());
+        pass.set_bind_group(0, self.bind_group.as_ref().unwrap(), &[]);
+        pass.draw(0..3, 0..1);
+    }
+}

@@ -1,0 +1,618 @@
+use std::sync::{Arc, Mutex};
+
+use crate::fft::features::AudioFeatures;
+use crate::engine::state::EngineState;
+use crate::renderer::pipeline;
+use crate::renderer::texture;
+use crate::renderer::{GpuError, RenderConfig, RenderTexture};
+use crate::vis::EffectRegistry;
+
+pub struct CrossfadeState {
+    pub active: bool,
+    pub elapsed: f32,
+    pub duration: f32,
+    pub progress: f32,
+    pub old_texture: wgpu::Texture,
+    pub new_texture: wgpu::Texture,
+    pub old_effect_index: usize,
+    pub new_effect_index: usize,
+    pub crossfade_pipeline: wgpu::RenderPipeline,
+    pub crossfade_bind_group: wgpu::BindGroup,
+    pub crossfade_uniform_buffer: wgpu::Buffer,
+}
+
+impl CrossfadeState {
+    pub fn new(
+        device: &wgpu::Device,
+        config: &RenderConfig,
+        sampler: &wgpu::Sampler,
+        old_effect_index: usize,
+        new_effect_index: usize,
+        duration: f32,
+    ) -> Self {
+        let old_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Crossfade Old Texture"),
+            size: wgpu::Extent3d {
+                width: config.width,
+                height: config.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: config.texture_format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+
+        let new_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Crossfade New Texture"),
+            size: wgpu::Extent3d {
+                width: config.width,
+                height: config.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: config.texture_format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+
+        let (crossfade_pipeline, bind_group_layout) =
+            pipeline::create_crossfade_pipeline(device, config.texture_format);
+
+        let old_view = old_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let new_view = new_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let crossfade_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Crossfade Uniform Buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let crossfade_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Crossfade Bind Group"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&old_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&new_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Buffer(
+                        wgpu::BufferBinding {
+                            buffer: &crossfade_uniform_buffer,
+                            offset: 0,
+                            size: None,
+                        },
+                    ),
+                },
+            ],
+        });
+
+        Self {
+            active: true,
+            elapsed: 0.0,
+            duration,
+            progress: 0.0,
+            old_texture,
+            new_texture,
+            old_effect_index,
+            new_effect_index,
+            crossfade_pipeline,
+            crossfade_bind_group,
+            crossfade_uniform_buffer,
+        }
+    }
+
+    pub fn tick(&mut self, dt: f32) -> bool {
+        self.elapsed += dt;
+        self.progress = (self.elapsed / self.duration).min(1.0);
+        self.elapsed >= self.duration
+    }
+
+    pub fn transition_progress(&self) -> f32 {
+        self.progress.clamp(0.0, 1.0)
+    }
+}
+
+pub struct GpuRenderer {
+    pub instance: wgpu::Instance,
+    pub adapter: wgpu::Adapter,
+    pub device: Arc<wgpu::Device>,
+    pub queue: Arc<wgpu::Queue>,
+    pub config: RenderConfig,
+    pub render_target: RenderTexture,
+    pub feedback_target: RenderTexture,
+    pub intermediate_target: RenderTexture,
+    pub secondary_texture: Option<RenderTexture>,
+    pub readback_buffer: wgpu::Buffer,
+    pub padded_bytes_per_row: u32,
+    pub crossfade: Option<CrossfadeState>,
+    pub sampler: wgpu::Sampler,
+    pub effects: Arc<Mutex<Option<EffectRegistry>>>,
+    pub last_successful_index: Option<usize>,
+    pub engine_state: Option<Arc<Mutex<EngineState>>>,
+    pub audio_texture: Option<crate::renderer::AudioTexture>,
+}
+
+impl GpuRenderer {
+    pub async fn new(config: &RenderConfig) -> Result<Self, GpuError> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..Default::default()
+        });
+
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: None,
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok_or(GpuError::NoAdapter)?;
+
+        let (device, queue) = adapter
+            .request_device(
+                &wgpu::DeviceDescriptor {
+                    label: Some("Visualizer Device"),
+                    required_features: wgpu::Features::empty(),
+                    required_limits: wgpu::Limits::default(),
+                    memory_hints: wgpu::MemoryHints::Performance,
+                },
+                None,
+            )
+            .await?;
+        let device = Arc::new(device);
+        let queue = Arc::new(queue);
+
+        let render_target = texture::create_render_texture(&device, config);
+        let feedback_target = texture::create_render_texture(&device, config);
+        let intermediate_target = texture::create_render_texture(&device, config);
+        let (readback_buffer, padded_bytes_per_row) =
+            texture::create_readback_buffer(&device, config.width, config.height);
+        let sampler = pipeline::create_linear_sampler(&device);
+        let audio_texture = texture::create_audio_texture(&device);
+
+        Ok(Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            config: RenderConfig {
+                width: config.width,
+                height: config.height,
+                grid_width: config.grid_width,
+                grid_height: config.grid_height,
+                texture_format: config.texture_format,
+                transition_speed: config.transition_speed.clone(),
+                grid_refresh_rate: config.grid_refresh_rate,
+            },
+            render_target,
+            feedback_target,
+            intermediate_target,
+            secondary_texture: None,
+            readback_buffer,
+            padded_bytes_per_row,
+            crossfade: None,
+            sampler,
+            effects: Arc::new(Mutex::new(None)),
+            last_successful_index: None,
+            engine_state: None,
+            audio_texture: Some(audio_texture),
+        })
+    }
+
+    pub fn set_effect_registry(&mut self, registry: EffectRegistry) {
+        *self.effects.lock().unwrap() = Some(registry);
+    }
+
+    pub fn set_engine_state(&mut self, state: Arc<Mutex<EngineState>>) {
+        self.engine_state = Some(state);
+    }
+
+    pub fn get_effects_clone(&self) -> Arc<Mutex<Option<EffectRegistry>>> {
+        Arc::clone(&self.effects)
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), GpuError> {
+        self.device.poll(wgpu::Maintain::Wait);
+
+        self.config.grid_width = width;
+        self.config.grid_height = height;
+
+        self.render_target = texture::create_render_texture(&self.device, &self.config);
+        self.feedback_target = texture::create_render_texture(&self.device, &self.config);
+        self.intermediate_target = texture::create_render_texture(&self.device, &self.config);
+        self.secondary_texture = None;
+
+        let (buffer, padded) = texture::create_readback_buffer(
+            &self.device, self.config.width, self.config.height,
+        );
+        self.readback_buffer = buffer;
+        self.padded_bytes_per_row = padded;
+
+        if let Some(ref mut registry) = *self.effects.lock().unwrap() {
+            registry.init_all(&self.device, &self.config);
+        }
+
+        self.audio_texture = Some(texture::create_audio_texture(&self.device));
+
+        self.crossfade = None;
+
+        Ok(())
+    }
+
+    pub fn effect_count(&self) -> usize {
+        self.effects.lock().unwrap().as_ref().map_or(0, |r| r.len())
+    }
+
+    pub fn active_effect_name(&self) -> String {
+        self.effects.lock().unwrap().as_ref().map_or(String::new(), |r| r.active_name().to_string())
+    }
+
+    pub fn active_effect_index(&self) -> usize {
+        self.effects.lock().unwrap().as_ref().map_or(0, |r| r.active_index())
+    }
+
+    pub fn activate_effect(&mut self, index: usize) {
+        if let Some(ref mut registry) = *self.effects.lock().unwrap() {
+            registry.activate(index);
+        }
+    }
+
+    pub fn render_frame(
+        &mut self,
+        features: &AudioFeatures,
+        time_secs: f32,
+        dt_secs: f32,
+    ) -> Result<(), GpuError> {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Render Frame Encoder"),
+            });
+
+        let mut registry_guard = self
+            .effects
+            .lock()
+            .map_err(|_| GpuError::Other("Effects mutex poisoned".to_string()))?;
+        let registry = registry_guard.as_mut()
+            .ok_or_else(|| GpuError::Other("No effects registered".to_string()))?;
+
+        // Determine if we should use the multi-pass rendering pipeline for this frame.
+        let use_multi_pass = if let Some(ref crossfade) = self.crossfade {
+            if let Ok(new_effect) = registry.get_or_compile_effect(crossfade.new_effect_index, &self.device, &self.config) {
+                new_effect.is_multi_pass()
+            } else {
+                false
+            }
+        } else {
+            if let Ok(active_effect) = registry.get_or_compile_effect(registry.active, &self.device, &self.config) {
+                active_effect.is_multi_pass()
+            } else {
+                false
+            }
+        };
+
+        if !use_multi_pass {
+            // Swap render targets to alternate read/write targets (feedback ping-pong)
+            std::mem::swap(&mut self.render_target, &mut self.feedback_target);
+        }
+
+        let mut clear_crossfade = false;
+        let mut target_active_idx = None;
+
+        if let Some(ref mut crossfade) = self.crossfade {
+            let done = crossfade.tick(dt_secs);
+
+            let old_view = crossfade
+                .old_texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let new_view = crossfade
+                .new_texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+
+            // Compile on-demand old_effect
+            let mut old_compiled = false;
+            let old_res = registry.get_or_compile_effect(crossfade.old_effect_index, &self.device, &self.config);
+            match old_res {
+                Ok(old_effect) => {
+                    old_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
+                    if let Some(ref at) = self.audio_texture {
+                        old_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
+                    }
+                    old_effect.render(&mut encoder, &old_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    old_compiled = true;
+                }
+                Err(e) => {
+                    let name = registry.presets[crossfade.old_effect_index % registry.presets.len()].name.clone();
+                    let _ = crate::shaders::write_error_entry(&name, &e);
+                    if let Some(ref state_arc) = self.engine_state {
+                        if let Ok(mut s) = state_arc.lock() {
+                            s.last_hot_reload_error = Some(e.clone());
+                            s.hot_reload_error_frames_remaining = 120;
+                        }
+                    }
+                }
+            }
+
+            // Compile on-demand new_effect
+            let new_res = registry.get_or_compile_effect(crossfade.new_effect_index, &self.device, &self.config);
+            match new_res {
+                Ok(new_effect) => {
+                    new_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
+                    if let Some(ref at) = self.audio_texture {
+                        new_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
+                    }
+                    new_effect.render(&mut encoder, &new_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    if old_compiled {
+                        // Write crossfade uniforms and render pass
+                        let progress = crossfade.transition_progress();
+                        self.queue.write_buffer(
+                            &crossfade.crossfade_uniform_buffer,
+                            0,
+                            bytemuck::cast_slice(&[progress]),
+                        );
+
+                        {
+                            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                label: Some("Crossfade Pass"),
+                                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                    view: &self.render_target.view,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                })],
+                                depth_stencil_attachment: None,
+                                ..Default::default()
+                            });
+                            pass.set_pipeline(&crossfade.crossfade_pipeline);
+                            pass.set_bind_group(0, &crossfade.crossfade_bind_group, &[]);
+                            pass.draw(0..3, 0..1);
+                        }
+
+                        if done {
+                            self.last_successful_index = Some(crossfade.new_effect_index);
+                            clear_crossfade = true;
+                        }
+                    } else {
+                        // Old effect failed to compile, but new effect succeeded.
+                        // Abort crossfade and just render new effect directly on render_target.view
+                        self.last_successful_index = Some(crossfade.new_effect_index);
+                        target_active_idx = Some(crossfade.new_effect_index);
+                        clear_crossfade = true;
+                        new_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    }
+                }
+                Err(e) => {
+                    // New effect failed to compile!
+                    let name = registry.presets[crossfade.new_effect_index % registry.presets.len()].name.clone();
+                    let _ = crate::shaders::write_error_entry(&name, &e);
+                    tracing::warn!("New preset '{}' failed to compile: {}. Aborting crossfade.", name, e);
+                    if let Some(ref state_arc) = self.engine_state {
+                        if let Ok(mut s) = state_arc.lock() {
+                            s.last_hot_reload_error = Some(e.clone());
+                            s.hot_reload_error_frames_remaining = 120;
+                        }
+                    }
+
+                    // Abort crossfade, revert active to old_effect_index
+                    let old_idx = crossfade.old_effect_index;
+                    clear_crossfade = true;
+                    target_active_idx = Some(old_idx);
+
+                    // Try to compile and render old effect on render_target.view
+                    if let Ok(old_effect) = registry.get_or_compile_effect(old_idx, &self.device, &self.config) {
+                        self.last_successful_index = Some(old_idx);
+                        old_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
+                        if let Some(ref at) = self.audio_texture {
+                            old_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
+                        }
+                        old_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                    } else {
+                        // If even old effect fails, trigger fallback to Equaliser Bars
+                        if let Some(eq_idx) = registry.find_by_name("Equaliser Bars") {
+                            if let Ok(eq_effect) = registry.get_or_compile_effect(eq_idx, &self.device, &self.config) {
+                                target_active_idx = Some(eq_idx);
+                                self.last_successful_index = Some(eq_idx);
+                                eq_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
+                                eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            let active_idx = registry.active;
+            let res = registry.get_or_compile_effect(active_idx, &self.device, &self.config);
+            match res {
+                Ok(active_effect) => {
+                    self.last_successful_index = Some(active_idx);
+                    active_effect.update(
+                        &self.queue,
+                        features,
+                        time_secs,
+                        dt_secs,
+                        (self.config.width, self.config.height),
+                    );
+                    if let Some(ref at) = self.audio_texture {
+                        active_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
+                    }
+                    active_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                }
+                Err(err) => {
+                    // Write error entry to log
+                    let name = registry.presets[active_idx % registry.presets.len()].name.clone();
+                    let _ = crate::shaders::write_error_entry(&name, &err);
+                    tracing::warn!("Preset '{}' failed to compile: {}. Trying fallback.", name, err);
+                    if let Some(ref state_arc) = self.engine_state {
+                        if let Ok(mut s) = state_arc.lock() {
+                            s.last_hot_reload_error = Some(err.clone());
+                            s.hot_reload_error_frames_remaining = 120;
+                        }
+                    }
+
+                    // Fallback logic
+                    let mut fallback_success = false;
+                    let mut fallback_active_idx = None;
+
+                    // 1. Try last_successful_index
+                    if let Some(prev_idx) = self.last_successful_index {
+                        if prev_idx != active_idx {
+                            if let Ok(prev_effect) = registry.get_or_compile_effect(prev_idx, &self.device, &self.config) {
+                                prev_effect.update(
+                                    &self.queue,
+                                    features,
+                                    time_secs,
+                                    dt_secs,
+                                    (self.config.width, self.config.height),
+                                );
+                                if let Some(ref at) = self.audio_texture {
+                                    prev_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
+                                }
+                                prev_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                fallback_active_idx = Some(prev_idx);
+                                fallback_success = true;
+                            }
+                        }
+                    }
+
+                    // 2. If no success, fall back to "Equaliser Bars"
+                    if !fallback_success {
+                        if let Some(eq_idx) = registry.find_by_name("Equaliser Bars") {
+                            if let Ok(eq_effect) = registry.get_or_compile_effect(eq_idx, &self.device, &self.config) {
+                                self.last_successful_index = Some(eq_idx);
+                                eq_effect.update(
+                                    &self.queue,
+                                    features,
+                                    time_secs,
+                                    dt_secs,
+                                    (self.config.width, self.config.height),
+                                );
+                                eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                fallback_active_idx = Some(eq_idx);
+                                fallback_success = true;
+                            }
+                        }
+                    }
+
+                    if let Some(idx) = fallback_active_idx {
+                        registry.active = idx;
+                    }
+
+                    // 3. If even that fails, log error
+                    if !fallback_success {
+                        tracing::error!("All fallbacks failed for rendering!");
+                    }
+                }
+            }
+        }
+
+        if clear_crossfade {
+            self.crossfade = None;
+        }
+        if let Some(idx) = target_active_idx {
+            registry.active = idx;
+        }
+
+        if let Some(ref at) = self.audio_texture {
+            let fft_bins = &features.bins;
+            let waveform = &features.waveform;
+            at.write_audio_data(&self.queue, fft_bins, waveform);
+        }
+
+        if use_multi_pass {
+            std::mem::swap(&mut self.feedback_target, &mut self.intermediate_target);
+        }
+
+        drop(registry_guard);
+        self.queue.submit(std::iter::once(encoder.finish()));
+        Ok(())
+    }
+
+
+
+    pub fn handle_preset_switch(
+        &mut self,
+        old_effect_index: usize,
+        new_effect_index: usize,
+        transition_duration: f32,
+    ) {
+        if transition_duration <= 0.0 {
+            self.crossfade = None;
+        } else {
+            let crossfade = CrossfadeState::new(
+                &self.device,
+                &self.config,
+                &self.sampler,
+                old_effect_index,
+                new_effect_index,
+                transition_duration,
+            );
+            self.crossfade = Some(crossfade);
+        }
+    }
+
+    /// Clear any in-progress crossfade (used when the effect registry changes).
+    pub fn clear_crossfade(&mut self) -> bool {
+        if self.crossfade.is_some() {
+            self.crossfade = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn begin_readback(&self, encoder: &mut wgpu::CommandEncoder) {
+        texture::copy_texture_to_readback_buffer(
+            encoder,
+            &self.render_target.texture,
+            &self.readback_buffer,
+            self.config.width,
+            self.config.height,
+            self.padded_bytes_per_row,
+        );
+    }
+
+    pub fn readback_pixels(&self) -> Result<Vec<u8>, GpuError> {
+        let buffer_slice = self.readback_buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        rx.recv()
+            .map_err(|e| GpuError::Other(format!("Channel receive error: {}", e)))?
+            .map_err(|e| GpuError::Other(format!("Buffer map error: {}", e)))?;
+
+        let data = buffer_slice.get_mapped_range();
+        let unpadded_size = (self.config.width * 4) as usize * self.config.height as usize;
+        let mut pixels = Vec::with_capacity(unpadded_size);
+        let padded = self.padded_bytes_per_row as usize;
+        let unpadded_row = (self.config.width * 4) as usize;
+
+        for row in 0..self.config.height as usize {
+            let start = row * padded;
+            pixels.extend_from_slice(&data[start..start + unpadded_row]);
+        }
+
+        drop(data);
+        self.readback_buffer.unmap();
+        Ok(pixels)
+    }
+}

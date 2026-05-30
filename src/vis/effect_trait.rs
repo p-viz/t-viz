@@ -1,0 +1,44 @@
+use crate::fft::features::AudioFeatures;
+pub use crate::renderer::RenderConfig;
+
+pub trait VisualEffect: Send {
+    fn name(&self) -> &str;
+    fn init(&mut self, device: &wgpu::Device, config: &RenderConfig);
+    fn update(
+        &mut self,
+        queue: &wgpu::Queue,
+        features: &AudioFeatures,
+        time: f32,
+        dt: f32,
+        resolution: (u32, u32),
+    );
+    fn render(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        intermediate_view: Option<&wgpu::TextureView>,
+        feedback_view: Option<&wgpu::TextureView>,
+    );
+
+    /// Bind the audio texture as iChannel0. Default no-op (other effects use dummy textures).
+    /// DynamicEffect overrides this to recreate its bind group with the actual audio texture.
+    fn bind_audio_texture(&mut self, _device: &wgpu::Device, _view: &wgpu::TextureView) {}
+
+    /// Bind the feedback texture (previous frame). Default no-op.
+    /// DynamicEffect overrides this to recreate its bind group with the previous frame.
+    fn bind_feedback_texture(&mut self, _device: &wgpu::Device, _view: &wgpu::TextureView) {}
+
+    /// Bind both audio and feedback textures. Default no-op.
+    fn bind_textures(
+        &mut self,
+        _device: &wgpu::Device,
+        _audio_view: &wgpu::TextureView,
+        _feedback_view: &wgpu::TextureView,
+        _intermediate_view: &wgpu::TextureView,
+    ) {}
+
+    /// Query whether this effect uses a multi-pass pipeline. Default false.
+    fn is_multi_pass(&self) -> bool {
+        false
+    }
+}

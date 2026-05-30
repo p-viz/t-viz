@@ -1,0 +1,789 @@
+use regex::Regex;
+
+use super::isf;
+use super::transpile::{preprocess_for_naga, postprocess_wgsl, WGSL_ICANAL_PREAMBLE};
+
+#[derive(Debug, Clone)]
+pub struct Diagnostic {
+    pub feature: String,
+    pub description: String,
+    pub span: Option<(usize, usize)>,
+}
+
+impl Diagnostic {
+    pub fn human_readable(&self) -> String {
+        let span_hint = self.span.map(|(s, e)| {
+            format!(" (around byte {}–{})", s, e)
+        }).unwrap_or_default();
+        format!("Unsupported: {} — {}{}", self.feature, self.description, span_hint)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ShaderToyMetadata {
+    pub audio_channel: usize,
+}
+
+fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
+    let mat_re = Regex::new(r#"\b(mat[34])\s*\("#).unwrap();
+    for mat in mat_re.find_iter(glsl) {
+        let start = mat.end();
+        let mut depth = 0;
+        let mut comma_found = false;
+        let mut end_index = None;
+        for (i, c) in glsl[start..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    if depth == 0 {
+                        end_index = Some(start + i);
+                        break;
+                    } else {
+                        depth -= 1;
+                    }
+                }
+                ',' => {
+                    if depth == 0 {
+                        comma_found = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(end) = end_index {
+            if !comma_found {
+                return Some(Diagnostic {
+                    feature: "Matrix Construction from Single Vector".to_string(),
+                    description: format!(
+                        "Constructing a matrix ({}) from a single vector is not supported. Use explicit components (e.g., mat2(val.xy, val.zw)).",
+                        &glsl[mat.start()..mat.end() - 2]
+                    ),
+                    span: Some((mat.start(), end + 1)),
+                });
+            }
+        }
+    }
+    None
+}
+
+fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
+    let decl_re = Regex::new(r#"\b(ivec[234]|vec[234]|uvec[234])\s+(\w+)\b"#).unwrap();
+    let mut vec_vars = std::collections::HashSet::new();
+    vec_vars.insert("gl_FragCoord".to_string());
+    vec_vars.insert("fragCoord".to_string());
+    vec_vars.insert("uv".to_string());
+    vec_vars.insert("pos".to_string());
+    vec_vars.insert("coord".to_string());
+    
+    for cap in decl_re.captures_iter(glsl_source) {
+        if let Some(var_name) = cap.get(2) {
+            vec_vars.insert(var_name.as_str().to_string());
+        }
+    }
+
+    for (i, ch) in glsl_source.char_indices() {
+        if ch == '%' {
+            let lhs_slice = &glsl_source[..i];
+            let mut lhs_trimmed = lhs_slice.trim_end();
+            if lhs_trimmed.ends_with(')') {
+                let mut depth = 0;
+                let mut found_open_byte = None;
+                for (byte_idx, ch) in lhs_trimmed.char_indices().rev() {
+                    if ch == ')' {
+                        depth += 1;
+                    } else if ch == '(' {
+                        depth -= 1;
+                        if depth == 0 {
+                            found_open_byte = Some(byte_idx);
+                            break;
+                        }
+                    }
+                }
+                if let Some(open_byte) = found_open_byte {
+                    lhs_trimmed = lhs_trimmed[..open_byte].trim_end();
+                }
+            }
+            let lhs_word = lhs_trimmed
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .last()
+                .unwrap_or("");
+
+            let rhs_slice = &glsl_source[i + 1..];
+            let rhs_trimmed = rhs_slice.trim_start();
+            let rhs_word = rhs_trimmed
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+
+            let is_lhs_vector = vec_vars.contains(lhs_word) || 
+                matches!(lhs_word, "ivec2" | "vec2" | "ivec3" | "vec3" | "ivec4" | "vec4" | "uvec2" | "uvec3" | "uvec4");
+
+            if is_lhs_vector {
+                let is_rhs_vector = vec_vars.contains(rhs_word) || 
+                    matches!(rhs_word, "ivec2" | "vec2" | "ivec3" | "vec3" | "ivec4" | "vec4" | "uvec2" | "uvec3" | "uvec4");
+
+                if !is_rhs_vector {
+                    let start = i.saturating_sub(lhs_word.len() + (lhs_slice.len() - lhs_trimmed.len()));
+                    let end = i + 1 + (rhs_slice.len() - rhs_trimmed.len()) + rhs_word.len();
+                    return Some(Diagnostic {
+                        feature: "Scalar-Vector Binary Modulo".to_string(),
+                        description: format!(
+                            "Modulo operator on vector variable '{}' (e.g., u % 1024) is not supported. Use explicit vector constructor for the RHS (e.g., u % ivec2(1024)).",
+                            lhs_word
+                        ),
+                        span: Some((start, end)),
+                    });
+                }
+            }
+        }
+    }
+
+    None
+}
+
+pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagnostic> {
+    if let Some(diag) = check_matrix_constructors(glsl_source) {
+        return Err(diag);
+    }
+    if let Some(diag) = check_modulo_compatibility(glsl_source) {
+        return Err(diag);
+    }
+    if is_isf {
+        let re_swizzle_op = Regex::new(r#"\b\w+\.(xy|xz|yz|xyz|rgb|xyzw|xz)\s*(\*=|\+=|-=|/=)"#).unwrap();
+        if let Some(mat) = re_swizzle_op.find(glsl_source) {
+            return Err(Diagnostic {
+                feature: "Swizzle Operator Assignment".to_string(),
+                description: "In-place operator assignment to swizzles (e.g., p.xz *= rot) is not supported. Use explicit temporary assignments or scalar arithmetic instead.".to_string(),
+                span: Some((mat.start(), mat.end())),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Strip or rewrite GLSL version directives so Naga's GLSL-in frontend
+/// can parse the shader. Naga only accepts desktop GLSL (440/450/460);
+/// ES 300 shaders must have their version directive removed or rewritten.
+///
+/// Returns the source with the version directive replaced by `#version 440 core`.
+/// If no version directive exists, returns the source unchanged
+/// (the caller's preamble injection will add one).
+pub fn normalize_version(glsl_source: &str) -> String {
+    let version_re = Regex::new(r"(?m)^\s*#\s*version\s+\d+\s*(core|es|compatibility)\s*$").unwrap();
+    version_re.replace(glsl_source, "#version 440 core").to_string()
+}
+
+/// Detect if the shader already has a uniform block declaration.
+/// Returns Some(block_name) if found, None otherwise.
+///
+/// Matches GLSL uniform block syntax including layout qualifiers
+/// (std140, std430, packed, buffer).
+pub fn detect_uniform_block(glsl_source: &str) -> Option<String> {
+    let block_re = Regex::new(r#"uniform\s+(std140|std430|packed|buffer)?\s*(\w+)\s*\{"#).unwrap();
+    block_re.captures(glsl_source).map(|c| c[2].to_string())
+}
+
+/// Find the end of a uniform block declaration by counting braces.
+/// Returns the index after the closing brace, or None if unbalanced.
+fn find_uniform_block_end(glsl_source: &str, start: usize) -> Option<usize> {
+    let mut chars = glsl_source[start..].char_indices();
+    let mut depth = 0;
+
+    while let Some((i, ch)) = chars.next() {
+        match ch {
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(start + i + 1),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+
+    None
+}
+
+/// Find the span of a uniform block starting from the "uniform" keyword.
+/// Returns (start_of_uniform, end_after_brace) or None.
+fn find_uniform_block_span(glsl_source: &str) -> Option<(usize, usize)> {
+    let block_re = Regex::new(r#"uniform\s+(std140|std430|packed|buffer)?\s*(\w+)\s*\{"#).unwrap();
+    if let Some(cap) = block_re.captures(glsl_source) {
+        let start = cap.get(0).unwrap().start();
+        let after_brace = cap.get(0).unwrap().end();
+        let end = find_uniform_block_end(glsl_source, after_brace)?;
+        Some((start, end))
+    } else {
+        None
+    }
+}
+
+/// Inject ISF uniform struct into GLSL source.
+///
+/// Extracts SHADERDATA block, deserializes ISF metadata, generates GLSL struct,
+/// and prepends it to the source. Returns original source unchanged if no
+/// SHADERDATA block is found or if deserialization fails.
+pub fn inject_isf_uniforms(glsl_source: &str) -> String {
+    match isf::extract_isf_block(glsl_source) {
+        None => glsl_source.to_string(),
+        Some(json_str) => match isf::deserialize_isf(&json_str) {
+            Err(_) => glsl_source.to_string(),
+            Ok(metadata) => {
+                let struct_str = isf::generate_uniform_struct(&metadata.inputs);
+                format!("{}\n\n{}", struct_str, glsl_source)
+            }
+        },
+    }
+}
+
+pub fn inject_shadertoy_preamble(glsl_source: &str) -> String {
+    // Step 1: Normalize version directive
+    let normalized = normalize_version(glsl_source);
+
+    // Step 2: Check for existing uniform block in the normalized shader (before preamble injection)
+    // and strip it if found.
+    let source_after_uniform = if let Some((start, end)) = find_uniform_block_span(&normalized) {
+        let before_block = &normalized[..start];
+        let after_block = &normalized[end..];
+
+        // Remove trailing semicolons/whitespace from before_block
+        let before_block = before_block.trim_end_matches(|c: char| c == ';' || c.is_whitespace());
+        // Remove leading semicolons/whitespace from after_block
+        let after_block = after_block.trim_start_matches(|c: char| c == ';' || c.is_whitespace());
+
+        if after_block.is_empty() {
+            before_block.to_string()
+        } else {
+            format!("{}\n{}", before_block, after_block)
+        }
+    } else {
+        normalized.to_string()
+    };
+
+    let main_image_re = Regex::new(r"\bmainImage\b").unwrap();
+    let renamed = main_image_re.replace_all(&source_after_uniform, "shadertoy_main").to_string();
+
+    let wrapper = format!(
+        "{}\n\nvoid main() {{\n    vec2 fragCoord = gl_FragCoord.xy;\n\
+        for (int i = 0; i < 10; ++i) iChannelTime[i] = time;\n\
+        shadertoy_main(fragColor, fragCoord);\n}}\n",
+        renamed
+    );
+
+    format!("{}\n{}", PREAMBLE, wrapper)
+}
+
+const PREAMBLE: &str = r#"#version 440 core
+layout(location = 0) out vec4 fragColor;
+
+layout(binding = 0) uniform AudioBlock {
+    float bass;
+    float mid;
+    float treble;
+    float total_energy;
+    float spectral_flux;
+    int beat;
+    float time;
+    float delta_time;
+    vec2 resolution;
+    float iAudioLevel_x;
+    float iAudioLevel_y;
+    float iAudio_total;
+    float iDate_x;
+    float iDate_y;
+    float iDate_z;
+    float iDate_w;
+    vec4 iChannelResolution[10];
+    vec4 iMouse;
+    int iMouseButton;
+    float iSampleRate;
+    vec2 _pad;
+    vec4 rand_frame;
+};
+
+#define gl_FragCoord vec4(gl_FragCoord.x * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
+#define iResolution vec3(resolution.y > 0.0 ? resolution * (1080.0 / resolution.y) : resolution, 0.0)
+#define iTime time
+#define iTimeDelta delta_time
+#define iFrame int(time * 60.0)
+#define u_bass bass
+#define u_mid mid
+#define u_treble treble
+#define u_energy total_energy
+#define u_beat beat
+#define iAudioLevel vec2(iAudioLevel_x, iAudioLevel_y)
+#define iAudio iAudio_total
+#define iDate vec4(iDate_x, iDate_y, iDate_z, iDate_w)
+#define iMouse iMouse
+#define iMouseButton int(iMouseButton)
+#define iSampleRate iSampleRate
+
+float iChannelTime[10];
+
+// iChannel helper function placeholders for Naga transpiler compatibility
+vec4 ichannel_sample_0(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_0(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_0(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_0(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_0(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_0(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_0(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_1(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_1(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_1(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_2(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_2(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_2(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_3(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_3(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_3(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_4(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_4(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_4(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_5(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_5(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_5(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_6(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_6(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_6(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_7(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_7(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_7(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_8(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_8(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_8(ivec2 uv, int lod) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec3 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_lod_9(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_9(vec3 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_texel_fetch_9(ivec2 uv, int lod) { return vec4(0.0); }
+"#;
+
+/// WGSL preamble with iChannel texture+sampler bindings.
+/// Naga's GLSL frontend doesn't support sampler2D declarations,
+/// so we inject these bindings directly into the WGSL output.
+pub fn transpile_preset(source: &str) -> Result<String, String> {
+    let normalized = normalize_version(source);
+    let injected = inject_shadertoy_preamble(&normalized);
+    let preprocessed = preprocess_for_naga(&injected);
+    let wgsl = match super::transpile::glsl_to_wgsl(&preprocessed) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("--- PREPROCESSED GLSL ---");
+            for (i, line) in preprocessed.lines().enumerate() {
+                eprintln!("{:4}: {}", i + 1, line);
+            }
+            eprintln!("-------------------------");
+            return Err(e);
+        }
+    };
+    let wgsl = postprocess_wgsl(&wgsl);
+    // Prepend iChannel bindings (Naga can't handle sampler2D in GLSL)
+    Ok(format!("{}\n{}", WGSL_ICANAL_PREAMBLE, wgsl))
+}
+
+pub fn has_shadertoy_entry_point(glsl_source: &str) -> bool {
+    glsl_source.contains("mainImage(") && glsl_source.contains("fragCoord")
+}
+
+/// Detect which iChannelN references exist in shader source.
+/// Returns a sorted Vec of unique channel indices (0-9) that are referenced.
+pub fn detect_ichannel_references(glsl_source: &str) -> Vec<usize> {
+    let re = regex::Regex::new(r"\biChannel(\d)\b").unwrap();
+    let mut channels: Vec<usize> = re
+        .captures_iter(glsl_source)
+        .filter_map(|cap| cap[1].parse().ok())
+        .filter(|&n| n <= 9)
+        .collect();
+    channels.sort();
+    channels.dedup();
+    channels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A complete Shadertoy shader matching the format of real presets (no #version directive)
+    // The preamble injected by inject_shadertoy_preamble adds #version 440 core and wraps mainImage
+    const GLSL_SHADER: &str = r#"precision mediump float;
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    fragColor = vec4(0.5, 0.5, 0.5, 1.0);
+}
+"#;
+
+    #[test]
+    fn test_transpile_preset_es300() {
+        // ES300 shader should be normalized to #version 440 and transpiled
+        let result = transpile_preset(GLSL_SHADER);
+        assert!(result.is_ok(), "ES300 transpile failed: {:?}", result.err());
+        let wgsl = result.unwrap();
+        assert!(wgsl.contains("fn fs_main("), "Output should contain fs_main entry point");
+    }
+
+    #[test]
+    fn test_transpile_preset_output_contains_fs_main() {
+        let result = transpile_preset(GLSL_SHADER);
+        let wgsl = result.unwrap();
+        assert!(wgsl.contains("fn fs_main("));
+        assert!(!wgsl.contains("fn main("));
+    }
+
+    #[test]
+    fn test_transpile_preset_audio_reactive() {
+        let result = transpile_preset(GLSL_SHADER);
+        let wgsl = result.unwrap();
+        assert!(wgsl.contains("AudioBlock"), "Output should contain AudioBlock uniform");
+    }
+
+    #[test]
+    fn test_normalize_version_es300() {
+        let result = normalize_version("#version 300 es\nvoid main() {}");
+        assert!(result.contains("#version 440 core"));
+    }
+
+    #[test]
+    fn test_normalize_version_desktop() {
+        let result = normalize_version("#version 450 core\nvoid main() {}");
+        assert!(result.contains("#version 440 core"));
+    }
+
+    #[test]
+    fn test_normalize_version_no_directive() {
+        let source = "void main() {}";
+        let result = normalize_version(source);
+        assert_eq!(result, source);
+    }
+
+    #[test]
+    fn test_inject_shadertoy_preamble_renames_main_image() {
+        let src = "void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    fragColor = vec4(1.0);
+}";
+        let result = inject_shadertoy_preamble(src);
+        assert!(result.contains("shadertoy_main("));
+        assert!(!result.contains("mainImage("));
+    }
+
+    #[test]
+    fn test_has_shadertoy_entry_point_true() {
+        assert!(has_shadertoy_entry_point("void mainImage(out vec4 c, in vec2 fragCoord) {}"));
+    }
+
+    #[test]
+    fn test_has_shadertoy_entry_point_false() {
+        assert!(!has_shadertoy_entry_point("void main() {}"));
+        assert!(!has_shadertoy_entry_point("void mainImage() {}"));
+        assert!(!has_shadertoy_entry_point("void someFunc(out vec4 c, in vec2 p) {}"));
+    }
+
+    #[test]
+    fn test_check_compatibility_allows_clean_shader() {
+        let clean = "#version 440 core\nvoid main() {}";
+        assert!(check_compatibility(clean, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_allows_ichannel_shader() {
+        let with_channel = "#version 440 core\nuniform sampler2D iChannel0;\nvoid main() {}";
+        assert!(check_compatibility(with_channel, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_allows_sampler2d() {
+        let with_sampler = "#version 440 core\nuniform sampler2D mySampler;\nvoid main() {}";
+        assert!(check_compatibility(with_sampler, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_allows_texture_call() {
+        let with_texture = "#version 440 core\nvoid main() { texture(s, v); }";
+        assert!(check_compatibility(with_texture, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_allows_es300() {
+        let es300 = "#version 300 es\nprecision mediump float;\nvoid main() {}";
+        let diag = check_compatibility(es300, false);
+        assert!(diag.is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_flags_swizzle_operator_assignment() {
+        let bad1 = "void main() { p.xz *= rot1; }";
+        let bad2 = "void main() { v.xy += offset; }";
+        let bad3 = "void main() { color.rgb /= divisor; }";
+        // True passes is_isf, which should trigger swizzle checks
+        assert!(check_compatibility(bad1, true).is_err());
+        assert!(check_compatibility(bad2, true).is_err());
+        assert!(check_compatibility(bad3, true).is_err());
+        // False should not trigger swizzle checks
+        assert!(check_compatibility(bad1, false).is_ok());
+        assert!(check_compatibility(bad2, false).is_ok());
+        assert!(check_compatibility(bad3, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_flags_matrix_construction() {
+        let bad = "void main() { p.xyz *= mat3(cos(t * 0.15 + vec9(0))); }";
+        let good = "void main() { p.xyz *= mat3(m.xyz, m.yzw, m.zwx); }";
+        assert!(check_compatibility(bad, false).is_err());
+        assert!(check_compatibility(good, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_flags_scalar_vector_modulo() {
+        let bad1 = "void main() { ivec2 u; u % 1024; }";
+        let bad2 = "void main() { vec2 uv; uv % 2; }";
+        let bad3 = "void main() { ivec2(1) % 1024; }";
+        let good1 = "void main() { int c; c % 18; }";
+        let good2 = "void main() { ivec2 u; u % ivec2(1024); }";
+        assert!(check_compatibility(bad1, false).is_err());
+        assert!(check_compatibility(bad2, false).is_err());
+        assert!(check_compatibility(bad3, false).is_err());
+        assert!(check_compatibility(good1, false).is_ok());
+        assert!(check_compatibility(good2, false).is_ok());
+    }
+
+    #[test]
+    fn test_inject_shadertoy_preamble_strips_placeholder_uniform_block() {
+        let src = r#"#version 300 es
+uniform AudioBlock {
+    float bass;
+    float mid;
+    float treble;
+};
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    fragColor = vec4(bass, mid, treble, 1.0);
+}"#;
+        let result = inject_shadertoy_preamble(src);
+        let count = result.matches("uniform AudioBlock").count();
+        assert_eq!(count, 1, "uniform AudioBlock should only be defined once in the output");
+    }
+
+    #[test]
+    fn test_detect_ichannel_single() {
+        let src = "void main() { vec4 c = texture(iChannel0, uv); }";
+        let channels = detect_ichannel_references(src);
+        assert_eq!(channels, vec![0]);
+    }
+
+    #[test]
+    fn test_detect_ichannel_multiple() {
+        let src = "void main() {
+            vec4 a = texture(iChannel0, uv);
+            vec4 b = texture(iChannel2, uv);
+            vec4 c = texture(iChannel5, uv);
+        }";
+        let channels = detect_ichannel_references(src);
+        assert_eq!(channels, vec![0, 2, 5]);
+    }
+
+    #[test]
+    fn test_detect_ichannel_none() {
+        let src = "void main() { fragColor = vec4(1.0); }";
+        let channels = detect_ichannel_references(src);
+        assert_eq!(channels, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn test_detect_ichannel_dedup() {
+        let src = "void main() {
+            texture(iChannel0, uv);
+            texture(iChannel0, uv);
+            texture(iChannel1, uv);
+        }";
+        let channels = detect_ichannel_references(src);
+        assert_eq!(channels, vec![0, 1]);
+    }
+
+    #[test]
+    fn test_detect_ichannel_invalid_index() {
+        let src = "void main() { texture(iChannel10, uv); }";
+        let channels = detect_ichannel_references(src);
+        assert_eq!(channels, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn test_transpile_preset_ichannel_texture_passthrough() {
+        let src = r#"void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+            vec2 uv = fragCoord / vec2(100.0);
+            fragColor = texture(iChannel0, uv);
+        }"#;
+        let result = transpile_preset(src);
+        assert!(result.is_ok(), "Transpile with iChannel should succeed: {:?}", result.err());
+        let wgsl = result.unwrap();
+        // The iChannel bindings are prepended by WGSL_ICANAL_PREAMBLE
+        assert!(wgsl.contains("iChannel0"), "WGSL should reference iChannel0 texture");
+        // verify the shader transpiles without errors (Naga handles the texture→textureSample conversion)
+        assert!(wgsl.contains("fn fs_main("), "WGSL should contain fragment shader entry point");
+    }
+
+    #[test]
+    fn test_naga_native_sampler2d() {
+        let src = r#"void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+            vec2 uv = fragCoord / vec2(100.0);
+            fragColor = texture(iChannel0, uv);
+        }"#;
+        let result = transpile_preset(src);
+        assert!(result.is_ok());
+        let wgsl = result.unwrap();
+        assert!(wgsl.contains("textureSample(iChannel0, iChannelSampler0, uv)"), "WGSL did not contain expected textureSample:\n{}", wgsl);
+    }
+
+    #[test]
+    fn test_transpile_preset_multiple_ichannels() {
+        let src = r#"void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+            vec2 uv = fragCoord / vec2(100.0);
+            vec4 col1 = texture(iChannel0, uv + vec2(0.1, 0.2));
+            vec4 col2 = texture(iChannel0, uv * 2.0);
+            vec4 col3 = textureLod(iChannel1, uv, 2.0);
+            fragColor = col1 + col2 + col3;
+        }"#;
+        let result = transpile_preset(src);
+        assert!(result.is_ok(), "Transpile with multiple iChannels failed: {:?}", result.err());
+        let wgsl = result.unwrap();
+        assert!(wgsl.contains("textureSample(iChannel0, iChannelSampler0, "), "WGSL did not contain expected textureSample 1:\n{}", wgsl);
+        assert!(wgsl.contains("textureSampleLevel(iChannel1, iChannelSampler1, "), "WGSL did not contain expected textureSampleLevel:\n{}", wgsl);
+    }
+
+    #[test]
+    fn test_shadertoy_presets_compilation() {
+        use crate::vis::VisualEffect;
+        let dir = std::path::Path::new("presets/st");
+        if !dir.exists() {
+            return;
+        }
+
+        let (device, queue, has_gpu) = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                ..Default::default()
+            });
+            let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await;
+            if let Some(adapter) = adapter {
+                if let Ok((device, queue)) = adapter.request_device(&wgpu::DeviceDescriptor::default(), None).await {
+                    (Some(device), Some(queue), true)
+                } else {
+                    (None, None, false)
+                }
+            } else {
+                (None, None, false)
+            }
+        });
+
+        let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
+        let mut compiled_count = 0;
+        for entry in paths {
+            let entry = entry.expect("Failed to read directory entry");
+            let path = entry.path();
+            let ext = path.extension().and_then(|s| s.to_str());
+            
+            if ext == Some("glsl") || ext == Some("json") {
+                let shader_source = super::super::loader::read_shader_source(&path)
+                    .unwrap_or_else(|e| panic!("Failed to read source from {}: {}", path.display(), e));
+                
+                if has_gpu {
+                    if let (Some(dev), Some(q)) = (device.as_ref(), queue.as_ref()) {
+                        let render_config = crate::renderer::RenderConfig {
+                            width: 800,
+                            height: 600,
+                            grid_width: 80,
+                            grid_height: 24,
+                            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                            transition_speed: crate::renderer::TransitionSpeed::Standard,
+                            grid_refresh_rate: 60,
+                        };
+                        let mut effect = super::super::loader::load_shader_as_effect(&shader_source, dev, &render_config)
+                            .unwrap_or_else(|e| panic!("Failed to compile dynamic effect {}: {}", path.display(), e));
+                        println!("Preset: {:?} -> metadata: {:?}", path.file_name().unwrap(), shader_source.shadertoy_metadata);
+
+                        let mut features = crate::fft::features::AudioFeatures::default();
+                        features.bass = 1.0;
+                        features.mid = 1.0;
+                        features.treble = 1.0;
+                        features.total_energy = 1.0;
+                        features.bins = [0.5; 512];
+                        features.waveform = [0.5; 512];
+
+                        let audio_texture = crate::renderer::texture::create_audio_texture(dev);
+                        audio_texture.write_audio_data(q, &features.bins, &features.waveform);
+
+                        effect.update(q, &features, 1.0, 0.016, (800, 600));
+                        effect.bind_audio_texture(dev, &audio_texture.view);
+
+                        let render_target = crate::renderer::texture::create_render_texture(dev, &render_config);
+                        let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+                        effect.render(&mut encoder, &render_target.view, None, None);
+
+                        let (readback_buffer, padded_bytes_per_row) = crate::renderer::texture::create_readback_buffer(dev, 800, 600);
+                        crate::renderer::texture::copy_texture_to_readback_buffer(
+                            &mut encoder,
+                            &render_target.texture,
+                            &readback_buffer,
+                            800,
+                            600,
+                            padded_bytes_per_row,
+                        );
+
+                        q.submit(std::iter::once(encoder.finish()));
+
+                        let buffer_slice = readback_buffer.slice(..);
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
+                            let _ = tx.send(result);
+                        });
+                        dev.poll(wgpu::Maintain::Wait);
+                        rx.recv().unwrap().unwrap();
+
+                        let data = buffer_slice.get_mapped_range();
+                        let mut all_black = true;
+                        for &byte in data.iter() {
+                            if byte != 0 {
+                                all_black = false;
+                                break;
+                            }
+                        }
+                        println!("Testing compilation and render of: {:?} -> all_black: {}", path.file_name().unwrap(), all_black);
+                    }
+                }
+                compiled_count += 1;
+            }
+        }
+        assert!(compiled_count > 0, "Should have compiled at least one ShaderToy preset");
+    }
+
+}
+
+

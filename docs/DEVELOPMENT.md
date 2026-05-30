@@ -11,14 +11,31 @@
 ### Project Structure
 
 ```
-docs/
-  COMPATIBILITY.md  ← Compatibility rules and examples
-  DEVELOPMENT.md    ← This file: development workflow
-presets/
-  <preset>.glsl     ← Your shader presets
-  example.milk      ← MilkDrop preset (experimental)
-  glitch.wgsl       ← Native WGSL preset
-shader-errors.log   ← Generated next to the binary: incompatibility errors
+t-viz/
+├── Cargo.toml              # Rust project manifest
+├── build.rs                # Preset directory copy during build
+├── src/
+│   ├── main.rs             # Binary entry point, main loop
+│   ├── lib.rs              # Library exports for testing
+│   ├── audio/              # Audio engine: loader, player, scan, seek
+│   ├── config/             # CLI parsing, settings
+│   ├── controls/           # Keyboard input, terminal
+│   ├── engine/             # Engine orchestration, state machine
+│   ├── fft/                # FFT analysis: processor, bands, features
+│   ├── renderer/           # GPU rendering: GpuRenderer, RenderGraph, pipelines
+│   ├── shaders/            # Transpilation: GLSL→WGSL, ISF, MilkDrop, MathEngine
+│   ├── transport/          # Terminal output: CharGrid, glyphs, capabilities
+│   └── vis/                # Visual effects: built-ins, DynamicEffect, registry
+├── docs/
+│   ├── DEVELOPMENT.md      # This file
+│   └── COMPATIBILITY.md    # Preset compatibility guide
+├── presets/                # Built-in and user shaders
+│   ├── *.wgsl             # Native WGSL presets
+│   ├── *.glsl             # ShaderToy GLSL presets
+│   ├── *.json             # ShaderToy JSON (multi-pass)
+│   ├── *.fs / *.vs         # ISF presets
+│   └── *.milk             # MilkDrop presets
+└── shader-errors.log       # Generated: shader incompatibility errors
 ```
 
 ## Shader Development Workflow

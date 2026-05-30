@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 02-03-PLAN.md
-last_updated: "2026-05-30T15:35:16.888Z"
-last_activity: 2026-05-30 -- Phase 3 planning complete
+stopped_at: Completed 03-01-PLAN.md
+last_updated: "2026-05-30T16:44:00.000Z"
+last_activity: 2026-05-30 -- Phase 03 Plan 01 executed
 progress:
   total_phases: 6
   completed_phases: 2
   total_plans: 8
-  completed_plans: 5
-  percent: 33
+  completed_plans: 6
+  percent: 75
 ---
 
 # Project State
@@ -25,12 +25,12 @@ See: .planning/PROJECT.md (updated 2026-05-29)
 
 ## Current Position
 
-Phase: 03 — IN-PLANNING
-Plan: 0 of 3
+Phase: 03 (performance-name-alignment) — EXECUTING
+Plan: 2 of 3
 Status: Ready to execute
-Last activity: 2026-05-30 -- Phase 3 planning complete
+Last activity: 2026-05-30
 
-Progress: [██████████] 100%
+Progress: [████████░░] 75%
 
 ## Performance Metrics
 
@@ -55,6 +55,7 @@ Progress: [██████████] 100%
 | Phase 02-big-file-splitting P01 | 21min | 4 tasks | 8 files |
 | Phase 02-big-file-splitting P02 | 22min | 5 tasks | 6 files |
 | Phase 02-big-file-splitting P03 | 210min | 10 tasks | 11 files |
+| Phase 03-performance-name-alignment P01 | 5min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -66,6 +67,7 @@ Recent decisions affecting current work:
 - **Explicit-parameter pattern**: Extracted standalone functions take parameters they need rather than &self, enabling testability without MathEngine
 - **Re-exports in math_engine.rs**: Type re-exports kept for external consumers (dynamic_effect.rs, milkdrop_pipelines.rs, geom_pipelines.rs) to prevent import breakage
 - **No equation_parser dependency on rewrite_buffer_expressions**: Variable discovery happens in MathEngine::new(), not inside parse_equations()
+- **LazyLock<Regex> statics for hot-path regex compilation**: 56 static LazyLock<Regex> declarations across 6 shader transpilation files — compiled once per process lifetime on first access instead of per preset load
 
 - **Roadmap structure**: 6 phases ordered debt-first (safety → splitting → perf → tests → features → docs)
 - **Phase 1 scope**: Critical-path unwrap cleanup (main.rs/gpu.rs/hot_reload) + mutex poison recovery + panic guard + build.rs fix — highest-risk items first
@@ -89,6 +91,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-05-30T16:30:00.000Z
-Stopped at: Completed 02-03-PLAN.md
+Last session: 2026-05-30T16:44:00.000Z
+Stopped at: Completed 03-01-PLAN.md
 Resume file: None

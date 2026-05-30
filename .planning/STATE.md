@@ -1,17 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v0.8
-milestone_name: Debt Cleanup & Multi-Pass
-status: shipped
-stopped_at: Milestone v0.8 complete
-last_updated: "2026-05-30T22:00:00.000Z"
-last_activity: 2026-05-30 -- Milestone v0.8 archived and tagged
+milestone: v0.81
+milestone_name: Bug Fixes
+status: planning
+last_updated: "2026-05-30T23:49:10.619Z"
+last_activity: 2026-05-30
 progress:
-  total_phases: 6
-  completed_phases: 6
-  total_plans: 19
-  completed_plans: 19
-  percent: 100
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -25,11 +24,10 @@ See: .planning/PROJECT.md (updated 2026-05-30)
 
 ## Current Position
 
-Phase: All complete — v0.8 SHIPPED
-Status: Milestone v0.8 archived
-Last activity: 2026-05-30 -- Milestone v0.8 archived and tagged
-
-Progress: [██████████] 100%
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-05-30 — Milestone v0.81 started
 
 ## Performance Metrics
 

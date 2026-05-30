@@ -8,6 +8,16 @@ GPU-accelerated terminal audio visualizer with multi-pass rendering. Plays local
 
 Users see real-time GPU-accelerated audio visualization in their terminal from local audio files.
 
+## Current Milestone: v0.81 Bug Fixes
+
+**Goal:** Fix audio playback end handling, seek time alignment, and previous-track navigation UX.
+
+**Target features:**
+- Single file playback stops correctly at track end
+- Repeat One/All modes work correctly with single and multi-file playlists
+- Seek operation aligns GPU shader time with audio position
+- Previous track navigation: single-tap returns current, double-tap goes previous, no wrap at index 0
+
 ## Requirements
 
 ### Validated
@@ -42,7 +52,22 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 
 ### Active
 
-(No active requirements — next milestone to be defined via /gsd-new-milestone)
+- [ ] **PLAY-01**: Single audio file playback stops correctly at track end — clock halts, app state transitions to Paused when repeat is Off
+- [ ] **PLAY-02**: Repeat One mode correctly reloads and restarts a single track without infinite reload loops
+- [ ] **PLAY-03**: Repeat All mode correctly wraps to first track after last track ends
+- [ ] **SEEK-01**: Seek operation aligns GPU shader elapsed time with actual audio position (no visual discontinuity)
+- [ ] **NAV-01**: `previous_track()` single-tap returns current track; double-tap goes to previous track
+- [ ] **NAV-02**: When at index 0, double-tap stays at index 0 (no wrap-around to last track)
+
+### Out of Scope
+
+- Configurable preset cache size — deferred, low user impact
+- Async GPU readback — deferred, too complex for current milestone
+- Global gmegabuf isolation — deferred, low risk for local-only app
+- Render resolution auto-scaling — deferred, minor optimization
+- New built-in visual effects — scope was cleanup, not new features
+- wgpu version upgrade — stay pinned to 22 for stability
+- main.rs main loop extraction — architectural debt, deferred from SPLT-01
 
 ### Out of Scope
 
@@ -87,6 +112,23 @@ RenderGraph DAG-based multi-pass pipeline handles ShaderToy, ISF, and MilkDrop p
 | Mutex poison recovery pattern | .unwrap_or_else(\|e\| e.into_inner()) | ✓ Good — consistent across all modules |
 | main.rs not fully split | Main loop too coupled to extract safely | ⚠️ Revisit — still 902 lines |
 
+## Evolution
+
+This document evolves at phase transitions and milestone boundaries.
+
+**After each phase transition** (via `/gsd-transition`):
+1. Requirements invalidated? → Move to Out of Scope with reason
+2. Requirements validated? → Move to Validated with phase reference
+3. New requirements emerged? → Add to Active
+4. Decisions to log? → Add to Key Decisions
+5. "What This Is" still accurate? → Update if drifted
+
+**After each milestone** (via `/gsd-complete-milestone`):
+1. Full review of all sections
+2. Core Value check — still the right priority?
+3. Audit Out of Scope — reasons still valid?
+4. Update Context with current state
+
 ---
 
-*Last updated: 2026-05-30 after v0.8 milestone*
+*Last updated: 2026-05-31 after v0.81 milestone started*

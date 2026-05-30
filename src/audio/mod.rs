@@ -1,9 +1,11 @@
 pub mod loader;
 pub mod player;
+pub mod scan;
 pub mod seek;
 
 pub use loader::{AudioError, AudioLoader, AudioFormat, LoadedAudio, TrackMeta};
 pub use player::{AudioPlayer, PlayerError};
+pub use scan::*;
 pub use seek::{SeekTarget, SeekError};
 
 use std::sync::{Arc, Mutex};

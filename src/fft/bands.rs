@@ -85,6 +85,10 @@ pub fn compute_band_energy(spectrum: &[Complex<f32>], config: &BandConfig, histo
 
 /// Helper: sum of |re² + im²| for bins in [start, end).
 pub fn energy_range(spectrum: &[Complex<f32>], start: usize, end: usize) -> f32 {
+    if spectrum.is_empty() || start >= spectrum.len() {
+        return 0.0;
+    }
+    let end = end.min(spectrum.len());
     spectrum[start..end]
         .iter()
         .map(|c| c.re * c.re + c.im * c.im)

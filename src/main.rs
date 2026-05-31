@@ -216,8 +216,9 @@ fn main() {
     }));
 
     // Initialize GPU renderer (headless wgpu)
+    let startup_config = render_config.lock().expect("failed to lock render_config for GPU/transport init").clone();
     let mut gpu_renderer = match pollster::block_on(
-        GpuRenderer::new(&render_config.lock().unwrap())
+        GpuRenderer::new(&startup_config)
     ) {
         Ok(renderer) => renderer,
         Err(e) => {
@@ -227,7 +228,7 @@ fn main() {
     };
 
     // Initialize terminal transport
-    let mut transport = Transport::new(&render_config.lock().unwrap());
+    let mut transport = Transport::new(&startup_config);
     tracing::info!(
         "Terminal: {}",
         t_viz::transport::capabilities_string(transport.capabilities())
@@ -430,7 +431,7 @@ fn main() {
         // Rolling max normalization state for EQ bins is now in eq_rolling_max
 
         let (mut last_term_cols, mut last_term_rows) = {
-            let cfg = render_config.lock().unwrap();
+            let cfg = render_config.lock().expect("failed to lock render_config for resize snapshot").clone();
             (cfg.grid_width, cfg.grid_height)
         };
 

@@ -8,8 +8,8 @@ last_activity: 2026-05-31
 progress:
   total_phases: 4
   completed_phases: 4
-  total_plans: 4
-  completed_plans: 4
+  total_plans: 10
+  completed_plans: 10
   percent: 100
 ---
 

@@ -42,6 +42,7 @@ pub enum GpuError {
     NoAdapter,
     DeviceRequestFailed(wgpu::RequestDeviceError),
     NotReady,
+    BufferTooSmall,
     Other(String),
 }
 
@@ -51,6 +52,7 @@ impl std::fmt::Debug for GpuError {
             GpuError::NoAdapter => write!(f, "No compatible GPU adapter found"),
             GpuError::DeviceRequestFailed(e) => write!(f, "Device request failed: {}", e),
             GpuError::NotReady => write!(f, "GPU readback buffer not ready"),
+            GpuError::BufferTooSmall => write!(f, "Destination buffer is too small"),
             GpuError::Other(msg) => write!(f, "GPU error: {}", msg),
         }
     }

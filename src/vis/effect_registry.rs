@@ -152,7 +152,7 @@ impl EffectRegistry {
                         let src = read_shader_source(path)
                             .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
                         self.presets[idx].shader_source = Some(src);
-                        self.presets[idx].shader_source.as_mut().unwrap()
+                        self.presets[idx].shader_source.as_mut().expect(&format!("shader_source present for preset {} after read of {}", idx, path.display()))
                     }
                 };
                 let dynamic_effect = load_shader_as_effect(shader_source, device, config)
@@ -245,8 +245,14 @@ impl EffectRegistry {
                     if let Ok((effect, updated_src)) = effect_res {
                         // Store the loaded/transpiled shader source back in the metadata
                         if let Some(idx) = registry.find_by_name(&name) {
-                            if registry.presets[idx].shader_source.is_none() && updated_src.is_some() {
-                                registry.presets[idx].shader_source = updated_src;
+                            if let Some(ref new_src) = updated_src {
+                                let should_update = match registry.presets[idx].shader_source {
+                                    None => true,
+                                    Some(ref old_src) => old_src.hash == new_src.hash,
+                                };
+                                if should_update {
+                                    registry.presets[idx].shader_source = updated_src;
+                                }
                             }
                         }
 

@@ -735,6 +735,12 @@ impl GpuRenderer {
         let padded = self.padded_bytes_per_row as usize;
         let unpadded_row = (self.config.width * 4) as usize;
         
+        let required = (self.config.height as usize) * unpadded_row;
+        if dest.len() < required {
+            drop(data);
+            return Err(GpuError::BufferTooSmall);
+        }
+        
         let mut dest_offset = 0;
         for row in 0..self.config.height as usize {
             let start = row * padded;
@@ -835,14 +841,24 @@ mod tests {
         let res = renderer.readback_pixels(&mut dest);
         assert!(matches!(res, Err(GpuError::NotReady)));
 
-        // Frame 0: map current write buffer (index 0)
+        // Frame 0: call begin_readback(), submit command, and map current write buffer (index 0)
+        let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Test Encoder Frame 0"),
+        });
+        renderer.begin_readback(&mut encoder);
+        renderer.queue.submit(std::iter::once(encoder.finish()));
         renderer.map_current_write_buffer();
         
         // At Frame 0, reading from read_idx = 1 (Buffer 1, which has never been mapped) should return NotReady
         let res = renderer.readback_pixels(&mut dest);
         assert!(matches!(res, Err(GpuError::NotReady)));
 
-        // Frame 1: map current write buffer (index 1)
+        // Frame 1: call begin_readback(), submit command, and map current write buffer (index 1)
+        let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Test Encoder Frame 1"),
+        });
+        renderer.begin_readback(&mut encoder);
+        renderer.queue.submit(std::iter::once(encoder.finish()));
         renderer.map_current_write_buffer();
 
         // At Frame 1, we read from read_idx = 0 (Buffer 0, which was mapped in Frame 0).

@@ -35,21 +35,21 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         .unwrap_or("unknown")
         .to_string();
 
+    let raw_content = fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
+
     let mut isf_metadata = None;
     let mut shadertoy_metadata = None;
     let mut final_source;
     let format;
 
     if extension == Some("json") {
-        let content = fs::read_to_string(path)
-            .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
-
         #[derive(serde::Deserialize)]
         struct ShaderToyJson {
             renderpass: Vec<super::shadertoy::ShaderToyPass>,
         }
 
-        let json_data: ShaderToyJson = serde_json::from_str(&content)
+        let json_data: ShaderToyJson = serde_json::from_str(&raw_content)
             .map_err(|e| format!("Failed to parse ShaderToy JSON in {}: {}", path.display(), e))?;
 
         let image_pass = json_data.renderpass.iter()
@@ -93,10 +93,8 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
             passes: json_data.renderpass,
         });
     } else {
-        let content = fs::read_to_string(path)
-            .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
-        format = detect_format(path, &content);
-        final_source = content;
+        format = detect_format(path, &raw_content);
+        final_source = raw_content.clone();
 
         if format == ShaderFormat::GlslShaderToy {
             let json_path = path.with_extension("json");
@@ -185,7 +183,18 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
     let hash = {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        raw_content.hash(&mut hasher);
         final_source.hash(&mut hasher);
+        if let Some(ref st_meta) = shadertoy_metadata {
+            if let Ok(json_str) = serde_json::to_string(st_meta) {
+                json_str.hash(&mut hasher);
+            }
+        }
+        if let Some(ref isf_meta) = isf_metadata {
+            if let Ok(json_str) = serde_json::to_string(isf_meta) {
+                json_str.hash(&mut hasher);
+            }
+        }
         hasher.finish()
     };
 
@@ -268,7 +277,7 @@ pub fn load_shader_as_effect(
                                 metadata.passes[i].wgsl = Some(wgsl);
                             }
                             shader_source.isf_metadata = Some(metadata.clone());
-                            metadata.passes[pass_count - 1].wgsl.clone().unwrap()
+                            metadata.passes[pass_count - 1].wgsl.clone().ok_or_else(|| "ISF final pass WGSL missing after transpilation".to_string())?
                         } else {
                             let trans = super::isf::transpile_isf(&shader_source.source, metadata)
                                 .map_err(|e| format!("Naga conversion error: {}", e))?;

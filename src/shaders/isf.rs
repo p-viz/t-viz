@@ -1,5 +1,5 @@
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 use super::transpile::{
@@ -10,7 +10,7 @@ use super::transpile::{
 use super::shadertoy::normalize_version;
 
 /// ISF input parameter (uniform)
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IsfParam {
     #[serde(alias = "NAME")]
     pub name: String,
@@ -25,7 +25,7 @@ pub struct IsfParam {
 }
 
 /// ISF metadata field
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IsfField {
     #[serde(alias = "NAME")]
     pub name: String,
@@ -34,7 +34,7 @@ pub struct IsfField {
 }
 
 /// ISF pass description
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IsfPass {
     #[serde(alias = "TARGET")]
     pub target: Option<String>,
@@ -45,7 +45,7 @@ pub struct IsfPass {
 }
 
 /// Top-level ISF metadata extracted from SHADERDATA block or standard ISF comment block
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IsfMetadata {
     #[serde(alias = "INPUTS", default)]
     pub inputs: Vec<IsfParam>,

@@ -47,33 +47,7 @@ impl HotReloadHandler {
         }
     }
 
-    /// Read a file with retry logic for transient IO errors (Windows file lock
-    /// contention, antivirus scanning, etc.). Retries up to `max_retries` times
-    /// with `delay` between attempts.
-    fn read_with_retry(path: &std::path::Path, max_retries: usize, delay: Duration) -> Result<String, String> {
-        let mut last_err = None;
-        for attempt in 0..=max_retries {
-            match std::fs::read_to_string(path) {
-                Ok(contents) => return Ok(contents),
-                Err(e) if attempt < max_retries => {
-                    tracing::debug!(
-                        "Hot-reload read attempt {} failed for {}, retrying in {:?} (error: {})",
-                        attempt + 1,
-                        path.display(),
-                        delay,
-                        e
-                    );
-                    std::thread::sleep(delay);
-                    last_err = Some(e);
-                }
-                Err(e) => {
-                    return Err(format!("Failed to read {} after {} retries: {}", path.display(), max_retries, e));
-                }
-            }
-        }
-        Err(format!("Failed to read {} after {} retries: {}", path.display(), max_retries,
-            last_err.map(|e| e.to_string()).unwrap_or_else(|| "no retries attempted".to_string())))
-    }
+
 
     /// Handle a file change event for a preset file.
     ///
@@ -103,40 +77,44 @@ impl HotReloadHandler {
             .unwrap_or("unknown")
             .to_string();
 
-        // 1. Read the changed file with retry logic
-        let mut shader_source = match crate::shaders::read_shader_source(changed_path) {
-            Ok(src) => src,
-            Err(_e) => {
-                tracing::info!("Hot-reload read failed for {}, attempting retries...", changed_path.display());
-                match Self::read_with_retry(changed_path, 3, Duration::from_millis(50)) {
-                    Ok(contents) => {
-                        let format = crate::shaders::detect_format(changed_path, &contents);
-                        let isf_metadata = crate::shaders::isf::extract_isf_block(&contents)
-                            .and_then(|json_str| crate::shaders::isf::deserialize_isf(&json_str).ok());
-                        let hash = {
-                            use std::hash::{Hash, Hasher};
-                            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                            contents.hash(&mut hasher);
-                            hasher.finish()
-                        };
-                        crate::shaders::ShaderSource {
-                            path: changed_path.to_path_buf(),
-                            name: shader_name.clone(),
-                            source: contents,
-                            format,
-                            isf_metadata,
-                            shadertoy_metadata: None,
-                            hash,
-                            cached_wgsl: None,
-                            cached_warp_wgsl: None,
-                            cached_comp_wgsl: None,
-                        }
-                    },
-                    Err(e) => {
-                        tracing::warn!("Hot-reload read error for {} after retries: {}", changed_path.display(), e);
-                        self.set_error_state(&shader_name, &format!("Read failed: {}", e));
-                        return;
+        // 1. Read the changed file with retry logic calling read_shader_source directly
+        let mut shader_source = {
+            let mut last_err = None;
+            let max_retries = 3;
+            let delay = Duration::from_millis(50);
+            let mut temp_source = None;
+            
+            for attempt in 0..=max_retries {
+                match crate::shaders::read_shader_source(changed_path) {
+                    Ok(src) => {
+                        temp_source = Some(src);
+                        break;
                     }
+                    Err(e) => {
+                        if attempt < max_retries {
+                            tracing::info!(
+                                "Hot-reload read attempt {} failed for {}, retrying in {:?} (error: {})",
+                                attempt + 1,
+                                changed_path.display(),
+                                delay,
+                                e
+                            );
+                            std::thread::sleep(delay);
+                            last_err = Some(e);
+                        } else {
+                            last_err = Some(e);
+                        }
+                    }
+                }
+            }
+            
+            match temp_source {
+                Some(src) => src,
+                None => {
+                    let e = last_err.unwrap_or_else(|| "unknown error".to_string());
+                    tracing::warn!("Hot-reload read error for {} after retries: {}", changed_path.display(), e);
+                    self.set_error_state(&shader_name, &format!("Read failed: {}", e));
+                    return;
                 }
             }
         };
@@ -173,7 +151,10 @@ impl HotReloadHandler {
             if hash_matches {
                 tracing::info!("Hot-reload: Shader hash unchanged for {}, skipping Naga transpilation.", shader_source.name);
             }
-            let config_guard = self.config.lock().unwrap();
+            let config_guard = match self.config.lock() {
+                Ok(guard) => guard,
+                Err(poison) => poison.into_inner(),
+            };
             match crate::shaders::load_shader_as_effect(&mut shader_source, &self.device, &config_guard) {
                 Ok(e) => Some(e),
                 Err(e) => {

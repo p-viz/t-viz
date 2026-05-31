@@ -130,8 +130,16 @@ impl FFTProcessor {
         use crate::fft::bands::compute_band_energy;
         use crate::fft::features::AudioFeatures;
 
-        self.process(samples);
-        let spectrum = self.spectrum_buffer.as_ref().expect("Spectrum buffer not initialized").as_slice();
+        let is_empty = samples.is_empty();
+        if !is_empty {
+            self.process(samples);
+        }
+        
+        let spectrum = if is_empty {
+            &[]
+        } else {
+            self.spectrum_buffer.as_ref().expect("Spectrum buffer not initialized").as_slice()
+        };
         let bands = compute_band_energy(spectrum, band_config, &mut self.band_history);
         AudioFeatures::from_band_energy(&bands)
     }

@@ -13,13 +13,6 @@ pub struct Cli {
     #[arg(long, default_value = "1.0")]
     pub gain: f32,
 
-    /// Render resolution (default: 320x240)
-    #[arg(long, default_value = "320x240")]
-    pub resolution: String,
-
-    /// Character grid size [developer/advanced option] (auto-detect terminal size if not specified)
-    #[arg(long)]
-    pub grid: Option<String>,
 
     /// Transition speed between presets (slow/standard/fast)
     #[arg(long, default_value = "standard")]

@@ -177,35 +177,16 @@ fn main() {
     let mut prev_eq_bins = [0.0f32; NUM_EQ_BINS];
     let mut eq_rolling_max: f32 = 0.0;
 
-    // Parse resolution argument
-    let res_parts: Vec<&str> = cli.resolution.split('x').collect();
-    let (width, height) = if res_parts.len() == 2 {
-        (res_parts[0].parse::<u32>().unwrap_or(1920),
-         res_parts[1].parse::<u32>().unwrap_or(1080))
-    } else {
-        (1920, 1080)
-    };
-
     // Auto-detect terminal size at startup
     let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((120, 40));
-    let (term_w, term_h) = (term_cols as u32, term_rows as u32);
+    let grid_w = (term_cols as u32).max(1);
+    let grid_h = (term_rows as u32).max(1);
 
-    // Parse grid argument: use CLI override if provided, otherwise auto-detect
-    let (grid_w, grid_h) = match &cli.grid {
-        Some(g) => {
-            let parts: Vec<&str> = g.split('x').collect();
-            if parts.len() == 2 {
-                (parts[0].parse::<u32>().unwrap_or(term_w),
-                 parts[1].parse::<u32>().unwrap_or(term_h))
-            } else {
-                (term_w, term_h)
-            }
-        }
-        None => (term_w, term_h),
-    };
-    let is_grid_overridden = cli.grid.is_some();
-    let grid_override_w = grid_w;
-    let grid_override_h = grid_h;
+    // Auto-scale target resolution based on terminal grid size to preserve aspect ratio
+    let scale = 8;
+    let cell_aspect_ratio = 0.5f32;
+    let width = grid_w * scale;
+    let height = ((grid_h as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
 
     // Parse transition speed
     let transition_speed = match cli.transition_speed.as_str() {
@@ -538,9 +519,9 @@ fn main() {
                 if new_cols != last_term_cols || new_rows != last_term_rows {
                     last_term_cols = new_cols;
                     last_term_rows = new_rows;
-                    let resize_w = if is_grid_overridden { grid_override_w } else { new_cols };
-                    let resize_h = if is_grid_overridden { grid_override_h } else { new_rows };
-                    tracing::info!("Terminal resized: {}x{} (resized to: {}x{})", cols, rows, resize_w, resize_h);
+                    let resize_w = new_cols.max(1);
+                    let resize_h = new_rows.max(1);
+                    tracing::info!("Terminal resized: {}x{}", cols, rows);
                     transport.resize(resize_w, resize_h);
                     if let Err(e) = gpu_renderer.resize(resize_w, resize_h) {
                         tracing::error!("GPU resize failed: {:?}", e);

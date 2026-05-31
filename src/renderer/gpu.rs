@@ -234,6 +234,12 @@ impl GpuRenderer {
         self.config.grid_width = width;
         self.config.grid_height = height;
 
+        // Auto-scale target resolution based on grid dimensions to preserve aspect ratio
+        let scale = 8;
+        let cell_aspect_ratio = 0.5f32;
+        self.config.width = width * scale;
+        self.config.height = ((height as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
+
         self.render_target = texture::create_render_texture(&self.device, &self.config);
         self.feedback_target = texture::create_render_texture(&self.device, &self.config);
         self.intermediate_target = texture::create_render_texture(&self.device, &self.config);
@@ -679,5 +685,50 @@ impl GpuRenderer {
         drop(data);
         self.readback_buffer.unmap();
         Ok(pixels)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::RenderConfig;
+
+    #[test]
+    fn test_gpu_renderer_auto_scale_resize() {
+        let config = RenderConfig {
+            width: 80,
+            height: 80,
+            grid_width: 10,
+            grid_height: 10,
+            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            transition_speed: crate::renderer::TransitionSpeed::Standard,
+            grid_refresh_rate: 60,
+        };
+
+        let has_gpu = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                ..Default::default()
+            });
+            instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await.is_some()
+        });
+
+        if !has_gpu {
+            return;
+        }
+
+        let mut renderer = match pollster::block_on(GpuRenderer::new(&config)) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+
+        renderer.resize(80, 24).unwrap();
+
+        assert_eq!(renderer.config.grid_width, 80);
+        assert_eq!(renderer.config.grid_height, 24);
+        assert_eq!(renderer.config.width, 640);
+        assert_eq!(renderer.config.height, 384);
+        assert_eq!(renderer.render_target.width, 640);
+        assert_eq!(renderer.render_target.height, 384);
     }
 }

@@ -344,6 +344,41 @@ impl EngineState {
         Some(self.playlist[self.actual_track_index()].clone())
     }
 
+    /// Selects the current or previous playlist track; a quick double-tap moves backward one track.
+    ///
+    /// If the playlist is empty, no selection is made.
+    ///
+    /// # Returns
+    ///
+    /// `Some(track)` with the selected track filename, or `None` if the playlist is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use your_crate::EngineState; // adjust path as needed
+    /// let mut state = EngineState::new();
+    /// state.set_playlist(vec![ "a.mp3".into(), "b.mp3".into(), "c.mp3".into() ]);
+    ///
+    /// // Single tap: returns current track (index 0) and does not change index.
+    /// let t1 = state.previous_track().unwrap();
+    /// assert_eq!(t1, "a.mp3");
+    /// assert_eq!(state.current_track_index, 0);
+    ///
+    /// // Quick second tap (double-tap) within 500ms moves backward only if index > 0.
+    /// // At index 0, double-tap leaves index unchanged.
+    /// let t2 = state.previous_track().unwrap();
+    /// assert_eq!(t2, "a.mp3");
+    /// assert_eq!(state.current_track_index, 0);
+    ///
+    /// // Move to index 1 and simulate double-tap behavior by calling twice quickly.
+    /// state.current_track_index = 1;
+    /// let first = state.previous_track().unwrap(); // single tap: stays at 1
+    /// assert_eq!(first, "b.mp3");
+    /// let second = state.previous_track().unwrap(); // quick second tap: moves to 0
+    /// assert_eq!(second, "a.mp3");
+    /// assert_eq!(state.current_track_index, 0);
+    /// ```
     pub fn previous_track(&mut self) -> Option<String> {
         if self.playlist.is_empty() {
             return None;
@@ -367,6 +402,16 @@ impl EngineState {
 }
 
 impl Default for EngineState {
+    /// Constructs a default EngineState configured for the application's initial loading state.
+    ///
+    /// The returned instance uses the standard startup defaults for presets, playlist, timing, shuffle, and repeat behavior.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let state = EngineState::default();
+    /// assert_eq!(state.app_state, AppState::Loading);
+    /// ```
     fn default() -> Self {
         Self::new()
     }

@@ -46,10 +46,19 @@ impl Engine {
         self.audio.stop();
     }
 
-    /// Seek to a specific position in the audio stream.
+    /// Move playback position to the specified absolute time within the loaded audio.
     ///
-    /// Delegates to AudioEngine::seek(). Position is an absolute Duration.
-    /// Returns SeekError on failure (invalid position, decode error, etc.) containing actual seeked position.
+    /// On success returns the actual position (as `Duration`) that playback was moved to.
+    /// On failure returns a `crate::audio::SeekError` which contains the actual seeked position when applicable.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// let mut engine = crate::engine::Engine::new();
+    /// // Attempt to seek to 10 seconds; callers should handle the Result according to their needs.
+    /// let _ = engine.seek(Duration::from_secs(10));
+    /// ```
     pub fn seek(&mut self, position: Duration) -> Result<Duration, crate::audio::SeekError> {
         self.audio.seek(position)
     }

@@ -555,11 +555,27 @@ impl AudioPlayer {
         self.track_meta.clone()
     }
 
-    /// Seek to the given time position.
+    /// Seek playback to the specified target time and return the actual playback time reached.
     ///
-    /// Pauses the decode thread to prevent concurrent decoder access,
-    /// performs accurate seek via symphonia, resets decoder (per Pitfall 4),
-    /// flushes ring buffer, then resumes the decode thread.
+    /// This will, if the decode thread is running, pause the decode thread and wait for its
+    /// acknowledgment, perform an accurate seek via Symphonia, reset the decoder, flush the
+    /// ring buffer to prevent stale samples from playing, and clear the `track_ended` flag.
+    /// The decode thread's pause state is restored to the player's prior `is_paused` state
+    /// after the seek (even on error).
+    ///
+    /// # Returns
+    ///
+    /// The actual playback position reached as a `Duration`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// // `player` is a mutable `AudioPlayer` with loaded audio.
+    /// let target = SeekTarget { position: std::time::Duration::from_secs(1) };
+    /// let actual = player.seek(target).expect("seek failed");
+    /// // `actual` is the real position the reader landed on after the seek.
+    /// assert!(actual <= target.position + std::time::Duration::from_millis(10));
+    /// ```
     pub fn seek(&mut self, target: SeekTarget) -> Result<Duration, SeekError> {
         // Pause decode thread and wait for acknowledgment (WR-05)
         // Replaces blind 5ms sleep with proper synchronization.

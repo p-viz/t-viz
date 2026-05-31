@@ -41,8 +41,6 @@ cargo run --release -- <audio-file> --preset my-preset.milk
 |-----|------|---------|-------------|
 | `PATH` | Positional | optional | Audio file, folder, or `.m3u` playlist |
 | `--gain` | f32 | 1.0 | FFT bin gain multiplier |
-| `--resolution` | string | 320x240 | Render resolution |
-| `--grid` | string | auto-detect | Character grid size |
 | `--transition-speed` | string | standard | slow/standard/fast crossfade |
 | `--refresh-rate` | u32 | 60 | Terminal output FPS (10-60) |
 | `--preset` | string | presets/ | Preset directory or file |

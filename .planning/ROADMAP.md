@@ -31,7 +31,7 @@
 <details>
 <summary>🔲 v0.85 Performance Improvements (Phases 10-13)</summary>
 
-- [ ] Phase 10: Shader Cache — CACHE-01, CACHE-02, CACHE-03
+- [x] Phase 10: Shader Cache — CACHE-01, CACHE-02, CACHE-03
 - [ ] Phase 11: Audio & FFT Heap Allocation Removal — EQ-01, EQ-02
 - [ ] Phase 12: Auto-scale Resolution — REND-01, REND-02, REND-03
 - [ ] Phase 13: Async GPU Readback — READ-01, READ-02
@@ -85,7 +85,7 @@
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
-| 10. Shader Cache | v0.85 | 0/3 | Not started | - |
+| 10. Shader Cache | v0.85 | 3/3 | Completed | 2026-05-31 |
 | 11. Audio & FFT Heap Allocation Removal | v0.85 | 0/2 | Not started | - |
 | 12. Auto-scale Resolution | v0.85 | 0/3 | Not started | - |
 | 13. Async GPU Readback | v0.85 | 0/2 | Not started | - |

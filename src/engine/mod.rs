@@ -55,7 +55,8 @@ impl Engine {
     ///
     /// ```
     /// use std::time::Duration;
-    /// let mut engine = crate::engine::Engine::new();
+    /// use t_viz::engine::Engine;
+    /// let mut engine = Engine::new();
     /// // Attempt to seek to 10 seconds; callers should handle the Result according to their needs.
     /// let _ = engine.seek(Duration::from_secs(10));
     /// ```

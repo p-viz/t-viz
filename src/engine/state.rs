@@ -356,7 +356,7 @@ impl EngineState {
     ///
     /// ```
     /// # use std::time::Duration;
-    /// # use your_crate::EngineState; // adjust path as needed
+    /// use t_viz::engine::EngineState;
     /// let mut state = EngineState::new();
     /// state.set_playlist(vec![ "a.mp3".into(), "b.mp3".into(), "c.mp3".into() ]);
     ///
@@ -373,7 +373,8 @@ impl EngineState {
     ///
     /// // Move to index 1 and simulate double-tap behavior by calling twice quickly.
     /// state.current_track_index = 1;
-    /// let first = state.previous_track().unwrap(); // single tap: stays at 1
+    /// state.last_prev_tap = None; // Reset to treat as fresh tap
+    /// let first = state.previous_track().unwrap(); // fresh tap: returns current
     /// assert_eq!(first, "b.mp3");
     /// let second = state.previous_track().unwrap(); // quick second tap: moves to 0
     /// assert_eq!(second, "a.mp3");
@@ -409,6 +410,7 @@ impl Default for EngineState {
     /// # Examples
     ///
     /// ```
+    /// use t_viz::engine::{EngineState, AppState};
     /// let state = EngineState::default();
     /// assert_eq!(state.app_state, AppState::Loading);
     /// ```

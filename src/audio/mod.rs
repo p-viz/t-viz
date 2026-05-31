@@ -42,6 +42,7 @@ impl AudioEngine {
     /// # Examples
     ///
     /// ```no_run
+    /// use t_viz::audio::AudioEngine;
     /// let mut engine = AudioEngine::new();
     /// let format = engine.load("path/to/track.mp3").expect("failed to load audio");
     /// // `format` contains the loaded audio's format (sample rate, channels, etc.)
@@ -84,6 +85,7 @@ impl AudioEngine {
     /// # Examples
     ///
     /// ```
+    /// use t_viz::audio::AudioEngine;
     /// let mut engine = AudioEngine::new();
     /// // safe to call even when nothing is loaded
     /// engine.stop();
@@ -104,7 +106,8 @@ impl AudioEngine {
     ///
     /// ```
     /// use std::time::Duration;
-    /// let mut engine = crate::audio::AudioEngine::default();
+    /// use t_viz::audio::AudioEngine;
+    /// let mut engine = AudioEngine::default();
     /// // No audio loaded, so seeking fails.
     /// let res = engine.seek(Duration::from_secs(1));
     /// assert!(res.is_err());

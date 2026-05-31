@@ -20,7 +20,7 @@ const DEBOUNCE_MS: u64 = 200;
 #[derive(Clone)]
 pub struct HotReloadHandler {
     device: Arc<Device>,
-    config: RenderConfig,
+    config: Arc<Mutex<RenderConfig>>,
     effects: Arc<Mutex<Option<EffectRegistry>>>,
     state: Arc<Mutex<EngineState>>,
     write_error: Arc<dyn Fn(&str, &str) + Send + Sync>,
@@ -30,7 +30,7 @@ pub struct HotReloadHandler {
 impl HotReloadHandler {
     pub fn new(
         device: Arc<Device>,
-        config: RenderConfig,
+        config: Arc<Mutex<RenderConfig>>,
         effects: Arc<Mutex<Option<EffectRegistry>>>,
         state: Arc<Mutex<EngineState>>,
         write_error: impl Fn(&str, &str) + Send + Sync + 'static,
@@ -173,7 +173,8 @@ impl HotReloadHandler {
             if hash_matches {
                 tracing::info!("Hot-reload: Shader hash unchanged for {}, skipping Naga transpilation.", shader_source.name);
             }
-            match crate::shaders::load_shader_as_effect(&mut shader_source, &self.device, &self.config) {
+            let config_guard = self.config.lock().unwrap();
+            match crate::shaders::load_shader_as_effect(&mut shader_source, &self.device, &config_guard) {
                 Ok(e) => Some(e),
                 Err(e) => {
                     tracing::warn!("Hot-reload compile error for {}: {}", shader_source.name, e);

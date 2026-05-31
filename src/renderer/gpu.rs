@@ -801,10 +801,10 @@ mod tests {
 
         assert_eq!(renderer.config.grid_width, 80);
         assert_eq!(renderer.config.grid_height, 24);
-        assert_eq!(renderer.config.width, 640);
-        assert_eq!(renderer.config.height, 384);
-        assert_eq!(renderer.render_target.width, 640);
-        assert_eq!(renderer.render_target.height, 384);
+        assert_eq!(renderer.config.width, 80);
+        assert_eq!(renderer.config.height, 48);
+        assert_eq!(renderer.render_target.width, 80);
+        assert_eq!(renderer.render_target.height, 48);
     }
 
     #[test]

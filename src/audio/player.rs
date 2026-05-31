@@ -562,10 +562,14 @@ impl AudioPlayer {
     /// flushes ring buffer, then resumes the decode thread.
     pub fn seek(&mut self, target: SeekTarget) -> Result<(), SeekError> {
         // Pause decode thread and wait for acknowledgment (WR-05)
-        // Replaces blind 5ms sleep with proper synchronization
-        self.pause_flag.store(true, Ordering::Release);
-        while !self.paused_ack.load(Ordering::Acquire) {
-            thread::sleep(Duration::from_millis(1));
+        // Replaces blind 5ms sleep with proper synchronization.
+        // Only wait if the decode thread is running and track hasn't ended.
+        let thread_running = self.decode_handle.is_some() && !self.has_track_ended();
+        if thread_running {
+            self.pause_flag.store(true, Ordering::Release);
+            while !self.paused_ack.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
         }
 
         let result = (|| -> Result<(), SeekError> {
@@ -615,11 +619,16 @@ impl AudioPlayer {
                 rb.clear();
             }
 
+            // Reset track_ended flag since we seeked to a new valid position
+            self.track_ended.store(false, Ordering::Release);
+
             Ok(())
         })();
 
-        // CRITICAL: always resume decode thread, even on seek failure
-        self.pause_flag.store(false, Ordering::Release);
+        // CRITICAL: always resume decode thread if it was running, even on seek failure
+        if thread_running {
+            self.pause_flag.store(self.is_paused, Ordering::Release);
+        }
 
         result
     }
@@ -766,5 +775,22 @@ mod tests {
                 result
             );
         }
+    }
+
+    #[test]
+    fn test_seek_after_track_ended() {
+        let loaded = create_loaded_audio();
+        let mut player = AudioPlayer::new(loaded, None).expect("failed to create AudioPlayer");
+        // Simulate track ended
+        player.track_ended.store(true, Ordering::Release);
+        assert!(player.has_track_ended());
+
+        // Perform seek - should not hang
+        let target = SeekTarget {
+            position: Duration::from_millis(0),
+        };
+        let res = player.seek(target);
+        assert!(res.is_ok());
+        assert!(!player.has_track_ended(), "seeking should reset track ended flag");
     }
 }

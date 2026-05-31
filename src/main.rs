@@ -130,6 +130,7 @@ fn main() {
             } else {
                 // Treat as single audio file
                 let file_path = path.to_string_lossy().to_string();
+                state.set_playlist(vec![file_path.clone()]);
                 state.current_file = Some(file_path.clone());
                 match engine.load(&file_path) {
                     Ok(format) => {
@@ -543,6 +544,10 @@ fn main() {
                             engine.pause();
                             state.transition(AppState::Paused);
                         } else if state.app_state == AppState::Paused {
+                            if engine.track_ended() {
+                                let _ = engine.seek(std::time::Duration::ZERO);
+                                state.elapsed = std::time::Duration::ZERO;
+                            }
                             if let Err(e) = engine.play() {
                                 tracing::error!("Failed to resume playback: {}", e);
                             }
@@ -598,7 +603,7 @@ fn main() {
                                     }
                                     Err(e) => {
                                         tracing::error!("Failed to load next track: {}", e);
-                                        state.transition(AppState::Playing);
+                                        state.transition(AppState::Paused);
                                     }
                                 }
                             }
@@ -623,7 +628,7 @@ fn main() {
                                     }
                                     Err(e) => {
                                         tracing::error!("Failed to load previous track: {}", e);
-                                        state.transition(AppState::Playing);
+                                        state.transition(AppState::Paused);
                                     }
                                 }
                             }
@@ -704,11 +709,13 @@ fn main() {
                         }
                         Err(e) => {
                             tracing::error!("Failed to load next track: {}", e);
-                            state.transition(AppState::Playing);
+                            state.transition(AppState::Paused);
                         }
                     }
                 } else {
-                    tracing::info!("No more tracks in playlist — continuing with demo visualization");
+                    tracing::info!("No more tracks in playlist — pausing playback");
+                    engine.stop();
+                    state.transition(AppState::Paused);
                 }
             }
 

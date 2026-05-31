@@ -37,6 +37,9 @@ impl AudioEngine {
     /// Calls loader.load(path), stores LoadedAudio, and creates AudioPlayer from it.
     /// Returns the AudioFormat of the loaded file.
     pub fn load(&mut self, path: &str) -> Result<AudioFormat, AudioError> {
+        // Clear current player first so we don't leave a stale player on failure
+        self.player = None;
+
         let (loaded, meta) = self.loader.load(path)?;
         let format = loaded.format.clone();
 

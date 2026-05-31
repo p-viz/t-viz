@@ -7,9 +7,9 @@
 
 ### Playback End Handling
 
-- [ ] **PLAY-01**: Single audio file playback stops correctly at track end — clock halts and app state transitions to Paused when repeat is Off
-- [ ] **PLAY-02**: Repeat One mode correctly reloads and restarts a single track without infinite reload loops
-- [ ] **PLAY-03**: Repeat All mode correctly wraps to first track after last track ends
+- [x] **PLAY-01**: Single audio file playback stops correctly at track end — clock halts and app state transitions to Paused when repeat is Off
+- [x] **PLAY-02**: Repeat One mode correctly reloads and restarts a single track without infinite reload loops
+- [x] **PLAY-03**: Repeat All mode correctly wraps to first track after last track ends
 
 ### Seek Time Alignment
 
@@ -32,9 +32,9 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PLAY-01 | Phase 7 | Pending |
-| PLAY-02 | Phase 7 | Pending |
-| PLAY-03 | Phase 7 | Pending |
+| PLAY-01 | Phase 7 | Complete |
+| PLAY-02 | Phase 7 | Complete |
+| PLAY-03 | Phase 7 | Complete |
 | SEEK-01 | Phase 8 | Pending |
 | NAV-01 | Phase 9 | Pending |
 | NAV-02 | Phase 9 | Pending |

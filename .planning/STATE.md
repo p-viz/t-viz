@@ -1,26 +1,32 @@
-# State: t-viz v0.81
+# State: t-viz
 
 ## Milestone Progress
 
-| Phase | Name | Requirements | Status |
-|-------|------|-------------|--------|
-| 7 | Playback End Handling | PLAY-01, PLAY-02, PLAY-03 | Complete |
-| 8 | Seek Time Alignment | SEEK-01 | Complete |
-| 9 | Navigation Fixes | NAV-01, NAV-02 | Complete |
+| Milestone | Phases | Status |
+|-----------|--------|--------|
+| v0.8 Debt Cleanup & Multi-Pass | 1-6 | ✅ Shipped 2026-05-30 |
+| v0.81 Bug Fixes | 7-9 | ✅ Shipped 2026-05-31 |
 
-## Coverage
+## Current Focus
 
-- **Total requirements:** 6
-- **Mapped to phases:** 6
-- **Unmapped:** 0 ✅
+Planning next milestone — no active phases.
 
-## Phase Dependencies
+## Project Reference
 
-- Phase 7 → Phase 8 (no hard dependency, sequential execution)
-- Phase 8 → Phase 9 (no hard dependency, sequential execution)
+See: .planning/PROJECT.md (updated 2026-05-31)
+
+**Core value:** Users see real-time GPU-accelerated audio visualization in their terminal from local audio files.
+**Current focus:** Planning next milestone
 
 ## Deferred Items
 
 - Visual feedback when track ends — low priority, cosmetic
-- Resume playback from seek position in shader — out of scope for bug fix milestone
+- Resume playback from seek position in shader — deferred, minor UX improvement
+- Configurable preset cache size — deferred, low user impact
+- Async GPU readback — deferred, too complex for current milestone
+- Global gmegabuf isolation — deferred, low risk for local-only app
+- Render resolution auto-scaling — deferred, minor optimization
+- New built-in visual effects — scope was cleanup, not new features
+- wgpu version upgrade — stay pinned to 22 for stability
+- main.rs main loop extraction — architectural debt, deferred from SPLT-01
 - Previous track single-tap behavior change — current double-tap UX is intentional design

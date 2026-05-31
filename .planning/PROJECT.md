@@ -8,15 +8,11 @@ GPU-accelerated terminal audio visualizer with multi-pass rendering. Plays local
 
 Users see real-time GPU-accelerated audio visualization in their terminal from local audio files.
 
-## Current Milestone: v0.81 Bug Fixes
+## Current Milestone: v0.81 Bug Fixes — SHIPPED 2026-05-31
 
 **Goal:** Fix audio playback end handling, seek time alignment, and previous-track navigation UX.
 
-**Target features:**
-- Single file playback stops correctly at track end
-- Repeat One/All modes work correctly with single and multi-file playlists
-- Seek operation aligns GPU shader time with audio position
-- Previous track navigation: single-tap returns current, double-tap goes previous, no wrap at index 0
+**Goal achieved:** All 6 requirements validated. Playback stops correctly at track end, repeat modes work, seek aligns GPU shader time, navigation edge cases fixed.
 
 ## Requirements
 
@@ -49,15 +45,17 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 - ✓ Full multi-pass for ShaderToy JSON presets (Buffers A-D) — v0.8
 - ✓ ISF multi-pass support via RenderGraph pipeline — v0.8
 - ✓ Update README, DEVELOPMENT.md, COMPATIBILITY.md — v0.8
+- ✓ Single file playback stops correctly at track end — v0.81
+- ✓ Repeat One mode correctly reloads without infinite loops — v0.81
+- ✓ Repeat All mode correctly wraps to first track — v0.81
+- ✓ Seek operation aligns GPU shader elapsed time with audio position — v0.81
+- ✓ previous_track() single-tap returns current, double-tap goes previous — v0.81
+- ✓ Double-tap at index 0 stays at index 0 (no wrap) — v0.81
 
 ### Active
 
-- [ ] **PLAY-01**: Single audio file playback stops correctly at track end — clock halts, app state transitions to Paused when repeat is Off
-- [ ] **PLAY-02**: Repeat One mode correctly reloads and restarts a single track without infinite reload loops
-- [ ] **PLAY-03**: Repeat All mode correctly wraps to first track after last track ends
-- [ ] **SEEK-01**: Seek operation aligns GPU shader elapsed time with actual audio position (no visual discontinuity)
-- [ ] **NAV-01**: `previous_track()` single-tap returns current track; double-tap goes to previous track
-- [ ] **NAV-02**: When at index 0, double-tap stays at index 0 (no wrap-around to last track)
+- [ ] Visual feedback when track ends — low priority, cosmetic
+- [ ] Resume playback from seek position in shader — deferred, minor UX improvement
 
 ### Out of Scope
 
@@ -68,24 +66,15 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 - New built-in visual effects — scope was cleanup, not new features
 - wgpu version upgrade — stay pinned to 22 for stability
 - main.rs main loop extraction — architectural debt, deferred from SPLT-01
-
-### Out of Scope
-
-- Configurable preset cache size — deferred, low user impact
-- Async GPU readback — deferred, too complex for current milestone
-- Global gmegabuf isolation — deferred, low risk for local-only app
-- Render resolution auto-scaling — deferred, minor optimization
-- New built-in visual effects — scope was cleanup, not new features
-- wgpu version upgrade — stay pinned to 22 for stability
-- main.rs main loop extraction — architectural debt, deferred from SPLT-01
+- Previous track single-tap behavior change — current double-tap UX is intentional design
 
 ## Context
 
-Shipped v0.8 with ~14,000 LOC Rust across 60 source files in 9 modules.
+Shipped v0.8 with ~14,000 LOC Rust across 60 source files in 9 modules. Shipped v0.81 with 6 bug fixes across 3 phases (+127/-35 lines in 5 files).
 Tech stack: Rust 2024, wgpu 22, naga 22, symphonia, cpal, rubato, rustfft, crossterm, clap.
 RenderGraph DAG-based multi-pass pipeline handles ShaderToy, ISF, and MilkDrop presets.
 56 static LazyLock<Regex> patterns for zero-recompilation shader transpilation.
-84 unit tests passing (including 13 audio core tests with synthetic WAV fixtures).
+84+ unit tests passing (including 14 audio core tests with synthetic WAV fixtures).
 
 ## Constraints
 
@@ -111,6 +100,9 @@ RenderGraph DAG-based multi-pass pipeline handles ShaderToy, ISF, and MilkDrop p
 | expect() message convention | field_name: set in init() format | ✓ Good — immediate identification |
 | Mutex poison recovery pattern | .unwrap_or_else(\|e\| e.into_inner()) | ✓ Good — consistent across all modules |
 | main.rs not fully split | Main loop too coupled to extract safely | ⚠️ Revisit — still 902 lines |
+| Return Duration from seek | Enables shader time alignment | ✓ Good — eliminates visual discontinuity |
+| Populate single-file playlist | Unify behavior across playlist and single-file modes | ✓ Good — consistent playback |
+| AppState::Paused on loader failure | Prevents infinite play attempts on bad files | ✓ Good — user sees stable state |
 
 ## Evolution
 
@@ -131,4 +123,4 @@ This document evolves at phase transitions and milestone boundaries.
 
 ---
 
-*Last updated: 2026-05-31 after v0.81 milestone started*
+*Last updated: 2026-05-31 after v0.81 milestone*

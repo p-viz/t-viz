@@ -28,16 +28,62 @@
 
 </details>
 
+<details>
+<summary>🔲 v0.85 Performance Improvements (Phases 10-13)</summary>
+
+- [ ] Phase 10: Shader Cache — CACHE-01, CACHE-02, CACHE-03
+- [ ] Phase 11: EQ Buffer Pre-allocation — EQ-01, EQ-02
+- [ ] Phase 12: Auto-scale Resolution — REND-01, REND-02, REND-03
+- [ ] Phase 13: Async GPU Readback — READ-01, READ-02
+
+</details>
+
+## Phase Details
+
+### Phase 10: Shader Cache
+**Goal**: Eliminate redundant shader file I/O and Naga transpilation on preset switches by increasing cache capacity and caching compiled WGSL intermediate output.
+**Depends on**: Nothing
+**Requirements**: CACHE-01, CACHE-02, CACHE-03
+**Success Criteria** (what must be TRUE):
+  1. Effect registry cache holds at least 20 entries (or 50% of total presets if fewer than 40) instead of the previous 10
+  2. Hot-reloaded shader that hasn't changed skips Naga transpilation and only recompiles GPU pipeline
+  3. Switching to a previously-loaded preset that is still in cache completes without any disk I/O or shader compilation
+**Plans**: TBD
+
+### Phase 11: EQ Buffer Pre-allocation
+**Goal**: Eliminate per-frame heap allocations in EQ bin processing by pre-allocating all intermediate buffers in `EqBinCenters::process()`.
+**Depends on**: Nothing
+**Requirements**: EQ-01, EQ-02
+**Success Criteria** (what must be TRUE):
+  1. `EqBinCenters::process()` no longer allocates intermediate buffers during per-frame execution
+  2. EQ bin values (20Hz–16kHz, 512 bins, Gaussian-weighted averaging) are numerically identical to pre-refactor output
+**Plans**: TBD
+
+### Phase 12: Auto-scale Resolution
+**Goal**: Remove manual `--resolution` and `--grid` CLI flags and auto-scale GPU render target dimensions to the terminal character grid while preserving visual output.
+**Depends on**: Nothing
+**Requirements**: REND-01, REND-02, REND-03
+**Success Criteria** (what must be TRUE):
+  1. `--resolution` and `--grid` flags are removed and the application auto-detects terminal grid dimensions at startup
+  2. Render target aspect ratio is preserved so audio visualizations maintain correct proportions regardless of terminal cell shape
+  3. Terminal character grid output looks visually equivalent to the previous fixed-resolution behavior
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 13: Async GPU Readback
+**Goal**: Eliminate main loop stalls caused by synchronous GPU readback by implementing double-buffered async mapping.
+**Depends on**: Nothing
+**Requirements**: READ-01, READ-02
+**Success Criteria** (what must be TRUE):
+  1. GPU readback no longer blocks the main loop — terminal render continues while GPU mapping completes
+  2. Visual output remains correct — pixel data used for terminal output is always from a complete previous frame, no torn or stale frames
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
-| 1. Critical Safety & Build Fix | v0.8 | 2/2 | Complete | 2026-05-30 |
-| 2. Big File Splitting | v0.8 | 3/3 | Complete | 2026-05-30 |
-| 3. Performance & Name Alignment | v0.8 | 3/3 | Complete | 2026-05-30 |
-| 4. Audio Tests & Built-in Cleanup | v0.8 | 3/3 | Complete | 2026-05-30 |
-| 5. Multi-Pass Features | v0.8 | 5/5 | Complete | 2026-05-30 |
-| 6. Documentation | v0.8 | 3/3 | Complete | 2026-05-30 |
-| 7. Playback End Handling | v0.81 | 1/1 | Complete | 2026-05-31 |
-| 8. Seek Time Alignment | v0.81 | 1/1 | Complete | 2026-05-31 |
-| 9. Navigation Fixes | v0.81 | 1/1 | Complete | 2026-05-31 |
+| 10. Shader Cache | v0.85 | 0/3 | Not started | - |
+| 11. EQ Buffer Pre-allocation | v0.85 | 0/2 | Not started | - |
+| 12. Auto-scale Resolution | v0.85 | 0/3 | Not started | - |
+| 13. Async GPU Readback | v0.85 | 0/2 | Not started | - |

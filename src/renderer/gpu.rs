@@ -253,7 +253,7 @@ impl GpuRenderer {
         self.config.grid_height = height;
 
         // Auto-scale target resolution based on grid dimensions to preserve aspect ratio
-        let scale = 8;
+        let scale = 1;
         let cell_aspect_ratio = 0.5f32;
         self.config.width = width * scale;
         self.config.height = ((height as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
@@ -810,8 +810,8 @@ mod tests {
     #[test]
     fn test_gpu_renderer_async_readback() {
         let config = RenderConfig {
-            width: 8,
-            height: 8,
+            width: 1,
+            height: 1,
             grid_width: 1,
             grid_height: 1,
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,

@@ -183,7 +183,7 @@ fn main() {
     let grid_h = (term_rows as u32).max(1);
 
     // Auto-scale target resolution based on terminal grid size to preserve aspect ratio
-    let scale = 8;
+    let scale = 1;
     let cell_aspect_ratio = 0.5f32;
     let width = grid_w * scale;
     let height = ((grid_h as f32 * scale as f32) / cell_aspect_ratio).round() as u32;

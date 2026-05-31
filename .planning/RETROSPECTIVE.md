@@ -47,6 +47,48 @@
 
 ---
 
+## Milestone: v0.85 — Performance Improvements
+
+**Shipped:** 2026-05-31
+**Phases:** 4 | **Plans:** 10 | **Sessions:** 1
+
+### What Was Built
+- Shader cache: Dynamic capacity (min 15 or 50% of presets), WGSL intermediate caching, zero disk I/O for cached preset switches
+- Zero heap allocations: Stack-allocated samples buffer, borrowed FFT output slices in hot path
+- Auto-scale resolution: Removed `--resolution` and `--grid` flags, terminal-aware render target scaling with aspect ratio preservation
+- Async double-buffered readback: Eliminated main loop stalls, pre-allocated pixel buffer recycling
+- Preset cycling crash fix: Request ID-based callback validation for GPU buffer state
+
+### What Worked
+- All 4 phases were independent (no dependencies between them) — true parallel execution possible
+- Phase ordering (cache → EQ → resolution → readback) was logical: simplest to most complex
+- Dynamic cache sizing (min 15 or 50%) handles both small and large preset collections
+- Double-buffered async readback simpler than background thread approach
+- Request ID validation fixed the preset cycling crash in a single focused commit
+
+### What Was Inefficient
+- Phase details in ROADMAP.md still had "Plans: TBD" — plan phase should have been more granular
+- No SUMMARY.md or VERIFICATION.md files for v0.85 phases (phase directories cleaned up before archival)
+- Aspect ratio fix required a follow-up commit (d592b71) after initial implementation
+
+### Patterns Established
+- Dynamic cache sizing formula: `max(15, total_presets / 2)` — adapts to library size
+- `map_current_write_buffer` with request ID validation: pattern for safe async GPU mapping
+- Stack-allocated `[0.0f32; 4096]` for fixed-size hot-path buffers: zero alloc pattern
+- Cell aspect ratio preservation: `grid_height * scale * (1.0 / cell_aspect_ratio)` for square pixel mapping
+
+### Key Lessons
+1. Independent phases with clear boundaries enable true parallel execution — consider this when planning future milestones
+2. The "Plans: TBD" in ROADMAP.md is a signal that the plan phase needs more granular task breakdown before execution
+3. Aspect ratio math is subtle — test across multiple terminal font configurations early
+
+### Cost Observations
+- Model mix: single model used throughout
+- Sessions: 1 (continuous)
+- Notable: 4 phases, 10 plans, 13 commits, +621/-240 lines — all in ~2 hours
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -54,12 +96,16 @@
 | Milestone | Sessions | Phases | Key Change |
 |-----------|----------|--------|------------|
 | v0.8 | 1 | 6 | Initial milestone — established GSD workflow |
+| v0.81 | 1 | 3 | Bug fixes — playback, seek, navigation |
+| v0.85 | 1 | 4 | Performance — cache, zero-alloc, auto-scale, async readback |
 
 ### Cumulative Quality
 
 | Milestone | Tests | Coverage | Zero-Dep Additions |
 |-----------|-------|----------|-------------------|
 | v0.8 | 84 | Audio core covered | 0 new deps |
+| v0.81 | 85 | Audio core + seek | 0 new deps |
+| v0.85 | 91 | Audio core + GPU readback | 0 new deps |
 
 ### Top Lessons (Verified Across Milestones)
 

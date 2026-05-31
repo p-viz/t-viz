@@ -1,3 +1,18 @@
+---
+gsd_state_version: 1.0
+milestone: v0.85
+milestone_name: Performance Improvements
+status: planning
+last_updated: "2026-05-31T15:04:25.393Z"
+last_activity: 2026-05-31
+progress:
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
+---
+
 # State: t-viz
 
 ## Milestone Progress
@@ -30,3 +45,10 @@ See: .planning/PROJECT.md (updated 2026-05-31)
 - wgpu version upgrade — stay pinned to 22 for stability
 - main.rs main loop extraction — architectural debt, deferred from SPLT-01
 - Previous track single-tap behavior change — current double-tap UX is intentional design
+
+## Current Position
+
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-05-31 — Milestone v0.85 started

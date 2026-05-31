@@ -14,6 +14,12 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 
 **Goal achieved:** All 6 requirements validated. Playback stops correctly at track end, repeat modes work, seek aligns GPU shader time, navigation edge cases fixed.
 
+## Current Milestone: v0.85 Performance Improvements — SHIPPED 2026-05-31
+
+**Goal:** Eliminate 4 identified performance bottlenecks: GPU readback stalls, wasteful full-resolution rendering, per-frame allocations in audio/FFT processing, and repeated shader file I/O on preset switches.
+
+**Goal achieved:** All 10 requirements validated. Shader cache with dynamic capacity (min 15), zero-alloc audio/FFT hot path, auto-scale resolution, async double-buffered readback.
+
 ## Requirements
 
 ### Validated
@@ -51,6 +57,16 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 - ✓ Seek operation aligns GPU shader elapsed time with audio position — v0.81
 - ✓ previous_track() single-tap returns current, double-tap goes previous — v0.81
 - ✓ Double-tap at index 0 stays at index 0 (no wrap) — v0.81
+- ✓ Shader cache: dynamic capacity (min 15 or 50% of presets) — v0.85
+- ✓ WGSL intermediate caching skips Naga transpilation on unchanged source — v0.85
+- ✓ Zero disk I/O for cached preset switches — v0.85
+- ✓ Stack-allocated samples buffer, borrowed FFT output — v0.85
+- ✓ Numerically identical EQ bin values after pre-allocation — v0.85
+- ✓ Auto-scale resolution: `--resolution` and `--grid` flags removed — v0.85
+- ✓ Aspect ratio preserved via cell aspect ratio scaling — v0.85
+- ✓ Visually correct output after resolution scaling change — v0.85
+- ✓ Async double-buffered GPU readback eliminates main loop stalls — v0.85
+- ✓ Correct visual output with stale-frame handling — v0.85
 
 ### Active
 
@@ -60,17 +76,20 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 ### Out of Scope
 
 - Configurable preset cache size — deferred, low user impact
-- Async GPU readback — deferred, too complex for current milestone
 - Global gmegabuf isolation — deferred, low risk for local-only app
-- Render resolution auto-scaling — deferred, minor optimization
-- New built-in visual effects — scope was cleanup, not new features
+- New built-in visual effects — scope was cleanup, not features
 - wgpu version upgrade — stay pinned to 22 for stability
 - main.rs main loop extraction — architectural debt, deferred from SPLT-01
 - Previous track single-tap behavior change — current double-tap UX is intentional design
+- GPU compute shader for EQ processing — too complex, CPU heap-allocation removal sufficient
+- Expression complexity limits for MilkDrop presets — security concern, deferred
+- Shader file size limits — security concern, deferred
+- Global gmegabuf isolation per preset — security concern, deferred
 
 ## Context
 
-Shipped v0.8 with ~14,000 LOC Rust across 60 source files in 9 modules. Shipped v0.81 with 6 bug fixes across 3 phases (+127/-35 lines in 5 files).
+Shipped v0.8 with ~14,000 LOC Rust across 60 source files in 9 modules. Shipped v0.81 with 6 bug fixes across 3 phases (+127/-35 lines in 5 files). Shipped v0.85 with 4 performance phases: +621/-240 lines in 12 source files across 13 commits in 1 day.
+
 Tech stack: Rust 2024, wgpu 22, naga 22, symphonia, cpal, rubato, rustfft, crossterm, clap.
 RenderGraph DAG-based multi-pass pipeline handles ShaderToy, ISF, and MilkDrop presets.
 56 static LazyLock<Regex> patterns for zero-recompilation shader transpilation.
@@ -103,6 +122,13 @@ RenderGraph DAG-based multi-pass pipeline handles ShaderToy, ISF, and MilkDrop p
 | Return Duration from seek | Enables shader time alignment | ✓ Good — eliminates visual discontinuity |
 | Populate single-file playlist | Unify behavior across playlist and single-file modes | ✓ Good — consistent playback |
 | AppState::Paused on loader failure | Prevents infinite play attempts on bad files | ✓ Good — user sees stable state |
+| Dynamic cache min 15 or 50% of presets | Scales with preset library size | ✓ Good — handles small and large collections |
+| WGSL intermediate caching | Skip Naga transpilation when source unchanged | ✓ Good — significant latency reduction |
+| Stack-allocated samples buffer | Eliminates per-frame heap allocation | ✓ Good — zero alloc in hot path |
+| Borrowed FFT output slices | Avoid cloning Complex<f32> vector per frame | ✓ Good — zero alloc in hot path |
+| Remove --resolution and --grid flags | Auto-detection is simpler for users | ✓ Good — no manual tuning needed |
+| Double-buffered async readback | Simpler than background thread | ✓ Good — no stalls, no extra thread |
+| Request ID validation for GPU mapping | Prevents buffer state corruption on rapid preset switch | ✓ Good — fixes crash on fast cycling |
 
 ## Evolution
 
@@ -123,4 +149,4 @@ This document evolves at phase transitions and milestone boundaries.
 
 ---
 
-*Last updated: 2026-05-31 after v0.81 milestone*
+*Last updated: 2026-05-31 after v0.85 milestone completion*

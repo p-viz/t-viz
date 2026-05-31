@@ -763,7 +763,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             let ext = path.extension().and_then(|s| s.to_str());
             
             if ext == Some("glsl") || ext == Some("json") {
-                let shader_source = super::super::loader::read_shader_source(&path)
+                let mut shader_source = super::super::loader::read_shader_source(&path)
                     .unwrap_or_else(|e| panic!("Failed to read source from {}: {}", path.display(), e));
                 
                 if has_gpu {
@@ -777,7 +777,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                             transition_speed: crate::renderer::TransitionSpeed::Standard,
                             grid_refresh_rate: 60,
                         };
-                        let mut effect = super::super::loader::load_shader_as_effect(&shader_source, dev, &render_config)
+                        let mut effect = super::super::loader::load_shader_as_effect(&mut shader_source, dev, &render_config)
                             .unwrap_or_else(|e| panic!("Failed to compile dynamic effect {}: {}", path.display(), e));
                         println!("Preset: {:?} -> metadata: {:?}", path.file_name().unwrap(), shader_source.shadertoy_metadata);
 

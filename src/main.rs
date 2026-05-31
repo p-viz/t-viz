@@ -16,7 +16,7 @@ use t_viz::fft::bands;
 use t_viz::fft::eq_bins::{EqBinCenters, FFT_SIZE, NUM_EQ_BINS};
 use t_viz::fft::features::{AudioFeatures, BeatDetector};
 use t_viz::fft::processor::FFTProcessor;
-use t_viz::renderer::{GpuRenderer, RenderConfig, TransitionSpeed};
+use t_viz::renderer::{GpuError, GpuRenderer, RenderConfig, TransitionSpeed};
 use t_viz::shaders::{clear_error_log, write_error_entry};
 use t_viz::shaders::loader::discover_shaders_with_check;
 use t_viz::shaders::HotReloadHandler;
@@ -167,6 +167,7 @@ fn main() {
 
     // Initialize FFT processing components
     let mut fft_processor = FFTProcessor::new(FFT_SIZE);
+    let mut spectrum_copy = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
     let band_config = bands::default_band_config(FFT_SIZE);
     let mut beat_detector = BeatDetector::new(0.3, 120);
 
@@ -176,35 +177,16 @@ fn main() {
     let mut prev_eq_bins = [0.0f32; NUM_EQ_BINS];
     let mut eq_rolling_max: f32 = 0.0;
 
-    // Parse resolution argument
-    let res_parts: Vec<&str> = cli.resolution.split('x').collect();
-    let (width, height) = if res_parts.len() == 2 {
-        (res_parts[0].parse::<u32>().unwrap_or(1920),
-         res_parts[1].parse::<u32>().unwrap_or(1080))
-    } else {
-        (1920, 1080)
-    };
-
     // Auto-detect terminal size at startup
     let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((120, 40));
-    let (term_w, term_h) = (term_cols as u32, term_rows as u32);
+    let grid_w = (term_cols as u32).max(1);
+    let grid_h = (term_rows as u32).max(1);
 
-    // Parse grid argument: use CLI override if provided, otherwise auto-detect
-    let (grid_w, grid_h) = match &cli.grid {
-        Some(g) => {
-            let parts: Vec<&str> = g.split('x').collect();
-            if parts.len() == 2 {
-                (parts[0].parse::<u32>().unwrap_or(term_w),
-                 parts[1].parse::<u32>().unwrap_or(term_h))
-            } else {
-                (term_w, term_h)
-            }
-        }
-        None => (term_w, term_h),
-    };
-    let is_grid_overridden = cli.grid.is_some();
-    let grid_override_w = grid_w;
-    let grid_override_h = grid_h;
+    // Auto-scale target resolution based on terminal grid size to preserve aspect ratio
+    let scale = 8;
+    let cell_aspect_ratio = 0.5f32;
+    let width = grid_w * scale;
+    let height = ((grid_h as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
 
     // Parse transition speed
     let transition_speed = match cli.transition_speed.as_str() {
@@ -223,7 +205,7 @@ fn main() {
         );
     }
 
-    let render_config = RenderConfig {
+    let render_config = Arc::new(Mutex::new(RenderConfig {
         width,
         height,
         grid_width: grid_w,
@@ -231,11 +213,11 @@ fn main() {
         texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
         transition_speed,
         grid_refresh_rate: refresh_rate,
-    };
+    }));
 
     // Initialize GPU renderer (headless wgpu)
     let mut gpu_renderer = match pollster::block_on(
-        GpuRenderer::new(&render_config)
+        GpuRenderer::new(&render_config.lock().unwrap())
     ) {
         Ok(renderer) => renderer,
         Err(e) => {
@@ -245,11 +227,14 @@ fn main() {
     };
 
     // Initialize terminal transport
-    let mut transport = Transport::new(&render_config);
+    let mut transport = Transport::new(&render_config.lock().unwrap());
     tracing::info!(
         "Terminal: {}",
         t_viz::transport::capabilities_string(transport.capabilities())
     );
+
+    // Pre-allocated pixel buffer for GPU readback to avoid per-frame allocations
+    let mut pixel_buffer = vec![0u8; (gpu_renderer.config.width * gpu_renderer.config.height * 4) as usize];
 
     // Create EffectRegistry and register built-in presets
     let mut registry = EffectRegistry::new();
@@ -361,15 +346,7 @@ fn main() {
 
         let handler = HotReloadHandler::new(
             Arc::clone(&gpu_renderer.device),
-            RenderConfig {
-                width: gpu_renderer.config.width,
-                height: gpu_renderer.config.height,
-                grid_width: gpu_renderer.config.grid_width,
-                grid_height: gpu_renderer.config.grid_height,
-                texture_format: gpu_renderer.config.texture_format,
-                transition_speed: gpu_renderer.config.transition_speed.clone(),
-                grid_refresh_rate: gpu_renderer.config.grid_refresh_rate,
-            },
+            Arc::clone(&render_config),
             gpu_renderer.get_effects_clone(),
             Arc::clone(&shared_state),
             |name, reason| {
@@ -452,8 +429,10 @@ fn main() {
 
         // Rolling max normalization state for EQ bins is now in eq_rolling_max
 
-        let mut last_term_cols = render_config.grid_width;
-        let mut last_term_rows = render_config.grid_height;
+        let (mut last_term_cols, mut last_term_rows) = {
+            let cfg = render_config.lock().unwrap();
+            (cfg.grid_width, cfg.grid_height)
+        };
 
         'running: loop {
             // Calculate frame delta for time tracking
@@ -537,13 +516,20 @@ fn main() {
                 if new_cols != last_term_cols || new_rows != last_term_rows {
                     last_term_cols = new_cols;
                     last_term_rows = new_rows;
-                    let resize_w = if is_grid_overridden { grid_override_w } else { new_cols };
-                    let resize_h = if is_grid_overridden { grid_override_h } else { new_rows };
-                    tracing::info!("Terminal resized: {}x{} (resized to: {}x{})", cols, rows, resize_w, resize_h);
+                    let resize_w = new_cols.max(1);
+                    let resize_h = new_rows.max(1);
+                    tracing::info!("Terminal resized: {}x{}", cols, rows);
                     transport.resize(resize_w, resize_h);
                     if let Err(e) = gpu_renderer.resize(resize_w, resize_h) {
                         tracing::error!("GPU resize failed: {:?}", e);
                     }
+                    if let Ok(mut cfg) = render_config.lock() {
+                        cfg.grid_width = resize_w;
+                        cfg.grid_height = resize_h;
+                        cfg.width = resize_w * scale;
+                        cfg.height = ((resize_h as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
+                    }
+                    pixel_buffer.resize((gpu_renderer.config.width * gpu_renderer.config.height * 4) as usize, 0);
                 }
             }
 
@@ -672,7 +658,7 @@ fn main() {
                         let old_index = gpu_renderer.active_effect_index();
                         state.cycle_preset_prev_with_shuffle();
                         gpu_renderer.activate_effect(state.current_preset);
-                        let transition_ms = render_config.transition_speed.transition_duration_ms();
+                        let transition_ms = gpu_renderer.config.transition_speed.transition_duration_ms();
                         gpu_renderer.handle_preset_switch(old_index, state.current_preset, transition_ms / 1000.0);
                         trigger_prefetch_for_current(&gpu_renderer, &state);
                     }
@@ -680,7 +666,7 @@ fn main() {
                         let old_index = gpu_renderer.active_effect_index();
                         state.cycle_preset_with_shuffle();
                         gpu_renderer.activate_effect(state.current_preset);
-                        let transition_ms = render_config.transition_speed.transition_duration_ms();
+                        let transition_ms = gpu_renderer.config.transition_speed.transition_duration_ms();
                         gpu_renderer.handle_preset_switch(old_index, state.current_preset, transition_ms / 1000.0);
                         trigger_prefetch_for_current(&gpu_renderer, &state);
                     }
@@ -696,7 +682,7 @@ fn main() {
                 let old_index = gpu_renderer.active_effect_index();
                 state.cycle_preset_with_shuffle();
                 gpu_renderer.activate_effect(state.current_preset);
-                let transition_ms = render_config.transition_speed.transition_duration_ms();
+                let transition_ms = gpu_renderer.config.transition_speed.transition_duration_ms();
                 gpu_renderer.handle_preset_switch(old_index, state.current_preset, transition_ms / 1000.0);
                 tracing::info!(
                     "Auto-advanced to preset {} ({})",
@@ -749,7 +735,7 @@ fn main() {
                     // 1. Copy samples for FFT processing
                     let to_copy = guard.len().min(FFT_SIZE);
                     let start_idx = guard.len().saturating_sub(to_copy);
-                    let mut samples = vec![0.0f32; FFT_SIZE];
+                    let mut samples = [0.0f32; FFT_SIZE];
                     samples[..to_copy].copy_from_slice(&guard[start_idx..start_idx + to_copy]);
 
                     // 2. Copy waveform data
@@ -779,15 +765,18 @@ fn main() {
                 }; // guard dropped here — buffer is unlocked
 
                 // Run FFT on the samples
-                let spectrum = fft_processor.process(&samples);
-                let bands_energy = bands::compute_band_energy(&spectrum, &band_config, fft_processor.band_history_mut());
+                let spectrum_ref = fft_processor.process(&samples);
+                let copy_len = spectrum_ref.len().min(spectrum_copy.len());
+                spectrum_copy[..copy_len].copy_from_slice(&spectrum_ref[..copy_len]);
+
+                let bands_energy = bands::compute_band_energy(&spectrum_copy, &band_config, fft_processor.band_history_mut());
 
                 // Map raw FFT spectrum to 512 EQ-style bins using Gaussian-weighted
                 // averaging around logarithmically-spaced center frequencies (20Hz-16kHz).
                 // Includes EMA smoothing (factor 0.35) and rolling max normalization.
                 let sample_rate = engine.sample_rate() as f32;
                 let bins = eq_centers.process(
-                    &spectrum,
+                    &spectrum_copy,
                     sample_rate,
                     &mut prev_eq_bins,
                     0.35,       // EMA smooth factor (per plan recommendation)
@@ -836,13 +825,14 @@ fn main() {
 
                     gpu_renderer.begin_readback(&mut readback_encoder);
                     gpu_renderer.queue.submit(std::iter::once(readback_encoder.finish()));
+                    gpu_renderer.map_current_write_buffer();
 
-                    match gpu_renderer.readback_pixels() {
-                        Ok(pixels) => {
+                    match gpu_renderer.readback_pixels(&mut pixel_buffer) {
+                        Ok(()) => {
                             convert::pixels_to_grid(
-                                &pixels,
-                                render_config.width,
-                                render_config.height,
+                                &pixel_buffer,
+                                gpu_renderer.config.width,
+                                gpu_renderer.config.height,
                                 &mut transport.grid,
                                 &transport.capabilities,
                                 &transport.glyph_renderer,
@@ -898,6 +888,9 @@ fn main() {
                                 &mut transport.stdout,
                             );
                             std::mem::swap(&mut transport.grid, &mut transport.previous_grid);
+                        }
+                        Err(GpuError::NotReady) => {
+                            // First frame or resize transition - skip rendering this frame
                         }
                         Err(e) => {
                             tracing::error!("GPU readback error: {:?}", e);

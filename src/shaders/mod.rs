@@ -72,4 +72,8 @@ pub struct ShaderSource {
     pub format: ShaderFormat,
     pub isf_metadata: Option<IsfMetadata>,
     pub shadertoy_metadata: Option<ShaderToyMetadata>,
+    pub hash: u64,
+    pub cached_wgsl: Option<String>,
+    pub cached_warp_wgsl: Option<String>,
+    pub cached_comp_wgsl: Option<String>,
 }

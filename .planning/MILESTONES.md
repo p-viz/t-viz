@@ -1,5 +1,24 @@
 # Milestones
 
+## v0.85 Performance Improvements (Shipped: 2026-05-31)
+
+**Phases:** 4 | **Plans:** 10 | **Tasks:** ~8
+**Git range:** 65efee2..3b0d7ef (13 commits)
+
+**Delivered:** Eliminated per-frame heap allocations in audio/FFT hot path, implemented dynamic shader cache with zero-I/O preset switching, removed manual resolution/grid flags with auto-scaling, and added async double-buffered GPU readback to eliminate main loop stalls.
+
+**Key accomplishments:**
+
+1. Shader cache: Dynamic capacity (min 15 or 50% of presets), WGSL intermediate caching, zero disk I/O for cached preset switches
+2. Zero heap allocations: Stack-allocated samples buffer, borrowed FFT output slices — eliminates per-frame allocations in hot path
+3. Auto-scale resolution: Removed `--resolution` and `--grid` flags, terminal-aware render target scaling with aspect ratio preservation
+4. Async double-buffered readback: Eliminated main loop stalls from GPU readback, pre-allocated pixel buffer recycling
+5. Preset cycling crash fix: Request ID-based callback validation prevents buffer state corruption on rapid preset switching
+
+**Archives:** milestones/v0.85-ROADMAP.md, milestones/v0.85-REQUIREMENTS.md
+
+---
+
 ## v0.81 Bug Fixes (Shipped: 2026-05-31)
 
 **Phases:** 3 | **Plans:** 3 | **Tasks:** ~6

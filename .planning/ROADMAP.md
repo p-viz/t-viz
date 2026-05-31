@@ -4,6 +4,7 @@
 
 - ✅ **v0.8 Debt Cleanup & Multi-Pass** — Phases 1-6 (shipped 2026-05-30)
 - ✅ **v0.81 Bug Fixes** — Phases 7-9 (shipped 2026-05-31)
+- ✅ **v0.85 Performance Improvements** — Phases 10-13 (shipped 2026-05-31)
 
 ## Phases
 
@@ -28,6 +29,16 @@
 
 </details>
 
+<details>
+<summary>✅ v0.85 Performance Improvements (Phases 10-13) — SHIPPED 2026-05-31</summary>
+
+- [x] Phase 10: Shader Cache — CACHE-01, CACHE-02, CACHE-03 — completed 2026-05-31
+- [x] Phase 11: Audio & FFT Heap Allocation Removal — EQ-01, EQ-02 — completed 2026-05-31
+- [x] Phase 12: Auto-scale Resolution — REND-01, REND-02, REND-03 — completed 2026-05-31
+- [x] Phase 13: Async GPU Readback — READ-01, READ-02 — completed 2026-05-31
+
+</details>
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -41,3 +52,7 @@
 | 7. Playback End Handling | v0.81 | 1/1 | Complete | 2026-05-31 |
 | 8. Seek Time Alignment | v0.81 | 1/1 | Complete | 2026-05-31 |
 | 9. Navigation Fixes | v0.81 | 1/1 | Complete | 2026-05-31 |
+| 10. Shader Cache | v0.85 | 3/3 | Complete | 2026-05-31 |
+| 11. Audio & FFT Heap Allocation Removal | v0.85 | 2/2 | Complete | 2026-05-31 |
+| 12. Auto-scale Resolution | v0.85 | 3/3 | Complete | 2026-05-31 |
+| 13. Async GPU Readback | v0.85 | 2/2 | Complete | 2026-05-31 |

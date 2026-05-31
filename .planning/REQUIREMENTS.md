@@ -1,48 +1,61 @@
-# Requirements: t-viz v0.81
+# Requirements: t-viz — v0.85 Performance Improvements
 
 **Defined:** 2026-05-31
 **Core Value:** Users see real-time GPU-accelerated audio visualization in their terminal from local audio files.
 
-## v0.81 Requirements
+## v0.85 Requirements
 
-### Playback End Handling
+### GPU Readback
 
-- [x] **PLAY-01**: Single audio file playback stops correctly at track end — clock halts and app state transitions to Paused when repeat is Off
-- [x] **PLAY-02**: Repeat One mode correctly reloads and restarts a single track without infinite reload loops
-- [x] **PLAY-03**: Repeat All mode correctly wraps to first track after last track ends
+- [ ] **READ-01**: GPU readback no longer blocks the main loop — use double-buffered readback with async mapping so the terminal render loop continues while GPU readback completes
+- [ ] **READ-02**: Visual output remains correct after readback optimization — pixel data from readback is always used for the next frame's terminal output, no torn or stale frames
 
-### Seek Time Alignment
+### Render Resolution
 
-- [x] **SEEK-01**: Seek operation aligns GPU shader elapsed time with actual audio position (no visual discontinuity)
+- [ ] **REND-01**: Render resolution auto-scales to terminal grid size — remove `--resolution` and `--grid` CLI flags, compute optimal GPU render target dimensions from detected terminal character cell dimensions
+- [ ] **REND-02**: Aspect ratio is preserved during auto-scaling — render targets maintain correct audio visualization proportions regardless of terminal character cell aspect ratio
+- [ ] **REND-03**: Grid character positioning is visually equivalent — the terminal character grid output looks identical to the previous behavior after resolution scaling change
 
-### Navigation
+### EQ Buffer Pre-allocation
 
-- [x] **NAV-01**: `previous_track()` single-tap returns current track; double-tap goes to previous track
-- [x] **NAV-02**: When at index 0, double-tap stays at index 0 (no wrap-around to last track)
+- [ ] **EQ-01**: `EqBinCenters::process()` no longer allocates intermediate buffers per-frame — all intermediate data structures are pre-allocated and reused across frames
+- [ ] **EQ-02**: EQ bin values remain numerically equivalent — pre-allocation does not change the computed bin values (20Hz–16kHz, 512 bins, Gaussian-weighted averaging)
+
+### Shader Cache
+
+- [ ] **CACHE-01**: Effect registry cache size increases from 10 to a dynamic size based on total preset count (minimum 20, or 50% of total presets if fewer than 40)
+- [ ] **CACHE-02**: Compiled WGSL intermediate output is cached alongside compiled pipelines — on shader file change (hot-reload), Naga transpilation is skipped if source hash matches, only GPU pipeline recompilation occurs
+- [ ] **CACHE-03**: Preset switching latency is reduced for cached presets — switching to a previously-loaded preset that is still in cache completes without any disk I/O or shader compilation
 
 ## Out of Scope
 
 | Feature | Reason |
 |---------|--------|
-| Visual feedback when track ends | Low priority, cosmetic |
-| Resume playback from seek position in shader | Out of scope for bug fix milestone |
-| Previous track single-tap behavior change | Current double-tap UX is intentional design |
+| GPU compute shader for EQ processing | Too complex for v0.85, CPU pre-allocation addresses the allocation issue |
+| Expression complexity limits for MilkDrop presets | Security concern from CONCERNS.md, not performance |
+| Shader file size limits | Security concern from CONCERNS.md, not performance |
+| Global gmegabuf isolation | Security concern from CONCERNS.md, not performance |
+| Async GPU readback via background thread | Double-buffered async mapping is simpler and sufficient |
 
 ## Traceability
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PLAY-01 | Phase 7 | Complete |
-| PLAY-02 | Phase 7 | Complete |
-| PLAY-03 | Phase 7 | Complete |
-| SEEK-01 | Phase 8 | Complete |
-| NAV-01 | Phase 9 | Complete |
-| NAV-02 | Phase 9 | Complete |
+| READ-01 | Pending | Pending |
+| READ-02 | Pending | Pending |
+| REND-01 | Pending | Pending |
+| REND-02 | Pending | Pending |
+| REND-03 | Pending | Pending |
+| EQ-01 | Pending | Pending |
+| EQ-02 | Pending | Pending |
+| CACHE-01 | Pending | Pending |
+| CACHE-02 | Pending | Pending |
+| CACHE-03 | Pending | Pending |
 
 **Coverage:**
-- v0.81 requirements: 6 total
-- Mapped to phases: 6
-- Unmapped: 0 ✅
+- v0.85 requirements: 10 total
+- Mapped to phases: 0
+- Unmapped: 10 ⚠️
 
 ---
 *Requirements defined: 2026-05-31*

@@ -182,6 +182,13 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         };
     }
 
+    let hash = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        final_source.hash(&mut hasher);
+        hasher.finish()
+    };
+
     Ok(ShaderSource {
         path: path.to_path_buf(),
         name,
@@ -189,6 +196,10 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         format,
         isf_metadata,
         shadertoy_metadata,
+        hash,
+        cached_wgsl: None,
+        cached_warp_wgsl: None,
+        cached_comp_wgsl: None,
     })
 }
 
@@ -199,7 +210,7 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
 /// or `Err(String)` with an error description.
 /// Used by both initial loading and hot-reload.
 pub fn load_shader_as_effect(
-    shader_source: &ShaderSource,
+    shader_source: &mut ShaderSource,
     device: &wgpu::Device,
     config: &RenderConfig,
 ) -> Result<crate::vis::dynamic_effect::DynamicEffect, String> {
@@ -212,68 +223,14 @@ pub fn load_shader_as_effect(
         shadertoy_metadata = None;
     }
 
-    let wgsl_source: String = match shader_source.format {
-        ShaderFormat::Wgsl => shader_source.source.clone(),
-        ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
-            let is_isf = isf_metadata.is_some();
-            if is_isf {
-                if let Err(diag) = super::shadertoy::check_compatibility(&shader_source.source, is_isf) {
-                    return Err(diag.human_readable());
-                }
-                if let Some(ref mut metadata) = isf_metadata {
-                    let pass_count = metadata.passes.len();
-                    if pass_count > 0 {
-                        for i in 0..pass_count {
-                            let wgsl = super::isf::transpile_isf_pass(&shader_source.source, metadata, i)
-                                .map_err(|e| format!("Naga conversion error in ISF pass {}: {}", i, e))?;
-                            metadata.passes[i].wgsl = Some(wgsl);
-                        }
-                        metadata.passes[pass_count - 1].wgsl.clone().unwrap()
-                    } else {
-                        super::isf::transpile_isf(&shader_source.source, metadata)
-                            .map_err(|e| format!("Naga conversion error: {}", e))?
-                    }
-                } else {
-                    return Err("ISF metadata missing".to_string());
-                }
-            } else if let Some(ref mut st_meta) = shadertoy_metadata {
-                let common_code = st_meta.passes.iter()
-                    .find(|p| p.type_ == "common")
-                    .map(|p| p.code.clone())
-                    .unwrap_or_default();
+    let wgsl_source: String = if let Some(ref cached) = shader_source.cached_wgsl {
+        if shader_source.format == ShaderFormat::MilkDrop {
+            warp_wgsl = shader_source.cached_warp_wgsl.clone();
+            comp_wgsl = shader_source.cached_comp_wgsl.clone();
 
-                for pass in &mut st_meta.passes {
-                    if pass.type_ == "common" {
-                        continue;
-                    }
-                    let combined_code = if common_code.is_empty() {
-                        pass.code.clone()
-                    } else {
-                        format!("{}\n{}", common_code, pass.code)
-                    };
-                    if let Err(diag) = super::shadertoy::check_compatibility(&combined_code, false) {
-                        return Err(diag.human_readable());
-                    }
-                    let source_with_isf = super::isf::inject_isf_uniforms(&combined_code);
-                    let wgsl = super::shadertoy::transpile_preset(&source_with_isf)
-                        .map_err(|e| format!("Naga conversion error in pass '{}': {}", pass.name, e))?;
-                    pass.wgsl = Some(wgsl);
-                }
-
-                let image_pass = st_meta.passes.iter()
-                    .find(|p| p.type_ == "image")
-                    .ok_or_else(|| "No 'image' pass found in ShaderToy metadata".to_string())?;
-                image_pass.wgsl.clone().ok_or_else(|| "Image pass WGSL compilation failed".to_string())?
-            } else {
-                let source_with_isf = super::isf::inject_isf_uniforms(&shader_source.source);
-                super::shadertoy::transpile_preset(&source_with_isf)
-                    .map_err(|e| format!("Naga conversion error: {}", e))?
-            }
-        }
-        ShaderFormat::MilkDrop => {
             let preset = super::milkdrop::parse_milk_file(&shader_source.path)
                 .map_err(|e| format!("Failed to parse .milk file: {}", e))?;
-            
+
             let mut params = preset.params.clone();
             for (k, v) in &preset.q_vars {
                 params.insert(k.clone(), *v);
@@ -291,43 +248,135 @@ pub fn load_shader_as_effect(
                 params,
             );
             math_engine = Some(engine);
-
-            let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
-
-            let warp_glsl = if let Some(ref custom_warp) = preset.warp_shader {
-                super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_warp, true, tex_wrap, Some(&preset))
-            } else {
-                super::milkdrop::translate_milkdrop_hlsl_to_glsl(&format!("void main() {{\n    ret = GetPixel(uv);\n}}"), true, tex_wrap, Some(&preset))
-            };
-            let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap)
-                .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
-            warp_wgsl = Some(w_wgsl);
-
-            let comp_glsl = if let Some(ref custom_comp) = preset.composite_shader {
-                super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_comp, false, tex_wrap, Some(&preset))
-            } else {
-                let gamma = preset.get_param("fgammaadj", 1.0);
-                super::milkdrop::translate_milkdrop_hlsl_to_glsl(&format!(
-                    "void main() {{\n\
-                        vec3 col = GetPixel(uv).rgb;\n\
-                        col = pow(col, vec3(1.0 / {:.6}));\n\
-                        ret = col;\n\
-                    }}",
-                    gamma
-                ), false, tex_wrap, Some(&preset))
-            };
-            let c_wgsl = super::milkdrop::transpile_milkdrop(&comp_glsl, tex_wrap)
-                .map_err(|e| format!("Composite GLSL to WGSL error: {}", e))?;
-            comp_wgsl = Some(c_wgsl);
-
-            String::new()
         }
-        ShaderFormat::Unknown => {
-            return Err(format!("Unknown preset format: {}", shader_source.path.display()));
-        }
-        ShaderFormat::Incompatible => {
-            return Err("incompatible shader".to_string());
-        }
+        cached.clone()
+    } else {
+        let wgsl = match shader_source.format {
+            ShaderFormat::Wgsl => shader_source.source.clone(),
+            ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
+                let is_isf = isf_metadata.is_some();
+                if is_isf {
+                    if let Err(diag) = super::shadertoy::check_compatibility(&shader_source.source, is_isf) {
+                        return Err(diag.human_readable());
+                    }
+                    if let Some(ref mut metadata) = isf_metadata {
+                        let pass_count = metadata.passes.len();
+                        if pass_count > 0 {
+                            for i in 0..pass_count {
+                                let wgsl = super::isf::transpile_isf_pass(&shader_source.source, metadata, i)
+                                    .map_err(|e| format!("Naga conversion error in ISF pass {}: {}", i, e))?;
+                                metadata.passes[i].wgsl = Some(wgsl);
+                            }
+                            shader_source.isf_metadata = Some(metadata.clone());
+                            metadata.passes[pass_count - 1].wgsl.clone().unwrap()
+                        } else {
+                            let trans = super::isf::transpile_isf(&shader_source.source, metadata)
+                                .map_err(|e| format!("Naga conversion error: {}", e))?;
+                            shader_source.isf_metadata = Some(metadata.clone());
+                            trans
+                        }
+                    } else {
+                        return Err("ISF metadata missing".to_string());
+                    }
+                } else if let Some(ref mut st_meta) = shadertoy_metadata {
+                    let common_code = st_meta.passes.iter()
+                        .find(|p| p.type_ == "common")
+                        .map(|p| p.code.clone())
+                        .unwrap_or_default();
+
+                    for pass in &mut st_meta.passes {
+                        if pass.type_ == "common" {
+                            continue;
+                        }
+                        let combined_code = if common_code.is_empty() {
+                            pass.code.clone()
+                        } else {
+                            format!("{}\n{}", common_code, pass.code)
+                        };
+                        if let Err(diag) = super::shadertoy::check_compatibility(&combined_code, false) {
+                            return Err(diag.human_readable());
+                        }
+                        let source_with_isf = super::isf::inject_isf_uniforms(&combined_code);
+                        let wgsl = super::shadertoy::transpile_preset(&source_with_isf)
+                            .map_err(|e| format!("Naga conversion error in pass '{}': {}", pass.name, e))?;
+                        pass.wgsl = Some(wgsl);
+                    }
+
+                    shader_source.shadertoy_metadata = Some(st_meta.clone());
+
+                    let image_pass = st_meta.passes.iter()
+                        .find(|p| p.type_ == "image")
+                        .ok_or_else(|| "No 'image' pass found in ShaderToy metadata".to_string())?;
+                    image_pass.wgsl.clone().ok_or_else(|| "Image pass WGSL compilation failed".to_string())?
+                } else {
+                    let source_with_isf = super::isf::inject_isf_uniforms(&shader_source.source);
+                    super::shadertoy::transpile_preset(&source_with_isf)
+                        .map_err(|e| format!("Naga conversion error: {}", e))?
+                }
+            }
+            ShaderFormat::MilkDrop => {
+                let preset = super::milkdrop::parse_milk_file(&shader_source.path)
+                    .map_err(|e| format!("Failed to parse .milk file: {}", e))?;
+
+                let mut params = preset.params.clone();
+                for (k, v) in &preset.q_vars {
+                    params.insert(k.clone(), *v);
+                }
+
+                let engine = super::math_engine::MathEngine::new(
+                    &preset.per_frame_init_eqs,
+                    &preset.per_frame_eqs,
+                    &preset.per_vertex_eqs,
+                    &preset.custom_wave_init_eqs,
+                    &preset.custom_wave_per_frame_eqs,
+                    &preset.custom_wave_per_point_eqs,
+                    &preset.custom_shape_init_eqs,
+                    &preset.custom_shape_per_frame_eqs,
+                    params,
+                );
+                math_engine = Some(engine);
+
+                let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
+
+                let warp_glsl = if let Some(ref custom_warp) = preset.warp_shader {
+                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_warp, true, tex_wrap, Some(&preset))
+                } else {
+                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(&format!("void main() {{\n    ret = GetPixel(uv);\n}}"), true, tex_wrap, Some(&preset))
+                };
+                let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap)
+                    .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
+                warp_wgsl = Some(w_wgsl.clone());
+                shader_source.cached_warp_wgsl = Some(w_wgsl);
+
+                let comp_glsl = if let Some(ref custom_comp) = preset.composite_shader {
+                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_comp, false, tex_wrap, Some(&preset))
+                } else {
+                    let gamma = preset.get_param("fgammaadj", 1.0);
+                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(&format!(
+                        "void main() {{\n\
+                            vec3 col = GetPixel(uv).rgb;\n\
+                            col = pow(col, vec3(1.0 / {:.6}));\n\
+                            ret = col;\n\
+                        }}",
+                        gamma
+                    ), false, tex_wrap, Some(&preset))
+                };
+                let c_wgsl = super::milkdrop::transpile_milkdrop(&comp_glsl, tex_wrap)
+                    .map_err(|e| format!("Composite GLSL to WGSL error: {}", e))?;
+                comp_wgsl = Some(c_wgsl.clone());
+                shader_source.cached_comp_wgsl = Some(c_wgsl);
+
+                String::new()
+            }
+            ShaderFormat::Unknown => {
+                return Err(format!("Unknown preset format: {}", shader_source.path.display()));
+            }
+            ShaderFormat::Incompatible => {
+                return Err("incompatible shader".to_string());
+            }
+        };
+        shader_source.cached_wgsl = Some(wgsl.clone());
+        wgsl
     };
 
     let mut effect = crate::vis::dynamic_effect::DynamicEffect::new(
@@ -447,7 +496,7 @@ mod tests {
             let ext = path.extension().and_then(|s| s.to_str());
             
             if ext == Some("milk") {
-                let shader_source = read_shader_source(&path)
+                let mut shader_source = read_shader_source(&path)
                     .unwrap_or_else(|e| panic!("Failed to read source from {}: {}", path.display(), e));
                 
                 let render_config = crate::renderer::RenderConfig {
@@ -459,7 +508,7 @@ mod tests {
                     transition_speed: crate::renderer::TransitionSpeed::Standard,
                     grid_refresh_rate: 60,
                 };
-                let mut effect = load_shader_as_effect(&shader_source, dev, &render_config)
+                let mut effect = load_shader_as_effect(&mut shader_source, dev, &render_config)
                     .unwrap_or_else(|e| {
                         if let Ok(preset) = crate::shaders::milkdrop::parse_milk_file(&path) {
                             let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
@@ -492,6 +541,74 @@ mod tests {
             }
         }
         assert!(compiled_count > 0, "Should have compiled at least one MilkDrop preset");
+    }
+
+    #[test]
+    fn test_shader_cache_bypasses_transpilation() {
+        let (device, _queue, has_gpu) = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                ..Default::default()
+            });
+            let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await;
+            if let Some(adapter) = adapter {
+                if let Ok((device, queue)) = adapter.request_device(&wgpu::DeviceDescriptor::default(), None).await {
+                    (Some(device), Some(queue), true)
+                } else {
+                    (None, None, false)
+                }
+            } else {
+                (None, None, false)
+            }
+        });
+
+        if !has_gpu {
+            return;
+        }
+        let dev = device.as_ref().unwrap();
+
+        let render_config = crate::renderer::RenderConfig {
+            width: 800,
+            height: 600,
+            grid_width: 80,
+            grid_height: 24,
+            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            transition_speed: crate::renderer::TransitionSpeed::Standard,
+            grid_refresh_rate: 60,
+        };
+
+        let mut source = ShaderSource {
+            name: "test_cache_bypass".to_string(),
+            path: std::path::PathBuf::from("dummy.glsl"),
+            format: ShaderFormat::GlslShaderToy,
+            source: "GARBAGE / INVALID GLSL THAT WOULD FAIL NAGA / COMPATIBILITY CHECK".to_string(),
+            isf_metadata: None,
+            shadertoy_metadata: None,
+            hash: 12345,
+            cached_wgsl: Some(r#"
+struct AudioUniforms {
+    bass: f32, mid: f32, treble: f32, total_energy: f32,
+    spectral_flux: f32, beat: u32, time: f32, delta_time: f32,
+    resolution: vec2<f32>,
+};
+@group(0) @binding(0) var<uniform> audio: AudioUniforms;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+}
+"#.to_string()),
+            cached_warp_wgsl: None,
+            cached_comp_wgsl: None,
+        };
+
+        let effect_res = load_shader_as_effect(&mut source, dev, &render_config);
+        assert!(effect_res.is_ok(), "Failed to compile cached WGSL (transpilation bypass failed): {:?}", effect_res.err());
     }
 }
 

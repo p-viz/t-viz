@@ -16,12 +16,12 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 
 ## Current Milestone: v0.85 Performance Improvements
 
-**Goal:** Eliminate 4 identified performance bottlenecks: GPU readback stalls, wasteful full-resolution rendering, per-frame allocations in EQ processing, and repeated shader file I/O on preset switches.
+**Goal:** Eliminate 4 identified performance bottlenecks: GPU readback stalls, wasteful full-resolution rendering, per-frame allocations in audio/FFT processing, and repeated shader file I/O on preset switches.
 
 **Target features:**
 - Async GPU readback to eliminate main loop stalls
 - Auto-scale render resolution to terminal grid size
-- Pre-allocate EQ bin processing buffers
+- Remove hot-path heap allocations in the audio/FFT pipeline
 - Increase effect registry cache size and cache compiled WGSL output
 
 ## Requirements
@@ -68,7 +68,7 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 - [ ] Resume playback from seek position in shader — deferred, minor UX improvement
 - [ ] Eliminate GPU readback stalls via async readback or double-buffered mapping
 - [ ] Auto-scale render resolution to terminal grid size (remove --resolution and --grid flags)
-- [ ] Pre-allocate EQ bin processing buffers to eliminate per-frame allocations
+- [ ] Remove hot-path heap allocations in the audio/FFT pipeline
 - [ ] Increase effect registry cache size and cache compiled WGSL intermediate output
 
 ### Out of Scope
@@ -81,7 +81,7 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 - wgpu version upgrade — stay pinned to 22 for stability
 - main.rs main loop extraction — architectural debt, deferred from SPLT-01
 - Previous track single-tap behavior change — current double-tap UX is intentional design
-- GPU compute shader for EQ processing — too complex for v0.85, CPU pre-allocation sufficient
+- GPU compute shader for EQ processing — too complex for v0.85, CPU heap-allocation removal sufficient
 - Expression complexity limits for MilkDrop presets — security concern, deferred
 - Shader file size limits — security concern, deferred
 - Global gmegabuf isolation per preset — security concern, deferred

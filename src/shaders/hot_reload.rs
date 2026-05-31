@@ -104,7 +104,7 @@ impl HotReloadHandler {
             .to_string();
 
         // 1. Read the changed file with retry logic
-        let shader_source = match crate::shaders::read_shader_source(changed_path) {
+        let mut shader_source = match crate::shaders::read_shader_source(changed_path) {
             Ok(src) => src,
             Err(_e) => {
                 tracing::info!("Hot-reload read failed for {}, attempting retries...", changed_path.display());
@@ -113,6 +113,12 @@ impl HotReloadHandler {
                         let format = crate::shaders::detect_format(changed_path, &contents);
                         let isf_metadata = crate::shaders::isf::extract_isf_block(&contents)
                             .and_then(|json_str| crate::shaders::isf::deserialize_isf(&json_str).ok());
+                        let hash = {
+                            use std::hash::{Hash, Hasher};
+                            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                            contents.hash(&mut hasher);
+                            hasher.finish()
+                        };
                         crate::shaders::ShaderSource {
                             path: changed_path.to_path_buf(),
                             name: shader_name.clone(),
@@ -120,6 +126,10 @@ impl HotReloadHandler {
                             format,
                             isf_metadata,
                             shadertoy_metadata: None,
+                            hash,
+                            cached_wgsl: None,
+                            cached_warp_wgsl: None,
+                            cached_comp_wgsl: None,
                         }
                     },
                     Err(e) => {
@@ -131,18 +141,39 @@ impl HotReloadHandler {
             }
         };
 
-        // Check if the modified preset is in cache or active
-        let is_active_or_cached = if let Ok(guard) = self.effects.lock() {
-            guard.as_ref().map(|r| {
-                r.active_name() == shader_source.name || r.cache.iter().any(|(n, _)| n == &shader_source.name)
-            }).unwrap_or(false)
+        // Check if the modified preset is in cache or active and if hash matches to bypass transpilation
+        let (is_active_or_cached, hash_matches) = if let Ok(mut guard) = self.effects.lock() {
+            if let Some(registry) = guard.as_mut() {
+                let is_active_or_cached = registry.active_name() == shader_source.name
+                    || registry.cache.iter().any(|(n, _)| n == &shader_source.name);
+
+                let mut hash_matches = false;
+                if let Some(idx) = registry.find_by_name(&shader_source.name) {
+                    if let Some(ref existing_src) = registry.presets[idx].shader_source {
+                        if existing_src.hash == shader_source.hash {
+                            hash_matches = true;
+                            shader_source.cached_wgsl = existing_src.cached_wgsl.clone();
+                            shader_source.cached_warp_wgsl = existing_src.cached_warp_wgsl.clone();
+                            shader_source.cached_comp_wgsl = existing_src.cached_comp_wgsl.clone();
+                            shader_source.shadertoy_metadata = existing_src.shadertoy_metadata.clone();
+                            shader_source.isf_metadata = existing_src.isf_metadata.clone();
+                        }
+                    }
+                }
+                (is_active_or_cached, hash_matches)
+            } else {
+                (false, false)
+            }
         } else {
-            false
+            (false, false)
         };
 
         // 2. Load the shader as an effect only if it is active or cached (done outside the lock)
         let effect_res = if is_active_or_cached {
-            match crate::shaders::load_shader_as_effect(&shader_source, &self.device, &self.config) {
+            if hash_matches {
+                tracing::info!("Hot-reload: Shader hash unchanged for {}, skipping Naga transpilation.", shader_source.name);
+            }
+            match crate::shaders::load_shader_as_effect(&mut shader_source, &self.device, &self.config) {
                 Ok(e) => Some(e),
                 Err(e) => {
                     tracing::warn!("Hot-reload compile error for {}: {}", shader_source.name, e);
@@ -157,7 +188,7 @@ impl HotReloadHandler {
 
         // Determine metadata
         let is_isf = crate::shaders::isf::extract_isf_block(&shader_source.source).is_some();
-        let diagnostic = match shader_source.format {
+        let diagnostic = match &shader_source.format {
             crate::shaders::ShaderFormat::GlslShaderToy | crate::shaders::ShaderFormat::GlslGeneric => {
                 crate::shaders::check_compatibility(&shader_source.source, is_isf).err()
             }
@@ -166,7 +197,7 @@ impl HotReloadHandler {
         let final_format = if diagnostic.is_some() {
             crate::shaders::ShaderFormat::Incompatible
         } else {
-            shader_source.format
+            shader_source.format.clone()
         };
 
         // Update the registry and cache
@@ -179,11 +210,13 @@ impl HotReloadHandler {
                     if let Some(idx) = existing_index {
                         registry.presets[idx].source = crate::vis::effect_registry::PresetSource::File(shader_source.path.clone(), final_format);
                         registry.presets[idx].diagnostic = diagnostic.clone();
+                        registry.presets[idx].shader_source = Some(shader_source.clone());
                         registry.replace_at(idx, Box::new(effect));
                         tracing::info!("Hot-reload updated active/cached effect: {}", shader_source.name);
                     } else {
                         registry.register_external(shader_source.name.clone(), shader_source.path.clone(), final_format, diagnostic.clone());
                         let idx = registry.presets.len() - 1;
+                        registry.presets[idx].shader_source = Some(shader_source.clone());
                         registry.replace_at(idx, Box::new(effect));
                         tracing::info!("Hot-reload registered and cached new effect: {}", shader_source.name);
                     }
@@ -192,9 +225,12 @@ impl HotReloadHandler {
                     if let Some(idx) = existing_index {
                         registry.presets[idx].source = crate::vis::effect_registry::PresetSource::File(shader_source.path.clone(), final_format);
                         registry.presets[idx].diagnostic = diagnostic.clone();
+                        registry.presets[idx].shader_source = Some(shader_source.clone());
                         tracing::info!("Hot-reload updated metadata for inactive effect: {}", shader_source.name);
                     } else {
                         registry.register_external(shader_source.name.clone(), shader_source.path.clone(), final_format, diagnostic.clone());
+                        let idx = registry.presets.len() - 1;
+                        registry.presets[idx].shader_source = Some(shader_source.clone());
                         tracing::info!("Hot-reload registered new inactive effect: {}", shader_source.name);
                     }
 

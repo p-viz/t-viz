@@ -1061,7 +1061,7 @@ void main() {
             let ext = path.extension().and_then(|s| s.to_str());
             
             if ext == Some("milk") {
-                let shader_source = crate::shaders::loader::read_shader_source(&path)
+                let mut shader_source = crate::shaders::loader::read_shader_source(&path)
                     .unwrap_or_else(|e| panic!("Failed to read source from {}: {}", path.display(), e));
                 
                 let render_config = crate::renderer::RenderConfig {
@@ -1073,7 +1073,7 @@ void main() {
                     transition_speed: crate::renderer::TransitionSpeed::Standard,
                     grid_refresh_rate: 60,
                 };
-                let mut effect = crate::shaders::loader::load_shader_as_effect(&shader_source, dev, &render_config)
+                let mut effect = crate::shaders::loader::load_shader_as_effect(&mut shader_source, dev, &render_config)
                     .unwrap_or_else(|e| {
                         panic!("Failed to compile MilkDrop preset {}: {}", path.display(), e);
                     });

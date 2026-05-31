@@ -167,6 +167,7 @@ fn main() {
 
     // Initialize FFT processing components
     let mut fft_processor = FFTProcessor::new(FFT_SIZE);
+    let mut spectrum_copy = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
     let band_config = bands::default_band_config(FFT_SIZE);
     let mut beat_detector = BeatDetector::new(0.3, 120);
 
@@ -749,7 +750,7 @@ fn main() {
                     // 1. Copy samples for FFT processing
                     let to_copy = guard.len().min(FFT_SIZE);
                     let start_idx = guard.len().saturating_sub(to_copy);
-                    let mut samples = vec![0.0f32; FFT_SIZE];
+                    let mut samples = [0.0f32; FFT_SIZE];
                     samples[..to_copy].copy_from_slice(&guard[start_idx..start_idx + to_copy]);
 
                     // 2. Copy waveform data
@@ -779,15 +780,18 @@ fn main() {
                 }; // guard dropped here — buffer is unlocked
 
                 // Run FFT on the samples
-                let spectrum = fft_processor.process(&samples);
-                let bands_energy = bands::compute_band_energy(&spectrum, &band_config, fft_processor.band_history_mut());
+                let spectrum_ref = fft_processor.process(&samples);
+                let copy_len = spectrum_ref.len().min(spectrum_copy.len());
+                spectrum_copy[..copy_len].copy_from_slice(&spectrum_ref[..copy_len]);
+
+                let bands_energy = bands::compute_band_energy(&spectrum_copy, &band_config, fft_processor.band_history_mut());
 
                 // Map raw FFT spectrum to 512 EQ-style bins using Gaussian-weighted
                 // averaging around logarithmically-spaced center frequencies (20Hz-16kHz).
                 // Includes EMA smoothing (factor 0.35) and rolling max normalization.
                 let sample_rate = engine.sample_rate() as f32;
                 let bins = eq_centers.process(
-                    &spectrum,
+                    &spectrum_copy,
                     sample_rate,
                     &mut prev_eq_bins,
                     0.35,       // EMA smooth factor (per plan recommendation)

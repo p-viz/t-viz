@@ -60,10 +60,10 @@ impl FFTProcessor {
     /// Uses pre-allocated buffers — no allocations in this method.
     ///
     /// If `samples.len()` is less than `fft_size`, the remaining samples
-    /// are zero-padded. Returns empty vec if samples is empty.
-    pub fn process(&mut self, samples: &[f32]) -> Vec<Complex<f32>> {
+    /// are zero-padded. Returns empty slice if samples is empty.
+    pub fn process(&mut self, samples: &[f32]) -> &[Complex<f32>] {
         if samples.is_empty() {
-            return Vec::new();
+            return &[];
         }
 
         let fft = self.fft.as_mut().expect("FFT processor not initialized");
@@ -96,8 +96,8 @@ impl FFTProcessor {
             val.im /= norm_factor;
         }
 
-        // Return cloned spectrum
-        spectrum_buffer.clone()
+        // Return slice to pre-allocated spectrum buffer
+        self.spectrum_buffer.as_ref().expect("Spectrum buffer not initialized").as_slice()
     }
 
     /// Returns the FFT size used by this processor.
@@ -130,9 +130,32 @@ impl FFTProcessor {
         use crate::fft::bands::compute_band_energy;
         use crate::fft::features::AudioFeatures;
 
-        let spectrum = self.process(samples);
-        let bands = compute_band_energy(&spectrum, band_config, &mut self.band_history);
+        self.process(samples);
+        let spectrum = self.spectrum_buffer.as_ref().expect("Spectrum buffer not initialized").as_slice();
+        let bands = compute_band_energy(spectrum, band_config, &mut self.band_history);
         AudioFeatures::from_band_energy(&bands)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_fft_processor_borrowed_spectrum() {
+        let mut processor = FFTProcessor::new(8);
+        let samples = [1.0f32, 0.0, -1.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+        
+        let spectrum = processor.process(&samples);
+        assert_eq!(spectrum.len(), 8 / 2 + 1);
+        
+        let samples_new = [0.0f32; 8];
+        let spectrum_new = processor.process(&samples_new);
+        assert_eq!(spectrum_new.len(), 5);
+        for val in spectrum_new {
+            assert!(val.re.abs() < 1e-6);
+            assert!(val.im.abs() < 1e-6);
+        }
     }
 }
 

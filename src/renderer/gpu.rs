@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::collections::HashMap;
 
 use crate::fft::features::AudioFeatures;
@@ -8,6 +8,10 @@ use crate::renderer::pipeline;
 use crate::renderer::texture;
 use crate::renderer::{GpuError, RenderConfig, RenderTexture};
 use crate::vis::EffectRegistry;
+
+const BUFFER_STATE_UNMAPPED: usize = 0;
+const BUFFER_STATE_MAPPING: usize = 1;
+const BUFFER_STATE_MAPPED: usize = 2;
 
 pub struct CrossfadeState {
     pub active: bool,
@@ -141,7 +145,8 @@ pub struct GpuRenderer {
     pub intermediate_target: RenderTexture,
     pub secondary_texture: Option<RenderTexture>,
     pub readback_buffers: [wgpu::Buffer; 2],
-    pub mapped_flags: [Arc<AtomicBool>; 2],
+    pub mapped_flags: [Arc<AtomicUsize>; 2],
+    pub mapping_ids: [Arc<AtomicUsize>; 2],
     pub current_write_buffer_idx: usize,
     pub padded_bytes_per_row: u32,
     pub crossfade: Option<CrossfadeState>,
@@ -189,8 +194,10 @@ impl GpuRenderer {
             texture::create_readback_buffer(&device, config.width, config.height);
         let (readback_buffer_1, _) =
             texture::create_readback_buffer(&device, config.width, config.height);
-        let mapped_flag_0 = Arc::new(AtomicBool::new(false));
-        let mapped_flag_1 = Arc::new(AtomicBool::new(false));
+        let mapped_flag_0 = Arc::new(AtomicUsize::new(BUFFER_STATE_UNMAPPED));
+        let mapped_flag_1 = Arc::new(AtomicUsize::new(BUFFER_STATE_UNMAPPED));
+        let mapping_id_0 = Arc::new(AtomicUsize::new(0));
+        let mapping_id_1 = Arc::new(AtomicUsize::new(0));
 
         let sampler = pipeline::create_linear_sampler(&device);
         let audio_texture = texture::create_audio_texture(&device);
@@ -215,6 +222,7 @@ impl GpuRenderer {
             secondary_texture: None,
             readback_buffers: [readback_buffer_0, readback_buffer_1],
             mapped_flags: [mapped_flag_0, mapped_flag_1],
+            mapping_ids: [mapping_id_0, mapping_id_1],
             current_write_buffer_idx: 0,
             padded_bytes_per_row,
             crossfade: None,
@@ -264,8 +272,10 @@ impl GpuRenderer {
         self.readback_buffers = [buffer_0, buffer_1];
         self.padded_bytes_per_row = padded;
 
-        self.mapped_flags[0].store(false, Ordering::SeqCst);
-        self.mapped_flags[1].store(false, Ordering::SeqCst);
+        self.mapped_flags[0].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+        self.mapped_flags[1].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+        self.mapping_ids[0].fetch_add(1, Ordering::SeqCst);
+        self.mapping_ids[1].fetch_add(1, Ordering::SeqCst);
         self.current_write_buffer_idx = 0;
 
         if let Some(ref mut registry) = *self.effects.lock().unwrap_or_else(|e| e.into_inner()) {
@@ -667,10 +677,18 @@ impl GpuRenderer {
     }
 
     pub fn begin_readback(&self, encoder: &mut wgpu::CommandEncoder) {
+        let idx = self.current_write_buffer_idx;
+        // Ensure the buffer is unmapped before recording/submitting copy commands
+        if self.mapped_flags[idx].load(Ordering::SeqCst) != BUFFER_STATE_UNMAPPED {
+            self.mapping_ids[idx].fetch_add(1, Ordering::SeqCst);
+            self.readback_buffers[idx].unmap();
+            self.mapped_flags[idx].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+        }
+
         texture::copy_texture_to_readback_buffer(
             encoder,
             &self.render_target.texture,
-            &self.readback_buffers[self.current_write_buffer_idx],
+            &self.readback_buffers[idx],
             self.config.width,
             self.config.height,
             self.padded_bytes_per_row,
@@ -680,10 +698,18 @@ impl GpuRenderer {
     pub fn map_current_write_buffer(&self) {
         let idx = self.current_write_buffer_idx;
         let mapped = Arc::clone(&self.mapped_flags[idx]);
-        mapped.store(false, Ordering::SeqCst);
+        
+        let mapping_id = self.mapping_ids[idx].fetch_add(1, Ordering::SeqCst) + 1;
+        let mapping_ids_clone = Arc::clone(&self.mapping_ids[idx]);
+
+        mapped.store(BUFFER_STATE_MAPPING, Ordering::SeqCst);
         self.readback_buffers[idx].slice(..).map_async(wgpu::MapMode::Read, move |result| {
-            if result.is_ok() {
-                mapped.store(true, Ordering::SeqCst);
+            if mapping_ids_clone.load(Ordering::SeqCst) == mapping_id {
+                if result.is_ok() {
+                    mapped.store(BUFFER_STATE_MAPPED, Ordering::SeqCst);
+                } else {
+                    mapped.store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+                }
             }
         });
     }
@@ -692,13 +718,13 @@ impl GpuRenderer {
         let read_idx = 1 - self.current_write_buffer_idx;
         
         let mut attempts = 0;
-        while !self.mapped_flags[read_idx].load(Ordering::SeqCst) && attempts < 100 {
+        while self.mapped_flags[read_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING && attempts < 100 {
             self.device.poll(wgpu::Maintain::Poll);
             std::thread::yield_now();
             attempts += 1;
         }
 
-        if !self.mapped_flags[read_idx].load(Ordering::SeqCst) {
+        if self.mapped_flags[read_idx].load(Ordering::SeqCst) != BUFFER_STATE_MAPPED {
             self.current_write_buffer_idx = 1 - self.current_write_buffer_idx;
             return Err(GpuError::NotReady);
         }
@@ -720,8 +746,9 @@ impl GpuRenderer {
         }
 
         drop(data);
+        self.mapping_ids[read_idx].fetch_add(1, Ordering::SeqCst);
         self.readback_buffers[read_idx].unmap();
-        self.mapped_flags[read_idx].store(false, Ordering::SeqCst);
+        self.mapped_flags[read_idx].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
 
         // Toggle index for the next frame copy/read
         self.current_write_buffer_idx = 1 - self.current_write_buffer_idx;

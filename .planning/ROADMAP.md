@@ -45,7 +45,7 @@
 **Depends on**: Nothing
 **Requirements**: CACHE-01, CACHE-02, CACHE-03
 **Success Criteria** (what must be TRUE):
-  1. Effect registry cache holds at least 20 entries (or 50% of total presets if fewer than 40) instead of the previous 10
+  1. Effect registry cache holds 15 entries instead of the previous 10
   2. Hot-reloaded shader that hasn't changed skips Naga transpilation and only recompiles GPU pipeline
   3. Switching to a previously-loaded preset that is still in cache completes without any disk I/O or shader compilation
 **Plans**: TBD
@@ -65,7 +65,7 @@
 **Requirements**: REND-01, REND-02, REND-03
 **Success Criteria** (what must be TRUE):
   1. `--resolution` and `--grid` flags are removed and the application auto-detects terminal grid dimensions at startup
-  2. Render target aspect ratio is preserved so audio visualizations maintain correct proportions regardless of terminal cell shape
+  2. Render target aspect ratio is preserved so audio visualizations maintain correct proportions regardless of terminal cell shape, may need to review/amend current scaling methods for existing shaders, milkdrop specifically currently has some hard-coded values.
   3. Terminal character grid output looks visually equivalent to the previous fixed-resolution behavior
 **Plans**: TBD
 **UI hint**: yes

@@ -32,10 +32,20 @@ impl AudioEngine {
         }
     }
 
-    /// Load an audio file from the given path.
+    /// Load an audio file from the given filesystem path and prepare it for playback.
     ///
-    /// Calls loader.load(path), stores LoadedAudio, and creates AudioPlayer from it.
-    /// Returns the AudioFormat of the loaded file.
+    /// This clears any existing player, decodes the file via the loader, creates an
+    /// `AudioPlayer` for the decoded audio, stores that player on the engine, and
+    /// returns the audio's `AudioFormat`. Loader errors are propagated; player
+    /// construction failures are converted to `AudioError::Decode`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// let mut engine = AudioEngine::new();
+    /// let format = engine.load("path/to/track.mp3").expect("failed to load audio");
+    /// // `format` contains the loaded audio's format (sample rate, channels, etc.)
+    /// ```
     pub fn load(&mut self, path: &str) -> Result<AudioFormat, AudioError> {
         // Clear current player first so we don't leave a stale player on failure
         self.player = None;
@@ -67,14 +77,38 @@ impl AudioEngine {
         }
     }
 
-    /// Stop playback.
+    /// Stop audio playback if a player is present.
+    ///
+    /// This is a no-op when no player has been created or loaded.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let mut engine = AudioEngine::new();
+    /// // safe to call even when nothing is loaded
+    /// engine.stop();
+    /// assert!(!engine.is_playing());
+    /// ```
     pub fn stop(&mut self) {
         if let Some(ref mut player) = self.player {
             player.stop();
         }
     }
 
-    /// Seek to the given time position.
+    /// Seek the active player to the specified playback position.
+    ///
+    /// Returns the resulting playback position after seeking on success, or a `SeekError` if no
+    /// player exists or the seek operation fails.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// let mut engine = crate::audio::AudioEngine::default();
+    /// // No audio loaded, so seeking fails.
+    /// let res = engine.seek(Duration::from_secs(1));
+    /// assert!(res.is_err());
+    /// ```
     pub fn seek(&mut self, position: Duration) -> Result<Duration, SeekError> {
         let player = self.player.as_mut().ok_or_else(|| {
             SeekError::DecodeError("no player created".to_string())

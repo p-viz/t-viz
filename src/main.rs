@@ -28,6 +28,16 @@ use t_viz::transport::render_info_bar;
 use t_viz::transport::Transport;
 use t_viz::vis::{EffectRegistry, PresetSource};
 
+/// Application entry point that initializes logging, parses CLI options, configures terminal/keyboard, prepares audio/FFT/GPU subsystems, loads presets (including external shader compatibility checks and optional hot-reload), and runs the main event loop for audio playback and terminal visualization.
+///
+/// The function performs program setup (logging, CLI, terminal guard, engine and renderer initialization), loads audio or falls back to demo mode, prepares FFT and EQ state, registers built-in and external presets (recording skipped/incompatible presets), optionally starts a hot-reload watcher, and then enters a panic-wrapped main loop that handles input, playback control, FFT processing, GPU rendering, terminal output, preset auto-advance, and track auto-advance. On panic the payload is printed to stderr.
+///
+/// # Examples
+///
+/// ```no_run
+/// // Start the application (examples are marked no_run to avoid running the full app in tests)
+/// main();
+/// ```
 fn main() {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)

@@ -16,7 +16,11 @@ pub struct AudioFeatures {
     pub i_audio_level: [f32; 2],
     pub i_date: [f32; 4],
     pub bins: [f32; 512],
+    pub linear_bins_l: [f32; 512],
+    pub linear_bins_r: [f32; 512],
     pub waveform: [f32; 512],
+    pub waveform_l: [f32; 512],
+    pub waveform_r: [f32; 512],
 }
 
 impl Default for AudioFeatures {
@@ -35,7 +39,11 @@ impl Default for AudioFeatures {
             i_audio_level: [0.0, 0.0],
             i_date: [0.0, 0.0, 0.0, 0.0],
             bins: [0.0f32; 512],
+            linear_bins_l: [0.0f32; 512],
+            linear_bins_r: [0.0f32; 512],
             waveform: [0.0f32; 512],
+            waveform_l: [0.0f32; 512],
+            waveform_r: [0.0f32; 512],
         }
     }
 }
@@ -62,7 +70,11 @@ impl AudioFeatures {
             i_audio_level: [0.0, 0.0],
             i_date: [0.0, 0.0, 0.0, 0.0],
             bins: [0.0f32; 512],
+            linear_bins_l: [0.0f32; 512],
+            linear_bins_r: [0.0f32; 512],
             waveform: [0.0f32; 512],
+            waveform_l: [0.0f32; 512],
+            waveform_r: [0.0f32; 512],
         }
     }
 
@@ -84,9 +96,24 @@ impl AudioFeatures {
         self
     }
 
+    /// Set linear bins data and return self (builder pattern).
+    pub fn with_linear_bins(mut self, left: [f32; 512], right: [f32; 512]) -> Self {
+        self.linear_bins_l = left;
+        self.linear_bins_r = right;
+        self
+    }
+
     /// Set waveform data and return self (builder pattern).
     pub fn with_waveform(mut self, waveform: [f32; 512]) -> Self {
         self.waveform = waveform;
+        self
+    }
+
+    /// Set stereo waveforms data and return self (builder pattern).
+    pub fn with_waveforms(mut self, mono: [f32; 512], left: [f32; 512], right: [f32; 512]) -> Self {
+        self.waveform = mono;
+        self.waveform_l = left;
+        self.waveform_r = right;
         self
     }
 
@@ -102,6 +129,7 @@ impl AudioFeatures {
         self
     }
 }
+
 
 /// Beat detector using energy-based onset detection.
 ///

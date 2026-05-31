@@ -13,7 +13,7 @@ use t_viz::controls::TerminalGuard;
 use t_viz::engine::state::{AppState, EngineState, PresetRepeatMode};
 use t_viz::engine::Engine;
 use t_viz::fft::bands;
-use t_viz::fft::eq_bins::{EqBinCenters, FFT_SIZE, NUM_EQ_BINS};
+use t_viz::fft::eq_bins::{EqBinCenters, LinearBinCenters, FFT_SIZE, NUM_EQ_BINS};
 use t_viz::fft::features::{AudioFeatures, BeatDetector};
 use t_viz::fft::processor::FFTProcessor;
 use t_viz::renderer::{GpuError, GpuRenderer, RenderConfig, TransitionSpeed};
@@ -168,14 +168,21 @@ fn main() {
     // Initialize FFT processing components
     let mut fft_processor = FFTProcessor::new(FFT_SIZE);
     let mut spectrum_copy = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
-    let band_config = bands::default_band_config(FFT_SIZE);
+    let mut current_sample_rate = engine.sample_rate() as f32;
+    let mut band_config = bands::default_band_config(FFT_SIZE, current_sample_rate);
     let mut beat_detector = BeatDetector::new(0.3, 120);
 
     // EQ bin centers (pre-computed, 512 logarithmically-spaced frequencies 20Hz-16kHz)
     let eq_centers = EqBinCenters::new();
+    let mut linear_centers = LinearBinCenters::new(current_sample_rate);
     // Per-frame state for smoothed EQ bins and global rolling max normalization
     let mut prev_eq_bins = [0.0f32; NUM_EQ_BINS];
     let mut eq_rolling_max: f32 = 0.0;
+
+    let mut prev_linear_bins_l = [0.0f32; NUM_EQ_BINS];
+    let mut prev_linear_bins_r = [0.0f32; NUM_EQ_BINS];
+    let mut linear_rolling_max_l: f32 = 0.0;
+    let mut linear_rolling_max_r: f32 = 0.0;
 
     // Auto-detect terminal size at startup
     let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((120, 40));
@@ -724,26 +731,69 @@ fn main() {
 
             // Process FFT if playing or paused
             if state.is_visualizing() {
+                // Update sample rate / configuration dynamically if changed
+                let sample_rate = engine.sample_rate() as f32;
+                if (sample_rate - current_sample_rate).abs() > 1.0 {
+                    current_sample_rate = sample_rate;
+                    band_config = bands::default_band_config(FFT_SIZE, sample_rate);
+                    linear_centers = LinearBinCenters::new(sample_rate);
+                }
+
                 // Read samples from the dedicated FFT snapshot buffer (updated by
                 // the decode thread each cycle — never shares a buffer with cpal)
                 let fft_buf = engine.player_fft_buffer();
 
                 // Single lock — captures consistent snapshot of FFT buffer
                 // Replaces triple-lock pattern: samples copy, waveform copy, RMS computation
-                let (samples, waveform, rms_l, rms_r) = {
+                let (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r) = {
                     let guard = fft_buf.lock().unwrap_or_else(|e| e.into_inner());
+                    let channels = engine.channels() as usize;
+                    let n = guard.len();
 
-                    // 1. Copy samples for FFT processing
-                    let to_copy = guard.len().min(FFT_SIZE);
-                    let start_idx = guard.len().saturating_sub(to_copy);
-                    let mut samples = [0.0f32; FFT_SIZE];
-                    samples[..to_copy].copy_from_slice(&guard[start_idx..start_idx + to_copy]);
+                    // 1. De-interleave samples for Left/Right FFT processing
+                    let mut left_samples = [0.0f32; FFT_SIZE];
+                    let mut right_samples = [0.0f32; FFT_SIZE];
 
-                    // 2. Copy waveform data
+                    if channels == 2 {
+                        let to_copy = n.min(FFT_SIZE * 2);
+                        let start_idx = n.saturating_sub(to_copy);
+                        let pairs = (to_copy / 2).min(FFT_SIZE);
+                        for i in 0..pairs {
+                            left_samples[i] = guard[start_idx + i * 2];
+                            right_samples[i] = guard[start_idx + i * 2 + 1];
+                        }
+                    } else {
+                        let to_copy = n.min(FFT_SIZE);
+                        let start_idx = n.saturating_sub(to_copy);
+                        for i in 0..to_copy {
+                            left_samples[i] = guard[start_idx + i];
+                            right_samples[i] = guard[start_idx + i];
+                        }
+                    }
+
+                    // 2. De-interleave waveform data
                     let mut waveform = [0.0f32; 512];
-                    let wc = guard.len().min(512);
-                    let ws = guard.len().saturating_sub(wc);
-                    waveform[..wc].copy_from_slice(&guard[ws..ws + wc]);
+                    let mut left_waveform = [0.0f32; 512];
+                    let mut right_waveform = [0.0f32; 512];
+
+                    if channels == 2 {
+                        let to_copy = n.min(1024);
+                        let start_idx = n.saturating_sub(to_copy);
+                        let pairs = (to_copy / 2).min(512);
+                        for i in 0..pairs {
+                            left_waveform[i] = guard[start_idx + i * 2];
+                            right_waveform[i] = guard[start_idx + i * 2 + 1];
+                            waveform[i] = (left_waveform[i] + right_waveform[i]) * 0.5;
+                        }
+                    } else {
+                        let to_copy = n.min(512);
+                        let start_idx = n.saturating_sub(to_copy);
+                        for i in 0..to_copy {
+                            left_waveform[i] = guard[start_idx + i];
+                            right_waveform[i] = guard[start_idx + i];
+                            waveform[i] = guard[start_idx + i];
+                        }
+                    }
 
                     // 3. Compute RMS
                     let sample_len = guard.len();
@@ -762,27 +812,58 @@ fn main() {
                         (rms, rms)
                     };
 
-                    (samples, waveform, rms_l, rms_r)
+                    (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r)
                 }; // guard dropped here — buffer is unlocked
 
-                // Run FFT on the samples
-                let spectrum_ref = fft_processor.process(&samples);
-                let copy_len = spectrum_ref.len().min(spectrum_copy.len());
-                spectrum_copy[..copy_len].copy_from_slice(&spectrum_ref[..copy_len]);
+                // Run FFT sequentially for Left and Right channels, copying out to prevent overwrite
+                let mut left_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
+                let left_spectrum_ref = fft_processor.process(&left_samples);
+                let copy_len_l = left_spectrum_ref.len().min(left_spectrum.len());
+                left_spectrum[..copy_len_l].copy_from_slice(&left_spectrum_ref[..copy_len_l]);
+
+                let mut right_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
+                let right_spectrum_ref = fft_processor.process(&right_samples);
+                let copy_len_r = right_spectrum_ref.len().min(right_spectrum.len());
+                right_spectrum[..copy_len_r].copy_from_slice(&right_spectrum_ref[..copy_len_r]);
+
+                // Compute average spectrum for mono features
+                for i in 0..spectrum_copy.len() {
+                    spectrum_copy[i] = rustfft::num_complex::Complex::new(
+                        (left_spectrum[i].re + right_spectrum[i].re) * 0.5,
+                        (left_spectrum[i].im + right_spectrum[i].im) * 0.5,
+                    );
+                }
 
                 let bands_energy = bands::compute_band_energy(&spectrum_copy, &band_config, fft_processor.band_history_mut());
 
-                // Map raw FFT spectrum to 512 EQ-style bins using Gaussian-weighted
-                // averaging around logarithmically-spaced center frequencies (20Hz-16kHz).
-                // Includes EMA smoothing (factor 0.35) and rolling max normalization.
-                let sample_rate = engine.sample_rate() as f32;
+                // Map raw average FFT spectrum to 512 EQ-style bins (for built-in visualizers)
                 let bins = eq_centers.process(
                     &spectrum_copy,
                     sample_rate,
                     &mut prev_eq_bins,
-                    0.35,       // EMA smooth factor (per plan recommendation)
+                    0.35,       // EMA smooth factor
                     &mut eq_rolling_max,
                     0.9995,     // Rolling max decay per frame
+                    cli.gain,
+                );
+
+                // Map raw FFT spectrum to 512 linear EQ-style bins (for external shaders)
+                let left_linear_bins = linear_centers.process(
+                    &left_spectrum,
+                    sample_rate,
+                    &mut prev_linear_bins_l,
+                    0.35,
+                    &mut linear_rolling_max_l,
+                    0.9995,
+                    cli.gain,
+                );
+                let right_linear_bins = linear_centers.process(
+                    &right_spectrum,
+                    sample_rate,
+                    &mut prev_linear_bins_r,
+                    0.35,
+                    &mut linear_rolling_max_r,
+                    0.9995,
                     cli.gain,
                 );
 
@@ -800,7 +881,8 @@ fn main() {
 
                 let mut features = AudioFeatures::from_band_energy(&bands_energy)
                     .with_bins(bins)
-                    .with_waveform(waveform)
+                    .with_linear_bins(left_linear_bins, right_linear_bins)
+                    .with_waveforms(waveform, left_waveform, right_waveform)
                     .with_i_audio_level(rms_l, rms_r)
                     .with_i_date(i_date);
                 let is_beat = beat_detector.detect(&features);

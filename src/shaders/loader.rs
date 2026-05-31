@@ -542,7 +542,7 @@ mod tests {
                 let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
                 
                 let audio_texture = crate::renderer::texture::create_audio_texture(dev);
-                effect.bind_textures(dev, &audio_texture.view, &render_target.view, &intermediate_target.view);
+                effect.bind_textures(dev, &audio_texture.view, &audio_texture.view, &audio_texture.view, &render_target.view, &intermediate_target.view);
                 effect.render(&mut encoder, &render_target.view, Some(&intermediate_target.view), Some(&render_target.view));
                 
                 q.submit(std::iter::once(encoder.finish()));

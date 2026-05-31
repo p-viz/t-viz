@@ -155,6 +155,8 @@ pub struct GpuRenderer {
     pub last_successful_index: Option<usize>,
     pub engine_state: Option<Arc<Mutex<EngineState>>>,
     pub audio_texture: Option<crate::renderer::AudioTexture>,
+    pub audio_texture_isf_fft: Option<crate::renderer::AudioTexture>,
+    pub audio_texture_isf_wave: Option<crate::renderer::AudioTexture>,
 }
 
 impl GpuRenderer {
@@ -201,6 +203,8 @@ impl GpuRenderer {
 
         let sampler = pipeline::create_linear_sampler(&device);
         let audio_texture = texture::create_audio_texture(&device);
+        let audio_texture_isf_fft = texture::create_audio_texture(&device);
+        let audio_texture_isf_wave = texture::create_audio_texture(&device);
 
         Ok(Self {
             instance,
@@ -231,6 +235,8 @@ impl GpuRenderer {
             last_successful_index: None,
             engine_state: None,
             audio_texture: Some(audio_texture),
+            audio_texture_isf_fft: Some(audio_texture_isf_fft),
+            audio_texture_isf_wave: Some(audio_texture_isf_wave),
         })
     }
 
@@ -283,6 +289,8 @@ impl GpuRenderer {
         }
 
         self.audio_texture = Some(texture::create_audio_texture(&self.device));
+        self.audio_texture_isf_fft = Some(texture::create_audio_texture(&self.device));
+        self.audio_texture_isf_wave = Some(texture::create_audio_texture(&self.device));
 
         self.crossfade = None;
 
@@ -313,6 +321,16 @@ impl GpuRenderer {
         time_secs: f32,
         dt_secs: f32,
     ) -> Result<(), GpuError> {
+        let (at_view, at_fft_view, at_wave_view) = if let (Some(at), Some(at_fft), Some(at_wave)) = (
+            &self.audio_texture,
+            &self.audio_texture_isf_fft,
+            &self.audio_texture_isf_wave,
+        ) {
+            (&at.view, &at_fft.view, &at_wave.view)
+        } else {
+            return Err(GpuError::Other("Audio textures not initialized".to_string()));
+        };
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -365,14 +383,10 @@ impl GpuRenderer {
             match old_res {
                 Ok(old_effect) => {
                     old_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
-                    if let Some(ref at) = self.audio_texture {
-                        old_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
-                    }
+                    old_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                     if let Some(graph) = old_effect.render_graph() {
                         let mut external_textures = HashMap::new();
-                        if let Some(ref at) = self.audio_texture {
-                            external_textures.insert("audio".to_string(), &at.view);
-                        }
+                        external_textures.insert("audio".to_string(), at_view);
                         graph.execute(&mut encoder, &old_view, &external_textures, features);
                     } else {
                         old_effect.render(&mut encoder, &old_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
@@ -396,14 +410,10 @@ impl GpuRenderer {
             match new_res {
                 Ok(new_effect) => {
                     new_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
-                    if let Some(ref at) = self.audio_texture {
-                        new_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
-                    }
+                    new_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                     if let Some(graph) = new_effect.render_graph() {
                         let mut external_textures = HashMap::new();
-                        if let Some(ref at) = self.audio_texture {
-                            external_textures.insert("audio".to_string(), &at.view);
-                        }
+                        external_textures.insert("audio".to_string(), at_view);
                         graph.execute(&mut encoder, &new_view, &external_textures, features);
                     } else {
                         new_effect.render(&mut encoder, &new_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
@@ -448,9 +458,7 @@ impl GpuRenderer {
                         clear_crossfade = true;
                         if let Some(graph) = new_effect.render_graph() {
                             let mut external_textures = HashMap::new();
-                            if let Some(ref at) = self.audio_texture {
-                                external_textures.insert("audio".to_string(), &at.view);
-                            }
+                            external_textures.insert("audio".to_string(), at_view);
                             graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
                         } else {
                             new_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
@@ -478,14 +486,10 @@ impl GpuRenderer {
                     if let Ok(old_effect) = registry.get_or_compile_effect(old_idx, &self.device, &self.config) {
                         self.last_successful_index = Some(old_idx);
                         old_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
-                        if let Some(ref at) = self.audio_texture {
-                            old_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
-                        }
+                        old_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                         if let Some(graph) = old_effect.render_graph() {
                             let mut external_textures = HashMap::new();
-                            if let Some(ref at) = self.audio_texture {
-                                external_textures.insert("audio".to_string(), &at.view);
-                            }
+                            external_textures.insert("audio".to_string(), at_view);
                             graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
                         } else {
                             old_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
@@ -499,9 +503,7 @@ impl GpuRenderer {
                                 eq_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
                                 if let Some(graph) = eq_effect.render_graph() {
                                     let mut external_textures = HashMap::new();
-                                    if let Some(ref at) = self.audio_texture {
-                                        external_textures.insert("audio".to_string(), &at.view);
-                                    }
+                                    external_textures.insert("audio".to_string(), at_view);
                                     graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
                                 } else {
                                     eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
@@ -524,14 +526,10 @@ impl GpuRenderer {
                         dt_secs,
                         (self.config.width, self.config.height),
                     );
-                    if let Some(ref at) = self.audio_texture {
-                        active_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
-                    }
+                    active_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                     if let Some(graph) = active_effect.render_graph() {
                         let mut external_textures = HashMap::new();
-                        if let Some(ref at) = self.audio_texture {
-                            external_textures.insert("audio".to_string(), &at.view);
-                        }
+                        external_textures.insert("audio".to_string(), at_view);
                         graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
                     } else {
                         active_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
@@ -564,14 +562,10 @@ impl GpuRenderer {
                                     dt_secs,
                                     (self.config.width, self.config.height),
                                 );
-                                if let Some(ref at) = self.audio_texture {
-                                    prev_effect.bind_textures(&self.device, &at.view, &self.feedback_target.view, &self.intermediate_target.view);
-                                }
+                                prev_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                                 if let Some(graph) = prev_effect.render_graph() {
                                     let mut external_textures = HashMap::new();
-                                    if let Some(ref at) = self.audio_texture {
-                                        external_textures.insert("audio".to_string(), &at.view);
-                                    }
+                                    external_textures.insert("audio".to_string(), at_view);
                                     graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
                                 } else {
                                     prev_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
@@ -596,9 +590,7 @@ impl GpuRenderer {
                                 );
                                 if let Some(graph) = eq_effect.render_graph() {
                                     let mut external_textures = HashMap::new();
-                                    if let Some(ref at) = self.audio_texture {
-                                        external_textures.insert("audio".to_string(), &at.view);
-                                    }
+                                    external_textures.insert("audio".to_string(), at_view);
                                     graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
                                 } else {
                                     eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
@@ -628,10 +620,27 @@ impl GpuRenderer {
             registry.active = idx;
         }
 
-        if let Some(ref at) = self.audio_texture {
-            let fft_bins = &features.bins;
-            let waveform = &features.waveform;
-            at.write_audio_data(&self.queue, fft_bins, waveform);
+        if let (Some(at), Some(at_fft), Some(at_wave)) = (
+            &self.audio_texture,
+            &self.audio_texture_isf_fft,
+            &self.audio_texture_isf_wave,
+        ) {
+            at.write_combined_data(
+                &self.queue,
+                &features.linear_bins_l,
+                &features.linear_bins_r,
+                &features.waveform,
+            );
+            at_fft.write_isf_fft_data(
+                &self.queue,
+                &features.linear_bins_l,
+                &features.linear_bins_r,
+            );
+            at_wave.write_isf_wave_data(
+                &self.queue,
+                &features.waveform_l,
+                &features.waveform_r,
+            );
         }
 
         if use_multi_pass {

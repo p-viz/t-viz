@@ -295,15 +295,17 @@ pub fn transpile_isf_pass(source: &str, metadata: &IsfMetadata, pass_index: usiz
 
     // 2. Map ISF image/texture/buffer inputs to iChannel variables in the source text
     let has_audio_input = metadata.inputs.iter().any(|p| p.type_ == "audio" || p.type_ == "audioFFT");
-    let mut next_channel = 1;
+    let mut next_channel = if has_audio_input { 2 } else { 1 };
     let mut mapped_first_image = false;
     let mut replacements = Vec::new();
 
     for param in &metadata.inputs {
         match param.type_.as_str() {
             "image" | "audio" | "audioFFT" | "texture" => {
-                let channel_num = if param.type_ == "audio" || param.type_ == "audioFFT" {
+                let channel_num = if param.type_ == "audio" {
                     0
+                } else if param.type_ == "audioFFT" {
+                    1
                 } else {
                     if !has_audio_input && !mapped_first_image {
                         mapped_first_image = true;
@@ -676,7 +678,7 @@ void main() {}"#;
                         
                         let audio_texture = crate::renderer::texture::create_audio_texture(dev);
                         let feedback_target = crate::renderer::texture::create_render_texture(dev, &render_config);
-                        effect.bind_textures(dev, &audio_texture.view, &feedback_target.view, &intermediate_target.view);
+                        effect.bind_textures(dev, &audio_texture.view, &audio_texture.view, &audio_texture.view, &feedback_target.view, &intermediate_target.view);
                         effect.render(&mut encoder, &render_target.view, Some(&intermediate_target.view), Some(&feedback_target.view));
                     }
                 }

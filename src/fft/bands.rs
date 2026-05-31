@@ -95,23 +95,29 @@ pub fn energy_range(spectrum: &[Complex<f32>], start: usize, end: usize) -> f32 
         .sum()
 }
 
-/// Create a default band config based on FFT size.
+/// Create a default band config based on FFT size and sample rate.
 ///
-/// Calculates perceptual frequency ranges:
-/// - Bass: bins 0 to bins/12 (roughly 0-300 Hz at 44.1kHz)
-/// - Mid: bins bins/12 to bins/3 (roughly 300-3000 Hz)
-/// - Treble: bins bins/3 to bins (roughly 3000-20000 Hz)
-pub fn default_band_config(fft_size: usize) -> BandConfig {
+/// Calculates traditional MilkDrop frequency ranges:
+/// - Bass: 20 Hz to 320 Hz
+/// - Mid: 320 Hz to 2800 Hz
+/// - Treble: 2800 Hz to Nyquist
+pub fn default_band_config(fft_size: usize, sample_rate: f32) -> BandConfig {
+    let freq_to_bin = |f: f32| -> usize {
+        (f * fft_size as f32 / sample_rate).round() as usize
+    };
+
+    let bass_start = freq_to_bin(20.0).max(1);
+    let bass_end = freq_to_bin(320.0);
+    let mid_end = freq_to_bin(2800.0);
     let num_bins = fft_size / 2 + 1;
-    let bass_end = num_bins / 12;
-    let mid_end = num_bins / 3;
 
     BandConfig {
-        bass_range: (0, bass_end),
+        bass_range: (bass_start, bass_end),
         mid_range: (bass_end, mid_end),
         treble_range: (mid_end, num_bins),
     }
 }
+
 
 /// Sum all band energies.
 pub fn total_energy(bands: &BandEnergy) -> f32 {

@@ -891,7 +891,13 @@ impl VisualEffect for DynamicEffect {
         pass.draw(0..3, 0..1);
     }
 
-    fn bind_audio_texture(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) {
+    fn bind_audio_texture(
+        &mut self,
+        device: &wgpu::Device,
+        audio_view: &wgpu::TextureView,
+        audio_view_isf_fft: &wgpu::TextureView,
+        audio_view_isf_wave: &wgpu::TextureView,
+    ) {
         let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
         let bg = bind_group::recreate_bind_group(
             device,
@@ -902,14 +908,14 @@ impl VisualEffect for DynamicEffect {
             self.milkdrop_uniform_buffer.as_ref(),
             self.sampler.as_ref().expect("sampler: set in init()"),
             &self.dummy_texture,
-            view,
+            audio_view,
             &dummy_view,
             &self.name,
         );
 
         let has_passes = self.math_engine.is_some() || self.shadertoy_metadata.is_some() || self.isf_metadata.as_ref().map(|m| !m.passes.is_empty()).unwrap_or(false);
         if has_passes {
-            self.recreate_render_graph_bind_groups(device, view);
+            self.recreate_render_graph_bind_groups(device, audio_view, audio_view_isf_fft, audio_view_isf_wave);
         } else if !self.render_graph.nodes.is_empty() {
             self.render_graph.nodes[0].bind_group = Some(bg);
         } else {
@@ -921,6 +927,8 @@ impl VisualEffect for DynamicEffect {
         &mut self,
         device: &wgpu::Device,
         audio_view: &wgpu::TextureView,
+        audio_view_isf_fft: &wgpu::TextureView,
+        audio_view_isf_wave: &wgpu::TextureView,
         feedback_view: &wgpu::TextureView,
         _intermediate_view: &wgpu::TextureView,
     ) {
@@ -940,7 +948,7 @@ impl VisualEffect for DynamicEffect {
 
         let has_passes = self.math_engine.is_some() || self.shadertoy_metadata.is_some() || self.isf_metadata.as_ref().map(|m| !m.passes.is_empty()).unwrap_or(false);
         if has_passes {
-            self.recreate_render_graph_bind_groups(device, audio_view);
+            self.recreate_render_graph_bind_groups(device, audio_view, audio_view_isf_fft, audio_view_isf_wave);
         } else if !self.render_graph.nodes.is_empty() {
             self.render_graph.nodes[0].bind_group = Some(bg);
         } else {
@@ -985,6 +993,8 @@ impl DynamicEffect {
         &mut self,
         device: &wgpu::Device,
         audio_view: &wgpu::TextureView,
+        audio_view_isf_fft: &wgpu::TextureView,
+        audio_view_isf_wave: &wgpu::TextureView,
     ) {
         let dummy_view = self.dummy_texture.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default());
         let sampler = self.sampler.as_ref().unwrap();
@@ -1300,14 +1310,16 @@ impl DynamicEffect {
 
                     let mut channel_views = std::collections::HashMap::new();
                     let has_audio_input = metadata.inputs.iter().any(|p| p.type_ == "audio" || p.type_ == "audioFFT");
-                    let mut next_channel = 1;
+                    let mut next_channel = if has_audio_input { 2 } else { 1 };
                     let mut mapped_first_image = false;
 
                     for param in &metadata.inputs {
                         match param.type_.as_str() {
                             "image" | "audio" | "audioFFT" | "texture" => {
-                                let _channel_num = if param.type_ == "audio" || param.type_ == "audioFFT" {
+                                let _channel_num = if param.type_ == "audio" {
                                     0
+                                } else if param.type_ == "audioFFT" {
+                                    1
                                 } else {
                                     if !has_audio_input && !mapped_first_image {
                                         mapped_first_image = true;
@@ -1318,7 +1330,14 @@ impl DynamicEffect {
                                         ch
                                     }
                                 };
-                                channel_views.insert(_channel_num, audio_view);
+                                let view_to_use = if param.type_ == "audio" {
+                                    audio_view_isf_wave
+                                } else if param.type_ == "audioFFT" {
+                                    audio_view_isf_fft
+                                } else {
+                                    audio_view
+                                };
+                                channel_views.insert(_channel_num, view_to_use);
                             }
                             _ => {}
                         }

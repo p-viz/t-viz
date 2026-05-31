@@ -79,7 +79,8 @@ impl AudioPlayer {
 
         // FFT snapshot buffer — updated by decode thread each cycle
         let fft_buffer = Arc::new(Mutex::new(Vec::new()));
-        let fft_buffer_size = FFT_SIZE;
+        let fft_buffer_size = FFT_SIZE * channels as usize;
+
 
         Ok(Self {
             stream: None,

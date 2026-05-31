@@ -79,6 +79,12 @@ impl Engine {
         self.audio.sample_rate()
     }
 
+    /// Get the number of channels of the currently loaded audio.
+    pub fn channels(&self) -> u16 {
+        self.audio.channels()
+    }
+
+
     /// Expose dedicated FFT snapshot buffer.
     ///
     /// Updated by the decode thread each cycle. The main loop reads from this

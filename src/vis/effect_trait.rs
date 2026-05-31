@@ -21,18 +21,26 @@ pub trait VisualEffect: Send {
     );
 
     /// Bind the audio texture as iChannel0. Default no-op (other effects use dummy textures).
-    /// DynamicEffect overrides this to recreate its bind group with the actual audio texture.
-    fn bind_audio_texture(&mut self, _device: &wgpu::Device, _view: &wgpu::TextureView) {}
+    /// DynamicEffect overrides this to recreate its bind group with the actual audio textures.
+    fn bind_audio_texture(
+        &mut self,
+        _device: &wgpu::Device,
+        _audio_view: &wgpu::TextureView,
+        _audio_view_isf_fft: &wgpu::TextureView,
+        _audio_view_isf_wave: &wgpu::TextureView,
+    ) {}
 
     /// Bind the feedback texture (previous frame). Default no-op.
     /// DynamicEffect overrides this to recreate its bind group with the previous frame.
     fn bind_feedback_texture(&mut self, _device: &wgpu::Device, _view: &wgpu::TextureView) {}
 
-    /// Bind both audio and feedback textures. Default no-op.
+    /// Bind audio and feedback textures. Default no-op.
     fn bind_textures(
         &mut self,
         _device: &wgpu::Device,
         _audio_view: &wgpu::TextureView,
+        _audio_view_isf_fft: &wgpu::TextureView,
+        _audio_view_isf_wave: &wgpu::TextureView,
         _feedback_view: &wgpu::TextureView,
         _intermediate_view: &wgpu::TextureView,
     ) {}

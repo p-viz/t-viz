@@ -143,6 +143,15 @@ impl AudioEngine {
             .unwrap_or(44100)
     }
 
+    /// Get the number of channels of the currently loaded audio, or 2 if no audio loaded.
+    pub fn channels(&self) -> u16 {
+        self.player
+            .as_ref()
+            .map(|p| p.channels())
+            .unwrap_or(2)
+    }
+
+
     /// Check if the current track has ended (EOF detected by decode thread).
     pub fn track_ended(&self) -> bool {
         self.player

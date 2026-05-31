@@ -790,10 +790,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                         features.waveform = [0.5; 512];
 
                         let audio_texture = crate::renderer::texture::create_audio_texture(dev);
-                        audio_texture.write_audio_data(q, &features.bins, &features.waveform);
+                        audio_texture.write_combined_data(q, &features.bins, &features.bins, &features.waveform);
 
                         effect.update(q, &features, 1.0, 0.016, (800, 600));
-                        effect.bind_audio_texture(dev, &audio_texture.view);
+                        effect.bind_audio_texture(dev, &audio_texture.view, &audio_texture.view, &audio_texture.view);
 
                         let render_target = crate::renderer::texture::create_render_texture(dev, &render_config);
                         let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });

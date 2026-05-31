@@ -173,7 +173,7 @@
 - **Issue:** GPU renders at the configured `--resolution` (default 320x240) which is then downsampled to the terminal grid. For low terminal character counts (e.g., 80x24), rendering 320x240 pixels and downsampling is wasteful.
 - **File:** `src/main.rs` lines 395-403
 - **Impact:** GPU memory bandwidth and compute cycles wasted on pixels that are discarded during grid conversion.
-- **Fix approach:** Auto-scale render resolution to terminal grid size when no explicit resolution is provided. Use smaller render targets for small terminals.
+- **Fix approach:** Remove --resolution and --grid launch flags and auto-scale render resolution to terminal grid size whilst maintaining correct scaling and aspect ratios. Use smaller render targets for small terminals.
 
 ### 3. `EqBinCenters::process()` Allocates Per-Frame
 

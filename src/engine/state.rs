@@ -344,6 +344,41 @@ impl EngineState {
         Some(self.playlist[self.actual_track_index()].clone())
     }
 
+    /// Selects the current or previous playlist track; a quick double-tap moves backward one track.
+    ///
+    /// If the playlist is empty, no selection is made.
+    ///
+    /// # Returns
+    ///
+    /// `Some(track)` with the selected track filename, or `None` if the playlist is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use your_crate::EngineState; // adjust path as needed
+    /// let mut state = EngineState::new();
+    /// state.set_playlist(vec![ "a.mp3".into(), "b.mp3".into(), "c.mp3".into() ]);
+    ///
+    /// // Single tap: returns current track (index 0) and does not change index.
+    /// let t1 = state.previous_track().unwrap();
+    /// assert_eq!(t1, "a.mp3");
+    /// assert_eq!(state.current_track_index, 0);
+    ///
+    /// // Quick second tap (double-tap) within 500ms moves backward only if index > 0.
+    /// // At index 0, double-tap leaves index unchanged.
+    /// let t2 = state.previous_track().unwrap();
+    /// assert_eq!(t2, "a.mp3");
+    /// assert_eq!(state.current_track_index, 0);
+    ///
+    /// // Move to index 1 and simulate double-tap behavior by calling twice quickly.
+    /// state.current_track_index = 1;
+    /// let first = state.previous_track().unwrap(); // single tap: stays at 1
+    /// assert_eq!(first, "b.mp3");
+    /// let second = state.previous_track().unwrap(); // quick second tap: moves to 0
+    /// assert_eq!(second, "a.mp3");
+    /// assert_eq!(state.current_track_index, 0);
+    /// ```
     pub fn previous_track(&mut self) -> Option<String> {
         if self.playlist.is_empty() {
             return None;
@@ -357,9 +392,7 @@ impl EngineState {
         self.last_prev_tap = Some(now);
 
         if is_double_tap {
-            if self.current_track_index == 0 {
-                self.current_track_index = self.playlist.len() - 1;
-            } else {
+            if self.current_track_index > 0 {
                 self.current_track_index -= 1;
             }
         }
@@ -369,8 +402,62 @@ impl EngineState {
 }
 
 impl Default for EngineState {
+    /// Constructs a default EngineState configured for the application's initial loading state.
+    ///
+    /// The returned instance uses the standard startup defaults for presets, playlist, timing, shuffle, and repeat behavior.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let state = EngineState::default();
+    /// assert_eq!(state.app_state, AppState::Loading);
+    /// ```
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_previous_track_navigation() {
+        let mut state = EngineState::new();
+        state.set_playlist(vec![
+            "track1.mp3".to_string(),
+            "track2.mp3".to_string(),
+            "track3.mp3".to_string(),
+        ]);
+
+        // Start at track 0 (track1)
+        assert_eq!(state.current_track_index, 0);
+
+        // Single tap at index 0 returns current track
+        let res = state.previous_track();
+        assert_eq!(res, Some("track1.mp3".to_string()));
+        assert_eq!(state.current_track_index, 0);
+
+        // Double tap (simulate within 500ms by using the last_prev_tap we just set)
+        // Since we are at index 0, it should stay at index 0 (no wrap-around)
+        let res2 = state.previous_track();
+        assert_eq!(res2, Some("track1.mp3".to_string()));
+        assert_eq!(state.current_track_index, 0);
+
+        // Move to index 1 (track2)
+        state.current_track_index = 1;
+        // Set last_prev_tap to None to simulate first tap
+        state.last_prev_tap = None;
+
+        // Single tap at index 1 returns track2
+        let res3 = state.previous_track();
+        assert_eq!(res3, Some("track2.mp3".to_string()));
+        assert_eq!(state.current_track_index, 1);
+
+        // Double tap at index 1 goes to index 0 (track1)
+        let res4 = state.previous_track();
+        assert_eq!(res4, Some("track1.mp3".to_string()));
+        assert_eq!(state.current_track_index, 0);
     }
 }
 

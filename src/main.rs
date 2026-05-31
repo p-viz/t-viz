@@ -28,6 +28,16 @@ use t_viz::transport::render_info_bar;
 use t_viz::transport::Transport;
 use t_viz::vis::{EffectRegistry, PresetSource};
 
+/// Application entry point that initializes logging, parses CLI options, configures terminal/keyboard, prepares audio/FFT/GPU subsystems, loads presets (including external shader compatibility checks and optional hot-reload), and runs the main event loop for audio playback and terminal visualization.
+///
+/// The function performs program setup (logging, CLI, terminal guard, engine and renderer initialization), loads audio or falls back to demo mode, prepares FFT and EQ state, registers built-in and external presets (recording skipped/incompatible presets), optionally starts a hot-reload watcher, and then enters a panic-wrapped main loop that handles input, playback control, FFT processing, GPU rendering, terminal output, preset auto-advance, and track auto-advance. On panic the payload is printed to stderr.
+///
+/// # Examples
+///
+/// ```no_run
+/// // Start the application (examples are marked no_run to avoid running the full app in tests)
+/// main();
+/// ```
 fn main() {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -130,6 +140,7 @@ fn main() {
             } else {
                 // Treat as single audio file
                 let file_path = path.to_string_lossy().to_string();
+                state.set_playlist(vec![file_path.clone()]);
                 state.current_file = Some(file_path.clone());
                 match engine.load(&file_path) {
                     Ok(format) => {
@@ -543,6 +554,10 @@ fn main() {
                             engine.pause();
                             state.transition(AppState::Paused);
                         } else if state.app_state == AppState::Paused {
+                            if engine.track_ended() {
+                                let _ = engine.seek(std::time::Duration::ZERO);
+                                state.elapsed = std::time::Duration::ZERO;
+                            }
                             if let Err(e) = engine.play() {
                                 tracing::error!("Failed to resume playback: {}", e);
                             }
@@ -562,21 +577,27 @@ fn main() {
                     KeyEvent::SeekForward => {
                         let seek_delta = Duration::from_secs(5);
                         let new_pos = state.elapsed.saturating_add(seek_delta);
-                        if let Err(e) = engine.seek(new_pos) {
-                            tracing::error!("Seek forward failed: {}", e);
-                        } else {
-                            state.elapsed = new_pos;
-                            tracing::info!("Seek forward {}s → position: {:?}", seek_delta.as_secs(), new_pos);
+                        match engine.seek(new_pos) {
+                            Err(e) => {
+                                tracing::error!("Seek forward failed: {}", e);
+                            }
+                            Ok(actual_pos) => {
+                                state.elapsed = actual_pos;
+                                tracing::info!("Seek forward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                            }
                         }
                     }
                     KeyEvent::SeekBackward => {
                         let seek_delta = Duration::from_secs(5);
                         let new_pos = state.elapsed.saturating_sub(seek_delta);
-                        if let Err(e) = engine.seek(new_pos) {
-                            tracing::error!("Seek backward failed: {}", e);
-                        } else {
-                            state.elapsed = new_pos;
-                            tracing::info!("Seek backward {}s → position: {:?}", seek_delta.as_secs(), new_pos);
+                        match engine.seek(new_pos) {
+                            Err(e) => {
+                                tracing::error!("Seek backward failed: {}", e);
+                            }
+                            Ok(actual_pos) => {
+                                state.elapsed = actual_pos;
+                                tracing::info!("Seek backward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                            }
                         }
                     }
                     KeyEvent::NextTrack => {
@@ -598,7 +619,7 @@ fn main() {
                                     }
                                     Err(e) => {
                                         tracing::error!("Failed to load next track: {}", e);
-                                        state.transition(AppState::Playing);
+                                        state.transition(AppState::Paused);
                                     }
                                 }
                             }
@@ -623,7 +644,7 @@ fn main() {
                                     }
                                     Err(e) => {
                                         tracing::error!("Failed to load previous track: {}", e);
-                                        state.transition(AppState::Playing);
+                                        state.transition(AppState::Paused);
                                     }
                                 }
                             }
@@ -704,11 +725,13 @@ fn main() {
                         }
                         Err(e) => {
                             tracing::error!("Failed to load next track: {}", e);
-                            state.transition(AppState::Playing);
+                            state.transition(AppState::Paused);
                         }
                     }
                 } else {
-                    tracing::info!("No more tracks in playlist — continuing with demo visualization");
+                    tracing::info!("No more tracks in playlist — pausing playback");
+                    engine.stop();
+                    state.transition(AppState::Paused);
                 }
             }
 

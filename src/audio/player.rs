@@ -555,20 +555,40 @@ impl AudioPlayer {
         self.track_meta.clone()
     }
 
-    /// Seek to the given time position.
+    /// Seek playback to the specified target time and return the actual playback time reached.
     ///
-    /// Pauses the decode thread to prevent concurrent decoder access,
-    /// performs accurate seek via symphonia, resets decoder (per Pitfall 4),
-    /// flushes ring buffer, then resumes the decode thread.
-    pub fn seek(&mut self, target: SeekTarget) -> Result<(), SeekError> {
+    /// This will, if the decode thread is running, pause the decode thread and wait for its
+    /// acknowledgment, perform an accurate seek via Symphonia, reset the decoder, flush the
+    /// ring buffer to prevent stale samples from playing, and clear the `track_ended` flag.
+    /// The decode thread's pause state is restored to the player's prior `is_paused` state
+    /// after the seek (even on error).
+    ///
+    /// # Returns
+    ///
+    /// The actual playback position reached as a `Duration`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// // `player` is a mutable `AudioPlayer` with loaded audio.
+    /// let target = SeekTarget { position: std::time::Duration::from_secs(1) };
+    /// let actual = player.seek(target).expect("seek failed");
+    /// // `actual` is the real position the reader landed on after the seek.
+    /// assert!(actual <= target.position + std::time::Duration::from_millis(10));
+    /// ```
+    pub fn seek(&mut self, target: SeekTarget) -> Result<Duration, SeekError> {
         // Pause decode thread and wait for acknowledgment (WR-05)
-        // Replaces blind 5ms sleep with proper synchronization
-        self.pause_flag.store(true, Ordering::Release);
-        while !self.paused_ack.load(Ordering::Acquire) {
-            thread::sleep(Duration::from_millis(1));
+        // Replaces blind 5ms sleep with proper synchronization.
+        // Only wait if the decode thread is running and track hasn't ended.
+        let thread_running = self.decode_handle.is_some() && !self.has_track_ended();
+        if thread_running {
+            self.pause_flag.store(true, Ordering::Release);
+            while !self.paused_ack.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
         }
 
-        let result = (|| -> Result<(), SeekError> {
+        let result = (|| -> Result<Duration, SeekError> {
             let loaded = self.loaded_audio.as_ref().ok_or_else(|| {
                 SeekError::DecodeError("no audio loaded".to_string())
             })?;
@@ -596,15 +616,25 @@ impl AudioPlayer {
                 },
             );
 
-            match seek_result {
-                Ok(_) => {}
+            let seeked_to = match seek_result {
+                Ok(seeked) => seeked,
                 Err(symphonia::core::errors::Error::Unsupported(_)) => {
                     return Err(SeekError::UnsupportedSeek);
                 }
                 Err(e) => {
                     return Err(SeekError::DecodeError(e.to_string()));
                 }
-            }
+            };
+
+            // Calculate actual seeked duration using track time_base
+            let track = audio.format_reader.tracks().iter().find(|t| t.id == track_id).ok_or_else(|| {
+                SeekError::DecodeError("track not found".to_string())
+            })?;
+            let time_base = track.codec_params.time_base.ok_or_else(|| {
+                SeekError::DecodeError("no time base found".to_string())
+            })?;
+            let time = time_base.calc_time(seeked_to.actual_ts);
+            let actual_duration = Duration::from_secs(time.seconds) + Duration::from_secs_f64(time.frac);
 
             // Reset decoder after seek (Pitfall 4)
             audio.decoder.reset();
@@ -615,11 +645,16 @@ impl AudioPlayer {
                 rb.clear();
             }
 
-            Ok(())
+            // Reset track_ended flag since we seeked to a new valid position
+            self.track_ended.store(false, Ordering::Release);
+
+            Ok(actual_duration)
         })();
 
-        // CRITICAL: always resume decode thread, even on seek failure
-        self.pause_flag.store(false, Ordering::Release);
+        // CRITICAL: always resume decode thread if it was running, even on seek failure
+        if thread_running {
+            self.pause_flag.store(self.is_paused, Ordering::Release);
+        }
 
         result
     }
@@ -766,5 +801,22 @@ mod tests {
                 result
             );
         }
+    }
+
+    #[test]
+    fn test_seek_after_track_ended() {
+        let loaded = create_loaded_audio();
+        let mut player = AudioPlayer::new(loaded, None).expect("failed to create AudioPlayer");
+        // Simulate track ended
+        player.track_ended.store(true, Ordering::Release);
+        assert!(player.has_track_ended());
+
+        // Perform seek - should not hang
+        let target = SeekTarget {
+            position: Duration::from_millis(0),
+        };
+        let res = player.seek(target);
+        assert!(res.is_ok());
+        assert!(!player.has_track_ended(), "seeking should reset track ended flag");
     }
 }

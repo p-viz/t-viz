@@ -205,7 +205,7 @@ fn main() {
         );
     }
 
-    let render_config = RenderConfig {
+    let render_config = Arc::new(Mutex::new(RenderConfig {
         width,
         height,
         grid_width: grid_w,
@@ -213,11 +213,11 @@ fn main() {
         texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
         transition_speed,
         grid_refresh_rate: refresh_rate,
-    };
+    }));
 
     // Initialize GPU renderer (headless wgpu)
     let mut gpu_renderer = match pollster::block_on(
-        GpuRenderer::new(&render_config)
+        GpuRenderer::new(&render_config.lock().unwrap())
     ) {
         Ok(renderer) => renderer,
         Err(e) => {
@@ -227,7 +227,7 @@ fn main() {
     };
 
     // Initialize terminal transport
-    let mut transport = Transport::new(&render_config);
+    let mut transport = Transport::new(&render_config.lock().unwrap());
     tracing::info!(
         "Terminal: {}",
         t_viz::transport::capabilities_string(transport.capabilities())
@@ -343,15 +343,7 @@ fn main() {
 
         let handler = HotReloadHandler::new(
             Arc::clone(&gpu_renderer.device),
-            RenderConfig {
-                width: gpu_renderer.config.width,
-                height: gpu_renderer.config.height,
-                grid_width: gpu_renderer.config.grid_width,
-                grid_height: gpu_renderer.config.grid_height,
-                texture_format: gpu_renderer.config.texture_format,
-                transition_speed: gpu_renderer.config.transition_speed.clone(),
-                grid_refresh_rate: gpu_renderer.config.grid_refresh_rate,
-            },
+            Arc::clone(&render_config),
             gpu_renderer.get_effects_clone(),
             Arc::clone(&shared_state),
             |name, reason| {
@@ -434,8 +426,10 @@ fn main() {
 
         // Rolling max normalization state for EQ bins is now in eq_rolling_max
 
-        let mut last_term_cols = render_config.grid_width;
-        let mut last_term_rows = render_config.grid_height;
+        let (mut last_term_cols, mut last_term_rows) = {
+            let cfg = render_config.lock().unwrap();
+            (cfg.grid_width, cfg.grid_height)
+        };
 
         'running: loop {
             // Calculate frame delta for time tracking
@@ -525,6 +519,12 @@ fn main() {
                     transport.resize(resize_w, resize_h);
                     if let Err(e) = gpu_renderer.resize(resize_w, resize_h) {
                         tracing::error!("GPU resize failed: {:?}", e);
+                    }
+                    if let Ok(mut cfg) = render_config.lock() {
+                        cfg.grid_width = resize_w;
+                        cfg.grid_height = resize_h;
+                        cfg.width = resize_w * scale;
+                        cfg.height = ((resize_h as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
                     }
                 }
             }
@@ -654,7 +654,7 @@ fn main() {
                         let old_index = gpu_renderer.active_effect_index();
                         state.cycle_preset_prev_with_shuffle();
                         gpu_renderer.activate_effect(state.current_preset);
-                        let transition_ms = render_config.transition_speed.transition_duration_ms();
+                        let transition_ms = gpu_renderer.config.transition_speed.transition_duration_ms();
                         gpu_renderer.handle_preset_switch(old_index, state.current_preset, transition_ms / 1000.0);
                         trigger_prefetch_for_current(&gpu_renderer, &state);
                     }
@@ -662,7 +662,7 @@ fn main() {
                         let old_index = gpu_renderer.active_effect_index();
                         state.cycle_preset_with_shuffle();
                         gpu_renderer.activate_effect(state.current_preset);
-                        let transition_ms = render_config.transition_speed.transition_duration_ms();
+                        let transition_ms = gpu_renderer.config.transition_speed.transition_duration_ms();
                         gpu_renderer.handle_preset_switch(old_index, state.current_preset, transition_ms / 1000.0);
                         trigger_prefetch_for_current(&gpu_renderer, &state);
                     }
@@ -678,7 +678,7 @@ fn main() {
                 let old_index = gpu_renderer.active_effect_index();
                 state.cycle_preset_with_shuffle();
                 gpu_renderer.activate_effect(state.current_preset);
-                let transition_ms = render_config.transition_speed.transition_duration_ms();
+                let transition_ms = gpu_renderer.config.transition_speed.transition_duration_ms();
                 gpu_renderer.handle_preset_switch(old_index, state.current_preset, transition_ms / 1000.0);
                 tracing::info!(
                     "Auto-advanced to preset {} ({})",
@@ -826,8 +826,8 @@ fn main() {
                         Ok(pixels) => {
                             convert::pixels_to_grid(
                                 &pixels,
-                                render_config.width,
-                                render_config.height,
+                                gpu_renderer.config.width,
+                                gpu_renderer.config.height,
                                 &mut transport.grid,
                                 &transport.capabilities,
                                 &transport.glyph_renderer,

@@ -32,7 +32,7 @@
 <summary>🔲 v0.85 Performance Improvements (Phases 10-13)</summary>
 
 - [ ] Phase 10: Shader Cache — CACHE-01, CACHE-02, CACHE-03
-- [ ] Phase 11: EQ Buffer Pre-allocation — EQ-01, EQ-02
+- [ ] Phase 11: Audio & FFT Heap Allocation Removal — EQ-01, EQ-02
 - [ ] Phase 12: Auto-scale Resolution — REND-01, REND-02, REND-03
 - [ ] Phase 13: Async GPU Readback — READ-01, READ-02
 
@@ -41,42 +41,44 @@
 ## Phase Details
 
 ### Phase 10: Shader Cache
-**Goal**: Eliminate redundant shader file I/O and Naga transpilation on preset switches by increasing cache capacity and caching compiled WGSL intermediate output.
+**Goal**: Eliminate redundant shader file I/O and Naga transpilation on preset switches by increasing cache capacity, caching compiled WGSL intermediate output, and keeping shader source code loaded in memory.
 **Depends on**: Nothing
 **Requirements**: CACHE-01, CACHE-02, CACHE-03
 **Success Criteria** (what must be TRUE):
-  1. Effect registry cache holds 15 entries instead of the previous 10
-  2. Hot-reloaded shader that hasn't changed skips Naga transpilation and only recompiles GPU pipeline
-  3. Switching to a previously-loaded preset that is still in cache completes without any disk I/O or shader compilation
+  1. Effect registry cache capacity increases to 15 entries (dynamic size: max of 15 or 50% of total presets if larger).
+  2. Hot-reloaded shader checks a hash of the content; if unchanged, it skips Naga transpilation and only recompiles the wgpu render pipeline.
+  3. Switching to a previously-loaded preset completes with zero disk I/O and zero shader compilation by caching `ShaderSource` in-memory inside the preset registry metadata.
 **Plans**: TBD
 
-### Phase 11: EQ Buffer Pre-allocation
-**Goal**: Eliminate per-frame heap allocations in EQ bin processing by pre-allocating all intermediate buffers in `EqBinCenters::process()`.
+### Phase 11: Audio & FFT Heap Allocation Removal
+**Goal**: Eliminate per-frame heap allocations in the hot path of the audio and FFT pipeline by pre-allocating the samples copy buffer in `main.rs` and returning borrowed slices from `FFTProcessor::process()`.
 **Depends on**: Nothing
 **Requirements**: EQ-01, EQ-02
 **Success Criteria** (what must be TRUE):
-  1. `EqBinCenters::process()` no longer allocates intermediate buffers during per-frame execution
-  2. EQ bin values (20Hz–16kHz, 512 bins, Gaussian-weighted averaging) are numerically identical to pre-refactor output
+  1. The frame samples copy buffer in `main.rs` is stack-allocated (`[0.0f32; 4096]`) or reused from a pre-allocated vector to avoid heap allocation.
+  2. `FFTProcessor::process()` returns a borrowed slice reference `&[Complex<f32>]` pointing to its internal buffer instead of a cloned heap vector.
+  3. EQ bin values (20Hz–16kHz, 512 bins, Gaussian-weighted averaging) are computed using zero heap allocations per frame and remain numerically identical to pre-refactor output.
 **Plans**: TBD
 
 ### Phase 12: Auto-scale Resolution
-**Goal**: Remove manual `--resolution` and `--grid` CLI flags and auto-scale GPU render target dimensions to the terminal character grid while preserving visual output.
+**Goal**: Remove manual `--resolution` and `--grid` CLI flags, and auto-detect/scale GPU render target dimensions to the terminal character grid while preserving the visual aspect ratio.
 **Depends on**: Nothing
 **Requirements**: REND-01, REND-02, REND-03
 **Success Criteria** (what must be TRUE):
-  1. `--resolution` and `--grid` flags are removed and the application auto-detects terminal grid dimensions at startup
-  2. Render target aspect ratio is preserved so audio visualizations maintain correct proportions regardless of terminal cell shape, may need to review/amend current scaling methods for existing shaders, milkdrop specifically currently has some hard-coded values.
-  3. Terminal character grid output looks visually equivalent to the previous fixed-resolution behavior
+  1. `--resolution` and `--grid` flags are removed; the application automatically queries terminal grid dimensions at startup and on resize events.
+  2. Render target aspect ratio is preserved by setting the render texture height to `grid_height * scale * (1.0 / cell_aspect_ratio)` (e.g. `2 * grid_height * scale` when the font cell width/height aspect ratio is 0.5), so each character cell maps to a square region in the viewport.
+  3. Terminal character grid output looks visually correct and undistorted, matching the visual quality and proportions of the previous fixed-resolution behavior.
 **Plans**: TBD
 **UI hint**: yes
 
 ### Phase 13: Async GPU Readback
-**Goal**: Eliminate main loop stalls caused by synchronous GPU readback by implementing double-buffered async mapping.
+**Goal**: Eliminate main loop stalls caused by synchronous GPU readback and avoid per-frame pixel buffer allocations by implementing double-buffered async mapping and recycling a pre-allocated pixel buffer.
 **Depends on**: Nothing
 **Requirements**: READ-01, READ-02
 **Success Criteria** (what must be TRUE):
-  1. GPU readback no longer blocks the main loop — terminal render continues while GPU mapping completes
-  2. Visual output remains correct — pixel data used for terminal output is always from a complete previous frame, no torn or stale frames
+  1. GPU readback uses two alternating buffers (`readback_buffer_a` and `readback_buffer_b`) mapped asynchronously, allowing the main loop to continue without blocking on `device.poll(wgpu::Maintain::Wait)`.
+  2. `readback_pixels()` copies data into a pre-allocated mutable slice or buffer passed as an argument, eliminating the per-frame `Vec<u8>` heap allocation.
+  3. Visual output remains correct and stable — pixel data used for terminal output is always from a complete completed previous frame, with no tearing or stale frame issues.
 **Plans**: TBD
 
 ## Progress
@@ -84,6 +86,6 @@
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
 | 10. Shader Cache | v0.85 | 0/3 | Not started | - |
-| 11. EQ Buffer Pre-allocation | v0.85 | 0/2 | Not started | - |
+| 11. Audio & FFT Heap Allocation Removal | v0.85 | 0/2 | Not started | - |
 | 12. Auto-scale Resolution | v0.85 | 0/3 | Not started | - |
 | 13. Async GPU Readback | v0.85 | 0/2 | Not started | - |

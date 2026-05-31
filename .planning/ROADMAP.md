@@ -23,8 +23,8 @@
 <summary>🚧 v0.81 Bug Fixes (Phases 7-9)</summary>
 
 - [x] Phase 7: Playback End Handling — PLAY-01, PLAY-02, PLAY-03 — completed 2026-05-31
-- [ ] Phase 8: Seek Time Alignment — SEEK-01
-- [ ] Phase 9: Navigation Fixes — NAV-01, NAV-02
+- [x] Phase 8: Seek Time Alignment — SEEK-01 — completed 2026-05-31
+- [x] Phase 9: Navigation Fixes — NAV-01, NAV-02 — completed 2026-05-31
 
 </details>
 
@@ -39,8 +39,8 @@
 | 5. Multi-Pass Features | v0.8 | 5/5 | Complete | 2026-05-30 |
 | 6. Documentation | v0.8 | 3/3 | Complete | 2026-05-30 |
 | 7. Playback End Handling | v0.81 | 1/1 | Complete | 2026-05-31 |
-| 8. Seek Time Alignment | v0.81 | 0/0 | Pending | — |
-| 9. Navigation Fixes | v0.81 | 0/0 | Pending | — |
+| 8. Seek Time Alignment | v0.81 | 1/1 | Complete | 2026-05-31 |
+| 9. Navigation Fixes | v0.81 | 1/1 | Complete | 2026-05-31 |
 
 ## Success Criteria
 

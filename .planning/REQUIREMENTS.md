@@ -13,12 +13,12 @@
 
 ### Seek Time Alignment
 
-- [ ] **SEEK-01**: Seek operation aligns GPU shader elapsed time with actual audio position (no visual discontinuity)
+- [x] **SEEK-01**: Seek operation aligns GPU shader elapsed time with actual audio position (no visual discontinuity)
 
 ### Navigation
 
-- [ ] **NAV-01**: `previous_track()` single-tap returns current track; double-tap goes to previous track
-- [ ] **NAV-02**: When at index 0, double-tap stays at index 0 (no wrap-around to last track)
+- [x] **NAV-01**: `previous_track()` single-tap returns current track; double-tap goes to previous track
+- [x] **NAV-02**: When at index 0, double-tap stays at index 0 (no wrap-around to last track)
 
 ## Out of Scope
 
@@ -35,9 +35,9 @@
 | PLAY-01 | Phase 7 | Complete |
 | PLAY-02 | Phase 7 | Complete |
 | PLAY-03 | Phase 7 | Complete |
-| SEEK-01 | Phase 8 | Pending |
-| NAV-01 | Phase 9 | Pending |
-| NAV-02 | Phase 9 | Pending |
+| SEEK-01 | Phase 8 | Complete |
+| NAV-01 | Phase 9 | Complete |
+| NAV-02 | Phase 9 | Complete |
 
 **Coverage:**
 - v0.81 requirements: 6 total

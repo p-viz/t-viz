@@ -5,8 +5,8 @@
 | Phase | Name | Requirements | Status |
 |-------|------|-------------|--------|
 | 7 | Playback End Handling | PLAY-01, PLAY-02, PLAY-03 | Complete |
-| 8 | Seek Time Alignment | SEEK-01 | Pending |
-| 9 | Navigation Fixes | NAV-01, NAV-02 | Pending |
+| 8 | Seek Time Alignment | SEEK-01 | Complete |
+| 9 | Navigation Fixes | NAV-01, NAV-02 | Complete |
 
 ## Coverage
 

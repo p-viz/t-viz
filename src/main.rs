@@ -567,21 +567,27 @@ fn main() {
                     KeyEvent::SeekForward => {
                         let seek_delta = Duration::from_secs(5);
                         let new_pos = state.elapsed.saturating_add(seek_delta);
-                        if let Err(e) = engine.seek(new_pos) {
-                            tracing::error!("Seek forward failed: {}", e);
-                        } else {
-                            state.elapsed = new_pos;
-                            tracing::info!("Seek forward {}s → position: {:?}", seek_delta.as_secs(), new_pos);
+                        match engine.seek(new_pos) {
+                            Err(e) => {
+                                tracing::error!("Seek forward failed: {}", e);
+                            }
+                            Ok(actual_pos) => {
+                                state.elapsed = actual_pos;
+                                tracing::info!("Seek forward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                            }
                         }
                     }
                     KeyEvent::SeekBackward => {
                         let seek_delta = Duration::from_secs(5);
                         let new_pos = state.elapsed.saturating_sub(seek_delta);
-                        if let Err(e) = engine.seek(new_pos) {
-                            tracing::error!("Seek backward failed: {}", e);
-                        } else {
-                            state.elapsed = new_pos;
-                            tracing::info!("Seek backward {}s → position: {:?}", seek_delta.as_secs(), new_pos);
+                        match engine.seek(new_pos) {
+                            Err(e) => {
+                                tracing::error!("Seek backward failed: {}", e);
+                            }
+                            Ok(actual_pos) => {
+                                state.elapsed = actual_pos;
+                                tracing::info!("Seek backward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                            }
                         }
                     }
                     KeyEvent::NextTrack => {

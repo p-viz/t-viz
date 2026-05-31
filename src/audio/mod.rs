@@ -75,15 +75,13 @@ impl AudioEngine {
     }
 
     /// Seek to the given time position.
-    pub fn seek(&mut self, position: Duration) -> Result<(), SeekError> {
+    pub fn seek(&mut self, position: Duration) -> Result<Duration, SeekError> {
         let player = self.player.as_mut().ok_or_else(|| {
             SeekError::DecodeError("no player created".to_string())
         })?;
 
         let target = SeekTarget { position };
-        player.seek(target)?;
-
-        Ok(())
+        player.seek(target)
     }
 
     /// Return true if currently playing.

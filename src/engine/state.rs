@@ -357,9 +357,7 @@ impl EngineState {
         self.last_prev_tap = Some(now);
 
         if is_double_tap {
-            if self.current_track_index == 0 {
-                self.current_track_index = self.playlist.len() - 1;
-            } else {
+            if self.current_track_index > 0 {
                 self.current_track_index -= 1;
             }
         }
@@ -371,6 +369,50 @@ impl EngineState {
 impl Default for EngineState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_previous_track_navigation() {
+        let mut state = EngineState::new();
+        state.set_playlist(vec![
+            "track1.mp3".to_string(),
+            "track2.mp3".to_string(),
+            "track3.mp3".to_string(),
+        ]);
+
+        // Start at track 0 (track1)
+        assert_eq!(state.current_track_index, 0);
+
+        // Single tap at index 0 returns current track
+        let res = state.previous_track();
+        assert_eq!(res, Some("track1.mp3".to_string()));
+        assert_eq!(state.current_track_index, 0);
+
+        // Double tap (simulate within 500ms by using the last_prev_tap we just set)
+        // Since we are at index 0, it should stay at index 0 (no wrap-around)
+        let res2 = state.previous_track();
+        assert_eq!(res2, Some("track1.mp3".to_string()));
+        assert_eq!(state.current_track_index, 0);
+
+        // Move to index 1 (track2)
+        state.current_track_index = 1;
+        // Set last_prev_tap to None to simulate first tap
+        state.last_prev_tap = None;
+
+        // Single tap at index 1 returns track2
+        let res3 = state.previous_track();
+        assert_eq!(res3, Some("track2.mp3".to_string()));
+        assert_eq!(state.current_track_index, 1);
+
+        // Double tap at index 1 goes to index 0 (track1)
+        let res4 = state.previous_track();
+        assert_eq!(res4, Some("track1.mp3".to_string()));
+        assert_eq!(state.current_track_index, 0);
     }
 }
 

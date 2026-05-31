@@ -49,8 +49,8 @@ impl Engine {
     /// Seek to a specific position in the audio stream.
     ///
     /// Delegates to AudioEngine::seek(). Position is an absolute Duration.
-    /// Returns SeekError on failure (invalid position, decode error, etc.).
-    pub fn seek(&mut self, position: Duration) -> Result<(), crate::audio::SeekError> {
+    /// Returns SeekError on failure (invalid position, decode error, etc.) containing actual seeked position.
+    pub fn seek(&mut self, position: Duration) -> Result<Duration, crate::audio::SeekError> {
         self.audio.seek(position)
     }
 

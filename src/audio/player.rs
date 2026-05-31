@@ -560,7 +560,7 @@ impl AudioPlayer {
     /// Pauses the decode thread to prevent concurrent decoder access,
     /// performs accurate seek via symphonia, resets decoder (per Pitfall 4),
     /// flushes ring buffer, then resumes the decode thread.
-    pub fn seek(&mut self, target: SeekTarget) -> Result<(), SeekError> {
+    pub fn seek(&mut self, target: SeekTarget) -> Result<Duration, SeekError> {
         // Pause decode thread and wait for acknowledgment (WR-05)
         // Replaces blind 5ms sleep with proper synchronization.
         // Only wait if the decode thread is running and track hasn't ended.
@@ -572,7 +572,7 @@ impl AudioPlayer {
             }
         }
 
-        let result = (|| -> Result<(), SeekError> {
+        let result = (|| -> Result<Duration, SeekError> {
             let loaded = self.loaded_audio.as_ref().ok_or_else(|| {
                 SeekError::DecodeError("no audio loaded".to_string())
             })?;
@@ -600,15 +600,25 @@ impl AudioPlayer {
                 },
             );
 
-            match seek_result {
-                Ok(_) => {}
+            let seeked_to = match seek_result {
+                Ok(seeked) => seeked,
                 Err(symphonia::core::errors::Error::Unsupported(_)) => {
                     return Err(SeekError::UnsupportedSeek);
                 }
                 Err(e) => {
                     return Err(SeekError::DecodeError(e.to_string()));
                 }
-            }
+            };
+
+            // Calculate actual seeked duration using track time_base
+            let track = audio.format_reader.tracks().iter().find(|t| t.id == track_id).ok_or_else(|| {
+                SeekError::DecodeError("track not found".to_string())
+            })?;
+            let time_base = track.codec_params.time_base.ok_or_else(|| {
+                SeekError::DecodeError("no time base found".to_string())
+            })?;
+            let time = time_base.calc_time(seeked_to.actual_ts);
+            let actual_duration = Duration::from_secs(time.seconds) + Duration::from_secs_f64(time.frac);
 
             // Reset decoder after seek (Pitfall 4)
             audio.decoder.reset();
@@ -622,7 +632,7 @@ impl AudioPlayer {
             // Reset track_ended flag since we seeked to a new valid position
             self.track_ended.store(false, Ordering::Release);
 
-            Ok(())
+            Ok(actual_duration)
         })();
 
         // CRITICAL: always resume decode thread if it was running, even on seek failure

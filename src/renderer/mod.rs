@@ -41,6 +41,7 @@ impl TransitionSpeed {
 pub enum GpuError {
     NoAdapter,
     DeviceRequestFailed(wgpu::RequestDeviceError),
+    NotReady,
     Other(String),
 }
 
@@ -49,6 +50,7 @@ impl std::fmt::Debug for GpuError {
         match self {
             GpuError::NoAdapter => write!(f, "No compatible GPU adapter found"),
             GpuError::DeviceRequestFailed(e) => write!(f, "Device request failed: {}", e),
+            GpuError::NotReady => write!(f, "GPU readback buffer not ready"),
             GpuError::Other(msg) => write!(f, "GPU error: {}", msg),
         }
     }

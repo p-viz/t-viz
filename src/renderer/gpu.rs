@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::collections::HashMap;
 
 use crate::fft::features::AudioFeatures;
@@ -139,7 +140,9 @@ pub struct GpuRenderer {
     pub feedback_target: RenderTexture,
     pub intermediate_target: RenderTexture,
     pub secondary_texture: Option<RenderTexture>,
-    pub readback_buffer: wgpu::Buffer,
+    pub readback_buffers: [wgpu::Buffer; 2],
+    pub mapped_flags: [Arc<AtomicBool>; 2],
+    pub current_write_buffer_idx: usize,
     pub padded_bytes_per_row: u32,
     pub crossfade: Option<CrossfadeState>,
     pub sampler: wgpu::Sampler,
@@ -182,8 +185,13 @@ impl GpuRenderer {
         let render_target = texture::create_render_texture(&device, config);
         let feedback_target = texture::create_render_texture(&device, config);
         let intermediate_target = texture::create_render_texture(&device, config);
-        let (readback_buffer, padded_bytes_per_row) =
+        let (readback_buffer_0, padded_bytes_per_row) =
             texture::create_readback_buffer(&device, config.width, config.height);
+        let (readback_buffer_1, _) =
+            texture::create_readback_buffer(&device, config.width, config.height);
+        let mapped_flag_0 = Arc::new(AtomicBool::new(false));
+        let mapped_flag_1 = Arc::new(AtomicBool::new(false));
+
         let sampler = pipeline::create_linear_sampler(&device);
         let audio_texture = texture::create_audio_texture(&device);
 
@@ -205,7 +213,9 @@ impl GpuRenderer {
             feedback_target,
             intermediate_target,
             secondary_texture: None,
-            readback_buffer,
+            readback_buffers: [readback_buffer_0, readback_buffer_1],
+            mapped_flags: [mapped_flag_0, mapped_flag_1],
+            current_write_buffer_idx: 0,
             padded_bytes_per_row,
             crossfade: None,
             sampler,
@@ -245,11 +255,18 @@ impl GpuRenderer {
         self.intermediate_target = texture::create_render_texture(&self.device, &self.config);
         self.secondary_texture = None;
 
-        let (buffer, padded) = texture::create_readback_buffer(
+        let (buffer_0, padded) = texture::create_readback_buffer(
             &self.device, self.config.width, self.config.height,
         );
-        self.readback_buffer = buffer;
+        let (buffer_1, _) = texture::create_readback_buffer(
+            &self.device, self.config.width, self.config.height,
+        );
+        self.readback_buffers = [buffer_0, buffer_1];
         self.padded_bytes_per_row = padded;
+
+        self.mapped_flags[0].store(false, Ordering::SeqCst);
+        self.mapped_flags[1].store(false, Ordering::SeqCst);
+        self.current_write_buffer_idx = 0;
 
         if let Some(ref mut registry) = *self.effects.lock().unwrap_or_else(|e| e.into_inner()) {
             registry.init_all(&self.device, &self.config);
@@ -653,38 +670,63 @@ impl GpuRenderer {
         texture::copy_texture_to_readback_buffer(
             encoder,
             &self.render_target.texture,
-            &self.readback_buffer,
+            &self.readback_buffers[self.current_write_buffer_idx],
             self.config.width,
             self.config.height,
             self.padded_bytes_per_row,
         );
     }
 
-    pub fn readback_pixels(&self) -> Result<Vec<u8>, GpuError> {
-        let buffer_slice = self.readback_buffer.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = tx.send(result);
+    pub fn map_current_write_buffer(&self) {
+        let idx = self.current_write_buffer_idx;
+        let mapped = Arc::clone(&self.mapped_flags[idx]);
+        mapped.store(false, Ordering::SeqCst);
+        self.readback_buffers[idx].slice(..).map_async(wgpu::MapMode::Read, move |result| {
+            if result.is_ok() {
+                mapped.store(true, Ordering::SeqCst);
+            }
         });
-        self.device.poll(wgpu::Maintain::Wait);
-        rx.recv()
-            .map_err(|e| GpuError::Other(format!("Channel receive error: {}", e)))?
-            .map_err(|e| GpuError::Other(format!("Buffer map error: {}", e)))?;
+    }
 
+    pub fn readback_pixels(&mut self, dest: &mut [u8]) -> Result<(), GpuError> {
+        let read_idx = 1 - self.current_write_buffer_idx;
+        
+        let mut attempts = 0;
+        while !self.mapped_flags[read_idx].load(Ordering::SeqCst) && attempts < 100 {
+            self.device.poll(wgpu::Maintain::Poll);
+            std::thread::yield_now();
+            attempts += 1;
+        }
+
+        if !self.mapped_flags[read_idx].load(Ordering::SeqCst) {
+            self.current_write_buffer_idx = 1 - self.current_write_buffer_idx;
+            return Err(GpuError::NotReady);
+        }
+
+        let buffer_slice = self.readback_buffers[read_idx].slice(..);
         let data = buffer_slice.get_mapped_range();
-        let unpadded_size = (self.config.width * 4) as usize * self.config.height as usize;
-        let mut pixels = Vec::with_capacity(unpadded_size);
+        
         let padded = self.padded_bytes_per_row as usize;
         let unpadded_row = (self.config.width * 4) as usize;
-
+        
+        let mut dest_offset = 0;
         for row in 0..self.config.height as usize {
             let start = row * padded;
-            pixels.extend_from_slice(&data[start..start + unpadded_row]);
+            let dest_end = dest_offset + unpadded_row;
+            if dest_end <= dest.len() {
+                dest[dest_offset..dest_end].copy_from_slice(&data[start..start + unpadded_row]);
+            }
+            dest_offset += unpadded_row;
         }
 
         drop(data);
-        self.readback_buffer.unmap();
-        Ok(pixels)
+        self.readback_buffers[read_idx].unmap();
+        self.mapped_flags[read_idx].store(false, Ordering::SeqCst);
+
+        // Toggle index for the next frame copy/read
+        self.current_write_buffer_idx = 1 - self.current_write_buffer_idx;
+
+        Ok(())
     }
 }
 
@@ -730,5 +772,55 @@ mod tests {
         assert_eq!(renderer.config.height, 384);
         assert_eq!(renderer.render_target.width, 640);
         assert_eq!(renderer.render_target.height, 384);
+    }
+
+    #[test]
+    fn test_gpu_renderer_async_readback() {
+        let config = RenderConfig {
+            width: 8,
+            height: 8,
+            grid_width: 1,
+            grid_height: 1,
+            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            transition_speed: crate::renderer::TransitionSpeed::Standard,
+            grid_refresh_rate: 60,
+        };
+
+        let has_gpu = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                ..Default::default()
+            });
+            instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await.is_some()
+        });
+
+        if !has_gpu {
+            return;
+        }
+
+        let mut renderer = match pollster::block_on(GpuRenderer::new(&config)) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+
+        // Initially we shouldn't have any ready frames because mapping hasn't happened yet
+        let mut dest = vec![0u8; 8 * 8 * 4];
+        let res = renderer.readback_pixels(&mut dest);
+        assert!(matches!(res, Err(GpuError::NotReady)));
+
+        // Frame 0: map current write buffer (index 0)
+        renderer.map_current_write_buffer();
+        
+        // At Frame 0, reading from read_idx = 1 (Buffer 1, which has never been mapped) should return NotReady
+        let res = renderer.readback_pixels(&mut dest);
+        assert!(matches!(res, Err(GpuError::NotReady)));
+
+        // Frame 1: map current write buffer (index 1)
+        renderer.map_current_write_buffer();
+
+        // At Frame 1, we read from read_idx = 0 (Buffer 0, which was mapped in Frame 0).
+        // Since we mapped it, wait for it to be ready.
+        let res = renderer.readback_pixels(&mut dest);
+        assert!(res.is_ok());
     }
 }

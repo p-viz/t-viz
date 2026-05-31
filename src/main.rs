@@ -16,7 +16,7 @@ use t_viz::fft::bands;
 use t_viz::fft::eq_bins::{EqBinCenters, FFT_SIZE, NUM_EQ_BINS};
 use t_viz::fft::features::{AudioFeatures, BeatDetector};
 use t_viz::fft::processor::FFTProcessor;
-use t_viz::renderer::{GpuRenderer, RenderConfig, TransitionSpeed};
+use t_viz::renderer::{GpuError, GpuRenderer, RenderConfig, TransitionSpeed};
 use t_viz::shaders::{clear_error_log, write_error_entry};
 use t_viz::shaders::loader::discover_shaders_with_check;
 use t_viz::shaders::HotReloadHandler;
@@ -222,6 +222,9 @@ fn main() {
         "Terminal: {}",
         t_viz::transport::capabilities_string(transport.capabilities())
     );
+
+    // Pre-allocated pixel buffer for GPU readback to avoid per-frame allocations
+    let mut pixel_buffer = vec![0u8; (gpu_renderer.config.width * gpu_renderer.config.height * 4) as usize];
 
     // Create EffectRegistry and register built-in presets
     let mut registry = EffectRegistry::new();
@@ -516,6 +519,7 @@ fn main() {
                         cfg.width = resize_w * scale;
                         cfg.height = ((resize_h as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
                     }
+                    pixel_buffer.resize((gpu_renderer.config.width * gpu_renderer.config.height * 4) as usize, 0);
                 }
             }
 
@@ -811,11 +815,12 @@ fn main() {
 
                     gpu_renderer.begin_readback(&mut readback_encoder);
                     gpu_renderer.queue.submit(std::iter::once(readback_encoder.finish()));
+                    gpu_renderer.map_current_write_buffer();
 
-                    match gpu_renderer.readback_pixels() {
-                        Ok(pixels) => {
+                    match gpu_renderer.readback_pixels(&mut pixel_buffer) {
+                        Ok(()) => {
                             convert::pixels_to_grid(
-                                &pixels,
+                                &pixel_buffer,
                                 gpu_renderer.config.width,
                                 gpu_renderer.config.height,
                                 &mut transport.grid,
@@ -873,6 +878,9 @@ fn main() {
                                 &mut transport.stdout,
                             );
                             std::mem::swap(&mut transport.grid, &mut transport.previous_grid);
+                        }
+                        Err(GpuError::NotReady) => {
+                            // First frame or resize transition - skip rendering this frame
                         }
                         Err(e) => {
                             tracing::error!("GPU readback error: {:?}", e);

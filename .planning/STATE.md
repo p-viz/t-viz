@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v0.85
 milestone_name: Performance Improvements
-status: planning
-last_updated: "2026-05-31T00:00:00.000Z"
+status: completed
+last_updated: "2026-05-31T17:50:00.000Z"
 last_activity: 2026-05-31
 progress:
   total_phases: 4
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  completed_phases: 4
+  total_plans: 4
+  completed_plans: 4
+  percent: 100
 ---
 
 # State: t-viz
@@ -21,11 +21,11 @@ progress:
 |-----------|--------|--------|
 | v0.8 Debt Cleanup & Multi-Pass | 1-6 | ✅ Shipped 2026-05-30 |
 | v0.81 Bug Fixes | 7-9 | ✅ Shipped 2026-05-31 |
-| v0.85 Performance Improvements | 10-13 | 🔲 Planning |
+| v0.85 Performance Improvements | 10-13 | ✅ Completed 2026-05-31 |
 
 ## Current Focus
 
-Planning v0.85 Performance Improvements — roadmap defined, 4 phases ready for planning.
+Milestone v0.85 Performance Improvements completed successfully. All performance enhancements (shader cache, audio zero-alloc, auto-scaling aspect ratio, async double-buffered readback) are implemented and verified.
 
 ## Project Reference
 
@@ -49,10 +49,10 @@ See: .planning/PROJECT.md (updated 2026-05-31)
 
 ## Current Position
 
-Phase: Not started (roadmap defined)
+Phase: All completed (10-13)
 Plan: —
-Status: Roadmap created — 4 phases ready for `/gsd-plan-phase`
-Last activity: 2026-05-31 — v0.85 roadmap created with 10 requirements across 4 phases
+Status: Milestone completed — 4 phases successfully implemented, verified, and committed.
+Last activity: 2026-05-31 — v0.85 Performance Improvements milestone completed. All 91 tests pass successfully.
 
 ## Accumulated Context
 

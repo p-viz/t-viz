@@ -41,22 +41,22 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| READ-01 | Pending | Pending |
-| READ-02 | Pending | Pending |
-| REND-01 | Pending | Pending |
-| REND-02 | Pending | Pending |
-| REND-03 | Pending | Pending |
-| EQ-01 | Pending | Pending |
-| EQ-02 | Pending | Pending |
-| CACHE-01 | Pending | Pending |
-| CACHE-02 | Pending | Pending |
-| CACHE-03 | Pending | Pending |
+| READ-01 | Phase 13 | Pending |
+| READ-02 | Phase 13 | Pending |
+| REND-01 | Phase 12 | Pending |
+| REND-02 | Phase 12 | Pending |
+| REND-03 | Phase 12 | Pending |
+| EQ-01 | Phase 11 | Pending |
+| EQ-02 | Phase 11 | Pending |
+| CACHE-01 | Phase 10 | Pending |
+| CACHE-02 | Phase 10 | Pending |
+| CACHE-03 | Phase 10 | Pending |
 
 **Coverage:**
 - v0.85 requirements: 10 total
-- Mapped to phases: 0
-- Unmapped: 10 ⚠️
+- Mapped to phases: 10
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-05-31*
-*Last updated: 2026-05-31 after initial definition*
+*Last updated: 2026-05-31 after v0.85 roadmap creation*

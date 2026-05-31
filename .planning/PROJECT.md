@@ -14,6 +14,16 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 
 **Goal achieved:** All 6 requirements validated. Playback stops correctly at track end, repeat modes work, seek aligns GPU shader time, navigation edge cases fixed.
 
+## Current Milestone: v0.85 Performance Improvements
+
+**Goal:** Eliminate 4 identified performance bottlenecks: GPU readback stalls, wasteful full-resolution rendering, per-frame allocations in EQ processing, and repeated shader file I/O on preset switches.
+
+**Target features:**
+- Async GPU readback to eliminate main loop stalls
+- Auto-scale render resolution to terminal grid size
+- Pre-allocate EQ bin processing buffers
+- Increase effect registry cache size and cache compiled WGSL output
+
 ## Requirements
 
 ### Validated
@@ -56,6 +66,10 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 
 - [ ] Visual feedback when track ends — low priority, cosmetic
 - [ ] Resume playback from seek position in shader — deferred, minor UX improvement
+- [ ] Eliminate GPU readback stalls via async readback or double-buffered mapping
+- [ ] Auto-scale render resolution to terminal grid size (remove --resolution and --grid flags)
+- [ ] Pre-allocate EQ bin processing buffers to eliminate per-frame allocations
+- [ ] Increase effect registry cache size and cache compiled WGSL intermediate output
 
 ### Out of Scope
 
@@ -67,10 +81,14 @@ Users see real-time GPU-accelerated audio visualization in their terminal from l
 - wgpu version upgrade — stay pinned to 22 for stability
 - main.rs main loop extraction — architectural debt, deferred from SPLT-01
 - Previous track single-tap behavior change — current double-tap UX is intentional design
+- GPU compute shader for EQ processing — too complex for v0.85, CPU pre-allocation sufficient
+- Expression complexity limits for MilkDrop presets — security concern, deferred
+- Shader file size limits — security concern, deferred
+- Global gmegabuf isolation per preset — security concern, deferred
 
 ## Context
 
-Shipped v0.8 with ~14,000 LOC Rust across 60 source files in 9 modules. Shipped v0.81 with 6 bug fixes across 3 phases (+127/-35 lines in 5 files).
+Shipped v0.8 with ~14,000 LOC Rust across 60 source files in 9 modules. Shipped v0.81 with 6 bug fixes across 3 phases (+127/-35 lines in 5 files). v0.85 targets 4 performance bottlenecks identified in CONCERNS.md.
 Tech stack: Rust 2024, wgpu 22, naga 22, symphonia, cpal, rubato, rustfft, crossterm, clap.
 RenderGraph DAG-based multi-pass pipeline handles ShaderToy, ISF, and MilkDrop presets.
 56 static LazyLock<Regex> patterns for zero-recompilation shader transpilation.
@@ -123,4 +141,4 @@ This document evolves at phase transitions and milestone boundaries.
 
 ---
 
-*Last updated: 2026-05-31 after v0.81 milestone*
+*Last updated: 2026-05-31 after v0.81 milestone, updated 2026-05-31 for v0.85 planning*

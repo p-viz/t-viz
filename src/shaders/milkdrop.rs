@@ -570,7 +570,7 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble
 }
 
-pub fn generate_milkdrop_functions() -> String {
+pub fn generate_milkdrop_functions(tex_wrap: bool) -> String {
     let mut funcs = String::new();
     
     // GetBlur helper functions
@@ -606,7 +606,11 @@ pub fn generate_milkdrop_functions() -> String {
 
     // Implicit sampler_main GetPixel overload
     funcs.push_str("vec3 GetPixel(vec2 uv) {\n");
-    funcs.push_str("    return texture(sampler_main, uv).rgb;\n");
+    if tex_wrap {
+        funcs.push_str("    return texture(sampler_main, fract(uv)).rgb;\n");
+    } else {
+        funcs.push_str("    return texture(sampler_main, clamp(uv, 0.0, 1.0)).rgb;\n");
+    }
     funcs.push_str("}\n\n");
 
     // Saturate overloads
@@ -679,7 +683,7 @@ pub fn generate_milkdrop_injection(glsl: &str, tex_wrap: bool) -> String {
         "{}\n{}\n{}\n",
         generate_milkdrop_preamble(),
         tex_func,
-        generate_milkdrop_functions()
+        generate_milkdrop_functions(tex_wrap)
     );
 
     format!("{}\n\n{}", preamble, stripped)
@@ -998,7 +1002,7 @@ mod tests {
 
     #[test]
     fn test_milkdrop_functions_contains_getblur() {
-        let functions = generate_milkdrop_functions();
+        let functions = generate_milkdrop_functions(true);
         assert!(functions.contains("vec3 GetBlur1(vec2 uv)"));
     }
 
@@ -1006,8 +1010,17 @@ mod tests {
     fn test_milkdrop_functions_no_sampler2d_uniform() {
         let preamble = generate_milkdrop_preamble();
         assert!(!preamble.contains("uniform sampler2D"));
-        let functions = generate_milkdrop_functions();
+        let functions = generate_milkdrop_functions(true);
         assert!(!functions.contains("uniform sampler2D"));
+    }
+
+    #[test]
+    fn test_milkdrop_functions_getpixel_wrapping() {
+        let wrapped_funcs = generate_milkdrop_functions(true);
+        assert!(wrapped_funcs.contains("texture(sampler_main, fract(uv))"));
+
+        let clamped_funcs = generate_milkdrop_functions(false);
+        assert!(clamped_funcs.contains("texture(sampler_main, clamp(uv, 0.0, 1.0))"));
     }
 
     #[test]

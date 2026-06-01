@@ -130,6 +130,11 @@ impl MathEngine {
             let _ = context.set_value(k.to_lowercase(), Value::Float(*v as f64));
         }
 
+        if !initial_params.contains_key("wave_a") {
+            let wave_a_val = initial_params.get("fwavealpha").copied().unwrap_or(1.0) as f64;
+            let _ = context.set_value("wave_a".to_string(), Value::Float(wave_a_val));
+        }
+
         for i in 1..=32 {
             let name = format!("q{}", i);
             if context.get_value(&name).is_none() {
@@ -300,7 +305,14 @@ impl MathEngine {
         ];
 
         for (name, def) in &defaults {
-            let val = self.params.get(*name).copied().unwrap_or(*def) as f64;
+            let val = if *name == "wave_a" {
+                self.params.get("wave_a")
+                    .or_else(|| self.params.get("fwavealpha"))
+                    .copied()
+                    .unwrap_or(*def) as f64
+            } else {
+                self.params.get(*name).copied().unwrap_or(*def) as f64
+            };
             let _ = self.context.set_value(name.to_string(), Value::Float(val));
         }
 
@@ -585,5 +597,33 @@ mod tests {
 
         // Shape state: 120.0 + 20.0 = 140.0. x = 0.14
         assert_eq!(engine_pers.custom_shape_states[0][0].get("my_shape_state").unwrap().as_float().unwrap(), 140.0);
+    }
+
+    #[test]
+    fn test_wave_a_fallback() {
+        let mut initial = HashMap::new();
+        initial.insert("fwavealpha".to_string(), 0.001);
+
+        let empty_arr = [vec![], vec![], vec![], vec![]];
+        let mut engine = MathEngine::new(
+            &[],
+            &[],
+            &[],
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            initial,
+        );
+
+        let features = crate::fft::features::AudioFeatures::default();
+        engine.run_per_frame(&features, 1.0, 0.016, (800, 600));
+
+        let wave_a = engine.context.get_value("wave_a").unwrap().as_float().unwrap();
+        assert!((wave_a - 0.001).abs() < 1e-6);
+
+        let fwavealpha = engine.context.get_value("fwavealpha").unwrap().as_float().unwrap();
+        assert!((fwavealpha - 0.001).abs() < 1e-6);
     }
 }

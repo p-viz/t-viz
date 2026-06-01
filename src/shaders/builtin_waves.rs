@@ -12,7 +12,7 @@ pub fn evaluate_builtin_wave(
     out_vertices: &mut Vec<GeometryVertex>,
     out_draw_calls: &mut Vec<DynamicDrawCall>,
 ) {
-    let wave_a = get_context_f64(context, "wave_a", 1.0);
+    let wave_a = get_context_f64(context, "wave_a", get_context_f64(context, "fwavealpha", 1.0));
     if wave_a <= 0.0 { return; }
 
     let wave_mode = get_context_f64(context, "nwavemode", 0.0) as usize;

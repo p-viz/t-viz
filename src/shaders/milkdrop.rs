@@ -455,6 +455,10 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("    float time;\n");
     preamble.push_str("    float delta_time;\n");
     preamble.push_str("    vec2 resolution;\n");
+    preamble.push_str("    float bass_att;\n");
+    preamble.push_str("    float mid_att;\n");
+    preamble.push_str("    float treble_att;\n");
+    preamble.push_str("    float total_energy_att;\n");
     preamble.push_str("    float iAudioLevel_x;\n");
     preamble.push_str("    float iAudioLevel_y;\n");
     preamble.push_str("    float iAudio_total;\n");
@@ -473,10 +477,8 @@ pub fn generate_milkdrop_preamble() -> String {
     // MilkDrop audio-related macros/aliases
     preamble.push_str("#define treb treble\n");
     preamble.push_str("#define vol total_energy\n");
-    preamble.push_str("#define bass_att bass\n");
-    preamble.push_str("#define mid_att mid\n");
-    preamble.push_str("#define treb_att treble\n");
-    preamble.push_str("#define vol_att total_energy\n\n");
+    preamble.push_str("#define treb_att treble_att\n");
+    preamble.push_str("#define vol_att total_energy_att\n\n");
 
     // MilkDropUniforms (binding = 25)
     preamble.push_str("layout(binding = 25) uniform MilkDropUniforms {\n");

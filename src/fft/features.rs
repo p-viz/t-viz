@@ -11,6 +11,10 @@ pub struct AudioFeatures {
     pub mid_rel: f32,
     pub treble_rel: f32,
     pub total_energy_rel: f32,
+    pub bass_att: f32,
+    pub mid_att: f32,
+    pub treble_att: f32,
+    pub total_energy_att: f32,
     pub spectral_flux: f32,
     pub beat: bool,
     pub i_audio_level: [f32; 2],
@@ -36,6 +40,10 @@ impl Default for AudioFeatures {
             mid_rel: 0.0,
             treble_rel: 0.0,
             total_energy_rel: 0.0,
+            bass_att: 0.0,
+            mid_att: 0.0,
+            treble_att: 0.0,
+            total_energy_att: 0.0,
             spectral_flux: 0.0,
             beat: false,
             i_audio_level: [0.0, 0.0],
@@ -69,6 +77,10 @@ impl AudioFeatures {
             mid_rel: bands.mid_rel,
             treble_rel: bands.treble_rel,
             total_energy_rel,
+            bass_att: bands.bass,
+            mid_att: bands.mid,
+            treble_att: bands.treble,
+            total_energy_att: total_energy,
             spectral_flux: 0.0,
             beat: false,
             i_audio_level: [0.0, 0.0],
@@ -113,6 +125,21 @@ impl AudioFeatures {
     pub fn with_milkdrop_bins(mut self, left: [f32; 512], right: [f32; 512]) -> Self {
         self.milkdrop_bins_l = left;
         self.milkdrop_bins_r = right;
+        self
+    }
+
+    /// Set MilkDrop temporal attenuation values and return self (builder pattern).
+    pub fn with_milkdrop_attenuation(
+        mut self,
+        bass_att: f32,
+        mid_att: f32,
+        treble_att: f32,
+        total_energy_att: f32,
+    ) -> Self {
+        self.bass_att = bass_att;
+        self.mid_att = mid_att;
+        self.treble_att = treble_att;
+        self.total_energy_att = total_energy_att;
         self
     }
 

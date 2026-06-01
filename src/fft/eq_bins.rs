@@ -152,6 +152,7 @@ impl LinearBinCenters {
         gain: f32,
         use_db: bool,
         clamp_val: f32,
+        use_equalization: bool,
     ) -> [f32; NUM_EQ_BINS] {
         let nyquist = sample_rate / 2.0;
         let num_raw = spectrum.len();
@@ -177,7 +178,14 @@ impl LinearBinCenters {
                         weight_sum += gaussian;
                     }
                 }
-                if weight_sum > 0.0 { sum / weight_sum } else { 0.0 }
+                let mut val = if weight_sum > 0.0 { sum / weight_sum } else { 0.0 };
+                if use_equalization {
+                    let num_bins_f = NUM_EQ_BINS as f32;
+                    let numer = (NUM_EQ_BINS - i).max(1) as f32;
+                    let eq = -0.02 * (numer / num_bins_f).ln();
+                    val *= eq;
+                }
+                val
             };
 
             // Exponential smoothing with attack and decay
@@ -261,6 +269,7 @@ mod tests {
             1.0,
             true,
             1.0,
+            false, // use_equalization
         );
 
         let max_idx = processed

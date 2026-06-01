@@ -189,6 +189,15 @@ fn main() {
     let mut milkdrop_rolling_max_l: f32 = 0.0;
     let mut milkdrop_rolling_max_r: f32 = 0.0;
 
+    // Persistent state for Winamp/MilkDrop custom sound analysis
+    let mut milkdrop_bass_avg = 1.0f32;
+    let mut milkdrop_mid_avg = 1.0f32;
+    let mut milkdrop_treble_avg = 1.0f32;
+    let mut milkdrop_bass_long_avg = 1.0f32;
+    let mut milkdrop_mid_long_avg = 1.0f32;
+    let mut milkdrop_treble_long_avg = 1.0f32;
+    let mut milkdrop_frame_count = 0usize;
+
     // Auto-detect terminal size at startup
     let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((120, 40));
     let grid_w = (term_cols as u32).max(1);
@@ -882,6 +891,7 @@ fn main() {
                     cli.gain,
                     true,
                     1.0,
+                    false, // use_equalization
                 );
                 let right_linear_bins = linear_centers.process(
                     &right_spectrum,
@@ -894,10 +904,11 @@ fn main() {
                     cli.gain,
                     true,
                     1.0,
+                    false, // use_equalization
                 );
 
-                // Map raw FFT spectrum to 512 logarithmic EQ-style bins for MilkDrop (with dB scaling)
-                let left_milkdrop_bins = eq_centers.process(
+                // Map raw FFT spectrum to 512 linear equalized bins for MilkDrop
+                let left_milkdrop_bins = linear_centers.process(
                     &left_spectrum,
                     sample_rate,
                     &mut prev_milkdrop_bins_l,
@@ -908,8 +919,9 @@ fn main() {
                     cli.gain,
                     true,
                     2.0,
+                    true, // use_equalization
                 );
-                let right_milkdrop_bins = eq_centers.process(
+                let right_milkdrop_bins = linear_centers.process(
                     &right_spectrum,
                     sample_rate,
                     &mut prev_milkdrop_bins_r,
@@ -920,7 +932,51 @@ fn main() {
                     cli.gain,
                     true,
                     2.0,
+                    true, // use_equalization
                 );
+
+                // Perform Winamp/MilkDrop custom sound analysis
+                milkdrop_frame_count += 1;
+                let dt = delta.as_secs_f32();
+
+                // 1. Mono averaged equalized linear bins
+                let mut mono_milkdrop_bins = [0.0f32; 512];
+                for i in 0..512 {
+                    mono_milkdrop_bins[i] = (left_milkdrop_bins[i] + right_milkdrop_bins[i]) * 0.5;
+                }
+
+                // 2. Sum bands (only bottom half of spectrum is split into 3 bands)
+                let imm_bass: f32 = mono_milkdrop_bins[0..85].iter().sum();
+                let imm_mid: f32 = mono_milkdrop_bins[85..170].iter().sum();
+                let imm_treble: f32 = mono_milkdrop_bins[170..256].iter().sum();
+
+                // 3. Dynamic temporal attack/decay rates
+                let rate_bass = (if imm_bass > milkdrop_bass_avg { 0.2f32 } else { 0.5f32 }).powf(30.0 * dt);
+                let rate_mid = (if imm_mid > milkdrop_mid_avg { 0.2f32 } else { 0.5f32 }).powf(30.0 * dt);
+                let rate_treble = (if imm_treble > milkdrop_treble_avg { 0.2f32 } else { 0.5f32 }).powf(30.0 * dt);
+
+                let rate_long = (if milkdrop_frame_count < 50 { 0.9f32 } else { 0.992f32 }).powf(30.0 * dt);
+
+                // 4. Smooth averages
+                milkdrop_bass_avg = milkdrop_bass_avg * rate_bass + imm_bass * (1.0 - rate_bass);
+                milkdrop_mid_avg = milkdrop_mid_avg * rate_mid + imm_mid * (1.0 - rate_mid);
+                milkdrop_treble_avg = milkdrop_treble_avg * rate_treble + imm_treble * (1.0 - rate_treble);
+
+                milkdrop_bass_long_avg = milkdrop_bass_long_avg * rate_long + imm_bass * (1.0 - rate_long);
+                milkdrop_mid_long_avg = milkdrop_mid_long_avg * rate_long + imm_mid * (1.0 - rate_long);
+                milkdrop_treble_long_avg = milkdrop_treble_long_avg * rate_long + imm_treble * (1.0 - rate_long);
+
+                // 5. Relative values
+                let bass_rel = if milkdrop_bass_long_avg.abs() < 0.001 { 1.0f32 } else { imm_bass / milkdrop_bass_long_avg };
+                let mid_rel = if milkdrop_mid_long_avg.abs() < 0.001 { 1.0f32 } else { imm_mid / milkdrop_mid_long_avg };
+                let treble_rel = if milkdrop_treble_long_avg.abs() < 0.001 { 1.0f32 } else { imm_treble / milkdrop_treble_long_avg };
+
+                let bass_att = if milkdrop_bass_long_avg.abs() < 0.001 { 1.0f32 } else { milkdrop_bass_avg / milkdrop_bass_long_avg };
+                let mid_att = if milkdrop_mid_long_avg.abs() < 0.001 { 1.0f32 } else { milkdrop_mid_avg / milkdrop_mid_long_avg };
+                let treble_att = if milkdrop_treble_long_avg.abs() < 0.001 { 1.0f32 } else { milkdrop_treble_avg / milkdrop_treble_long_avg };
+
+                let total_energy_rel = bass_rel + mid_rel + treble_rel;
+                let total_energy_att = bass_att + mid_att + treble_att;
 
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -934,6 +990,20 @@ fn main() {
                     (secs % 3600) as f32 + nanos,
                 ];
 
+                let is_milkdrop = if let Ok(ref mut active_effect) = gpu_renderer.effects.lock() {
+                    if let Some(ref mut registry) = **active_effect {
+                        if let Ok(effect) = registry.get_or_compile_effect(registry.active, &gpu_renderer.device, &gpu_renderer.config) {
+                            effect.is_milkdrop()
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+
                 let mut features = AudioFeatures::from_band_energy(&bands_energy)
                     .with_bins(bins)
                     .with_linear_bins(left_linear_bins, right_linear_bins)
@@ -941,6 +1011,17 @@ fn main() {
                     .with_waveforms(waveform, left_waveform, right_waveform)
                     .with_i_audio_level(rms_l, rms_r)
                     .with_i_date(i_date);
+
+                if is_milkdrop {
+                    features.bass_rel = bass_rel;
+                    features.mid_rel = mid_rel;
+                    features.treble_rel = treble_rel;
+                    features.total_energy_rel = total_energy_rel;
+                    features = features.with_milkdrop_attenuation(bass_att, mid_att, treble_att, total_energy_att);
+                } else {
+                    features = features.with_milkdrop_attenuation(features.bass, features.mid, features.treble, features.total_energy);
+                }
+
                 let is_beat = beat_detector.detect(&features);
                 features = features.with_beat(is_beat);
 

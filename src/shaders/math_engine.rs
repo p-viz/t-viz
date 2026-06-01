@@ -249,10 +249,10 @@ impl MathEngine {
     ) {
         self.frame_count += 1.0;
 
-        // Smooth bands for bass_att, mid_att, treble_att
-        self.bass_att = self.bass_att * 0.9 + (features.bass_rel as f64) * 0.1;
-        self.mid_att = self.mid_att * 0.9 + (features.mid_rel as f64) * 0.1;
-        self.treble_att = self.treble_att * 0.9 + (features.treble_rel as f64) * 0.1;
+        // Set bands for bass_att, mid_att, treble_att directly from pre-computed temporal averages
+        self.bass_att = features.bass_att as f64;
+        self.mid_att = features.mid_att as f64;
+        self.treble_att = features.treble_att as f64;
 
         // Set inputs
         let _ = self.context.set_value("time".into(), Value::Float(time as f64));

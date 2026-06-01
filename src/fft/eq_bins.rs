@@ -109,19 +109,19 @@ impl EqBinCenters {
 }
 
 /// Pre-computed linearly-spaced bin center frequencies
-/// covering 0 Hz to Nyquist.
+/// covering 0 Hz to Nyquist / 2 (ShaderToy limit).
 pub struct LinearBinCenters {
     pub centers: [f32; NUM_EQ_BINS],
 }
 
 impl LinearBinCenters {
-    /// Compute 512 linearly-spaced center frequencies from 0 Hz to Nyquist.
+    /// Compute 512 linearly-spaced center frequencies from 0 Hz to Nyquist / 2.
     pub fn new(sample_rate: f32) -> Self {
         let mut centers = [0.0f32; NUM_EQ_BINS];
-        let nyquist = sample_rate / 2.0;
+        let max_freq = sample_rate / 4.0; // Shadertoy frequency range limit (0..Nyquist/2)
         for i in 0..NUM_EQ_BINS {
             let t = i as f32 / (NUM_EQ_BINS - 1) as f32;
-            centers[i] = t * nyquist;
+            centers[i] = t * max_freq;
         }
         Self { centers }
     }
@@ -175,13 +175,21 @@ impl LinearBinCenters {
         if frame_max > *rolling_max {
             *rolling_max = frame_max;
         } else {
-            *rolling_max *= max_decay;
+            *rolling_max = (*rolling_max * max_decay).max(1e-3); // Floor rolling max to prevent noise floor amplification
         }
 
-        // Normalize to [0, 1] and apply gain
+        // Normalize to [0, 1], apply decibel scaling, and apply gain
         let inv_max = if *rolling_max > 1e-8 { 1.0 / *rolling_max } else { 1.0 };
         for b in bins.iter_mut() {
-            *b = (*b * inv_max * gain).min(1.0);
+            let norm_val = *b * inv_max;
+            
+            // Convert to dB scale (compress dynamic range)
+            // -60 dB to 0 dB mapped to 0..1
+            let db = 20.0 * (norm_val + 1e-8).log10();
+            let min_db = -60.0;
+            let val = ((db - min_db) / (-min_db)).clamp(0.0, 1.0);
+            
+            *b = (val * gain).min(1.0);
         }
 
         bins
@@ -197,13 +205,13 @@ mod tests {
     fn test_linear_bin_centers_spacing() {
         let sample_rate = 44100.0;
         let bin_centers = LinearBinCenters::new(sample_rate);
-        let nyquist = sample_rate / 2.0;
+        let max_freq = sample_rate / 4.0;
 
         assert!((bin_centers.centers[0] - 0.0).abs() < 1e-4);
-        assert!((bin_centers.centers[NUM_EQ_BINS - 1] - nyquist).abs() < 1e-4);
+        assert!((bin_centers.centers[NUM_EQ_BINS - 1] - max_freq).abs() < 1e-4);
         
         for i in 0..NUM_EQ_BINS {
-            let expected = (i as f32 / (NUM_EQ_BINS - 1) as f32) * nyquist;
+            let expected = (i as f32 / (NUM_EQ_BINS - 1) as f32) * max_freq;
             assert!((bin_centers.centers[i] - expected).abs() < 1e-4);
         }
     }
@@ -214,7 +222,7 @@ mod tests {
         let bin_centers = LinearBinCenters::new(sample_rate);
         
         let mut spectrum = vec![Complex::new(0.0f32, 0.0f32); FFT_SIZE / 2 + 1];
-        let target_idx = FFT_SIZE / 4;
+        let target_idx = FFT_SIZE / 8; //lands in the middle of the new range (0..sample_rate/4)
         spectrum[target_idx] = Complex::new(10.0f32, 0.0f32);
 
         let mut prev_bins = [0.0f32; NUM_EQ_BINS];

@@ -55,6 +55,12 @@ pub trait VisualEffect: Send {
         false
     }
 
+    /// Retrieve the temporal FFT attack and decay coefficients for this effect.
+    /// Defaults to `(0.15, 0.15)` for compatibility with MilkDrop's default spec.
+    fn get_fft_attack_decay(&self) -> (f32, f32) {
+        (0.15, 0.15)
+    }
+
     /// Return the render graph of this effect. Default None.
     fn render_graph(&self) -> Option<&crate::renderer::RenderGraph> {
         None

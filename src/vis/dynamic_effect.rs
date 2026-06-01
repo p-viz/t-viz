@@ -978,6 +978,16 @@ impl VisualEffect for DynamicEffect {
         self.math_engine.is_some()
     }
 
+    fn get_fft_attack_decay(&self) -> (f32, f32) {
+        if let Some(ref engine) = self.math_engine {
+            let attack = engine.get_param_float("fftattack", 0.15) as f32;
+            let decay = engine.get_param_float("fftdecay", 0.15) as f32;
+            (attack, decay)
+        } else {
+            (0.15, 0.15)
+        }
+    }
+
     fn render_graph(&self) -> Option<&crate::renderer::RenderGraph> {
         Some(&self.render_graph)
     }

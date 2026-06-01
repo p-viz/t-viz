@@ -50,7 +50,8 @@ impl EqBinCenters {
         spectrum: &[Complex<f32>],
         sample_rate: f32,
         prev_bins: &mut [f32; NUM_EQ_BINS],
-        smooth_factor: f32,
+        smooth_attack: f32,
+        smooth_decay: f32,
         rolling_max: &mut f32,
         max_decay: f32,
         gain: f32,
@@ -86,8 +87,9 @@ impl EqBinCenters {
                 if weight_sum > 0.0 { sum / weight_sum } else { 0.0 }
             };
 
-            // Exponential smoothing
-            let smoothed = prev_bins[i] * (1.0 - smooth_factor) + raw_value * smooth_factor;
+            // Exponential smoothing with attack and decay
+            let factor = if raw_value > prev_bins[i] { smooth_attack } else { smooth_decay };
+            let smoothed = prev_bins[i] * (1.0 - factor) + raw_value * factor;
             prev_bins[i] = smoothed;
             bins[i] = smoothed;
         }
@@ -143,7 +145,8 @@ impl LinearBinCenters {
         spectrum: &[Complex<f32>],
         sample_rate: f32,
         prev_bins: &mut [f32; NUM_EQ_BINS],
-        smooth_factor: f32,
+        smooth_attack: f32,
+        smooth_decay: f32,
         rolling_max: &mut f32,
         max_decay: f32,
         gain: f32,
@@ -177,8 +180,9 @@ impl LinearBinCenters {
                 if weight_sum > 0.0 { sum / weight_sum } else { 0.0 }
             };
 
-            // Exponential smoothing
-            let smoothed = prev_bins[i] * (1.0 - smooth_factor) + raw_value * smooth_factor;
+            // Exponential smoothing with attack and decay
+            let factor = if raw_value > prev_bins[i] { smooth_attack } else { smooth_decay };
+            let smoothed = prev_bins[i] * (1.0 - factor) + raw_value * factor;
             prev_bins[i] = smoothed;
             bins[i] = smoothed;
         }
@@ -250,6 +254,7 @@ mod tests {
             &spectrum,
             sample_rate,
             &mut prev_bins,
+            1.0,
             1.0,
             &mut rolling_max,
             0.99,

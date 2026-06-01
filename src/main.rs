@@ -841,12 +841,28 @@ fn main() {
 
                 let bands_energy = bands::compute_band_energy(&spectrum_copy, &band_config, fft_processor.band_history_mut());
 
+                // Retrieve temporal attack/decay coefficients if active effect is a MilkDrop preset
+                let (fft_attack, fft_decay) = if let Ok(ref mut registry_opt) = gpu_renderer.effects.lock() {
+                    if let Some(ref mut registry) = **registry_opt {
+                        if let Ok(effect) = registry.get_or_compile_effect(registry.active, &gpu_renderer.device, &gpu_renderer.config) {
+                            effect.get_fft_attack_decay()
+                        } else {
+                            (0.15, 0.15)
+                        }
+                    } else {
+                        (0.15, 0.15)
+                    }
+                } else {
+                    (0.15, 0.15)
+                };
+
                 // Map raw average FFT spectrum to 512 EQ-style bins (for built-in visualizers)
                 let bins = eq_centers.process(
                     &spectrum_copy,
                     sample_rate,
                     &mut prev_eq_bins,
-                    0.35,       // EMA smooth factor
+                    0.35,
+                    0.35,       // EMA smooth factor (attack/decay identical for standard)
                     &mut eq_rolling_max,
                     0.9995,     // Rolling max decay per frame
                     cli.gain,
@@ -860,6 +876,7 @@ fn main() {
                     sample_rate,
                     &mut prev_linear_bins_l,
                     0.35,
+                    0.35,
                     &mut linear_rolling_max_l,
                     0.9995,
                     cli.gain,
@@ -870,6 +887,7 @@ fn main() {
                     &right_spectrum,
                     sample_rate,
                     &mut prev_linear_bins_r,
+                    0.35,
                     0.35,
                     &mut linear_rolling_max_r,
                     0.9995,
@@ -883,7 +901,8 @@ fn main() {
                     &left_spectrum,
                     sample_rate,
                     &mut prev_milkdrop_bins_l,
-                    0.35,
+                    fft_attack,
+                    fft_decay,
                     &mut milkdrop_rolling_max_l,
                     0.9995,
                     cli.gain,
@@ -894,7 +913,8 @@ fn main() {
                     &right_spectrum,
                     sample_rate,
                     &mut prev_milkdrop_bins_r,
-                    0.35,
+                    fft_attack,
+                    fft_decay,
                     &mut milkdrop_rolling_max_r,
                     0.9995,
                     cli.gain,

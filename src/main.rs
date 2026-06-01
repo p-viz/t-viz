@@ -851,6 +851,7 @@ fn main() {
                     0.9995,     // Rolling max decay per frame
                     cli.gain,
                     false,
+                    1.0,
                 );
 
                 // Map raw FFT spectrum to 512 linear EQ-style bins (for external shaders)
@@ -863,6 +864,7 @@ fn main() {
                     0.9995,
                     cli.gain,
                     true,
+                    1.0,
                 );
                 let right_linear_bins = linear_centers.process(
                     &right_spectrum,
@@ -873,6 +875,7 @@ fn main() {
                     0.9995,
                     cli.gain,
                     true,
+                    1.0,
                 );
 
                 // Map raw FFT spectrum to 512 logarithmic EQ-style bins for MilkDrop (with dB scaling)
@@ -885,6 +888,7 @@ fn main() {
                     0.9995,
                     cli.gain,
                     true,
+                    2.0,
                 );
                 let right_milkdrop_bins = eq_centers.process(
                     &right_spectrum,
@@ -895,6 +899,7 @@ fn main() {
                     0.9995,
                     cli.gain,
                     true,
+                    2.0,
                 );
 
                 let now = std::time::SystemTime::now()

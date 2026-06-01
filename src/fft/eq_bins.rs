@@ -55,6 +55,7 @@ impl EqBinCenters {
         max_decay: f32,
         gain: f32,
         use_db: bool,
+        clamp_val: f32,
     ) -> [f32; NUM_EQ_BINS] {
         let nyquist = sample_rate / 2.0;
         let num_raw = spectrum.len();
@@ -108,12 +109,12 @@ impl EqBinCenters {
                 // Convert to dB scale (compress dynamic range)
                 let db = 20.0 * (norm_val + 1e-8).log10();
                 let min_db = -60.0;
-                ((db - min_db) / (-min_db)).clamp(0.0, 1.0)
+                ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
             } else {
                 norm_val
             };
             
-            *b = (val * gain).min(1.0);
+            *b = (val * gain).min(clamp_val);
         }
 
         bins
@@ -147,6 +148,7 @@ impl LinearBinCenters {
         max_decay: f32,
         gain: f32,
         use_db: bool,
+        clamp_val: f32,
     ) -> [f32; NUM_EQ_BINS] {
         let nyquist = sample_rate / 2.0;
         let num_raw = spectrum.len();
@@ -199,12 +201,12 @@ impl LinearBinCenters {
                 // -60 dB to 0 dB mapped to 0..1
                 let db = 20.0 * (norm_val + 1e-8).log10();
                 let min_db = -60.0;
-                ((db - min_db) / (-min_db)).clamp(0.0, 1.0)
+                ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
             } else {
                 norm_val
             };
             
-            *b = (val * gain).min(1.0);
+            *b = (val * gain).min(clamp_val);
         }
 
         bins
@@ -253,6 +255,7 @@ mod tests {
             0.99,
             1.0,
             true,
+            1.0,
         );
 
         let max_idx = processed

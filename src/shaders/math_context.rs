@@ -66,6 +66,14 @@ where
 pub fn create_math_context() -> HashMapContext {
     let mut context = HashMapContext::new();
 
+    // Predefine standard math constants
+    let _ = context.set_value("pi".into(), Value::Float(std::f64::consts::PI));
+    let _ = context.set_value("$pi".into(), Value::Float(std::f64::consts::PI));
+    let _ = context.set_value("e".into(), Value::Float(std::f64::consts::E));
+    let _ = context.set_value("$e".into(), Value::Float(std::f64::consts::E));
+    let _ = context.set_value("phi".into(), Value::Float(1.618033988749895));
+    let _ = context.set_value("$phi".into(), Value::Float(1.618033988749895));
+
     // Register custom functions
     add_fn_1(&mut context, "sin", |x| x.sin());
     add_fn_1(&mut context, "cos", |x| x.cos());

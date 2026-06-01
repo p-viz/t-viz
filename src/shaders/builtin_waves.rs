@@ -28,6 +28,7 @@ pub fn evaluate_builtin_wave(
     let b_dots = get_context_f64(context, "bwaveusedots", 0.0) != 0.0;
     let b_wave_thick = get_context_f64(context, "bwavethick", 0.0) != 0.0;
     let b_mod_alpha = get_context_f64(context, "bmodwavealphabyvolume", 0.0) != 0.0;
+    let wave_smoothing = get_context_f64(context, "fwavesmoothing", 0.0).clamp(0.0, 0.999);
 
     if b_maximize && wave_r == 0.0 && wave_g == 0.0 && wave_b == 0.0 {
         wave_r = get_context_f64(context, "bass", 1.0);
@@ -56,12 +57,16 @@ pub fn evaluate_builtin_wave(
     let is_double_helix = wave_mode == 7;
     let vertex_count = if is_double_helix { samples * 2 } else { samples };
 
+    let mut smoothed_val = 0.0;
+
     for i in 0..vertex_count {
         let is_right_channel = is_double_helix && (i % 2 == 1);
         let sample_idx = i / (if is_double_helix { 2 } else { 1 });
         let sample_val = sample_idx as f64 / (samples.max(2) - 1) as f64;
 
-        let audio_val = features.waveform[sample_idx.min(511)] as f64;
+        let raw_audio = features.waveform[sample_idx.min(511)] as f64;
+        smoothed_val = smoothed_val * wave_smoothing + raw_audio * (1.0 - wave_smoothing);
+        let audio_val = smoothed_val;
 
         let mut px = wave_x;
         let mut py = wave_y;

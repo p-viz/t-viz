@@ -462,6 +462,8 @@ mod tests {
 
         let mut features = crate::fft::features::AudioFeatures::default();
         features.waveform = [0.8f32; 512];
+        features.waveform_l = [0.8f32; 512];
+        features.waveform_r = [0.8f32; 512];
 
         let mut vertices = Vec::new();
         let mut draw_calls = Vec::new();
@@ -469,7 +471,11 @@ mod tests {
 
         assert!(!vertices.is_empty());
         let first_x = vertices[0].position[0];
-        assert!((first_x - 0.8).abs() < 1e-6);
+        // x is initialized to sample_val = 0.0.
+        // value1 = waveform_l[0] * scaling = 0.8 * 0.5 = 0.4.
+        // x = x + value1 = 0.0 + 0.4 = 0.4.
+        // position[0] = px * 2.0 - 1.0 = 0.4 * 2.0 - 1.0 = -0.2.
+        assert!((first_x - (-0.2)).abs() < 1e-6);
 
         assert!((vertices[0].color[0] - 0.1).abs() < 1e-6);
         assert!((vertices[0].color[1] - 0.2).abs() < 1e-6);

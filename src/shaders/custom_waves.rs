@@ -78,7 +78,8 @@ pub fn evaluate_waves(
             custom_wave_t_vars[w_idx][i - 1] = get_map_f64(&wave_frame_vars, &format!("t{}", i), 0.0);
         }
 
-        let mut smoothed_val = 0.0;
+        let mut smoothed_val_l = 0.0;
+        let mut smoothed_val_r = 0.0;
 
         let mut point_vars = HashMap::new();
         point_vars.insert("r".to_string(), Value::Float(f_r));
@@ -96,33 +97,29 @@ pub fn evaluate_waves(
         for i in 0..samples {
             let sample_val = i as f64 / (samples.max(2) - 1) as f64;
             let audio_idx = ((sample_val * 511.0).round() as usize).clamp(0, 511);
-            let raw_audio = if b_spectrum {
-                ((features.milkdrop_bins_l[audio_idx] + features.milkdrop_bins_r[audio_idx]) * 0.5) as f64
-            } else {
-                features.waveform[audio_idx] as f64
-            };
-            smoothed_val = smoothed_val * smoothing + raw_audio * (1.0 - smoothing);
-            let audio_val = smoothed_val;
-
             let audio_idx2 = (audio_idx + sep).min(511);
-            let raw_audio2 = if b_spectrum {
-                ((features.milkdrop_bins_l[audio_idx2] + features.milkdrop_bins_r[audio_idx2]) * 0.5) as f64
+
+            let (raw_audio_l, raw_audio_r) = if b_spectrum {
+                (
+                    features.milkdrop_bins_l[audio_idx] as f64,
+                    features.milkdrop_bins_r[audio_idx2] as f64,
+                )
             } else {
-                features.waveform[audio_idx2] as f64
+                (
+                    features.waveform_l[audio_idx] as f64,
+                    features.waveform_r[audio_idx2] as f64,
+                )
             };
-            let audio_val2 = raw_audio2;
+
+            smoothed_val_l = smoothed_val_l * smoothing + raw_audio_l * (1.0 - smoothing);
+            smoothed_val_r = smoothed_val_r * smoothing + raw_audio_r * (1.0 - smoothing);
 
             point_vars.insert("sample".to_string(), Value::Float(sample_val));
-            point_vars.insert("value1".to_string(), Value::Float(audio_val * scaling));
-            point_vars.insert("value2".to_string(), Value::Float(audio_val2 * scaling));
+            point_vars.insert("value1".to_string(), Value::Float(smoothed_val_l * scaling));
+            point_vars.insert("value2".to_string(), Value::Float(smoothed_val_r * scaling));
 
-            if b_spectrum {
-                point_vars.insert("x".to_string(), Value::Float(sample_val));
-                point_vars.insert("y".to_string(), Value::Float(0.5));
-            } else {
-                point_vars.insert("x".to_string(), Value::Float(w_x));
-                point_vars.insert("y".to_string(), Value::Float(w_y));
-            }
+            point_vars.insert("x".to_string(), Value::Float(sample_val));
+            point_vars.insert("y".to_string(), Value::Float(0.5));
 
             {
                 let mut point_ctx = VertexContext {
@@ -135,8 +132,8 @@ pub fn evaluate_waves(
                 }
             }
 
-            let px = get_map_f64(&point_vars, "x", w_x);
-            let py = get_map_f64(&point_vars, "y", if b_spectrum { 0.5 } else { w_y });
+            let px = get_map_f64(&point_vars, "x", sample_val);
+            let py = get_map_f64(&point_vars, "y", 0.5);
             let pr = get_map_f64(&point_vars, "r", f_r);
             let pg = get_map_f64(&point_vars, "g", f_g);
             let pb = get_map_f64(&point_vars, "b", f_b);

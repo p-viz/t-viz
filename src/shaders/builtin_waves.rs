@@ -28,7 +28,7 @@ pub fn evaluate_builtin_wave(
     let b_dots = get_context_f64(context, "bwaveusedots", 0.0) != 0.0;
     let b_wave_thick = get_context_f64(context, "bwavethick", 0.0) != 0.0;
     let b_mod_alpha = get_context_f64(context, "bmodwavealphabyvolume", 0.0) != 0.0;
-    let wave_smoothing = get_context_f64(context, "fwavesmoothing", 0.0).clamp(0.0, 0.999);
+    let wave_smoothing = get_context_f64(context, "fwavesmoothing", 0.0).clamp(0.0, 1.0);
 
     if b_maximize && wave_r == 0.0 && wave_g == 0.0 && wave_b == 0.0 {
         wave_r = get_context_f64(context, "bass", 1.0);

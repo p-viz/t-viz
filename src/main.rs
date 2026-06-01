@@ -175,7 +175,6 @@ fn main() {
     // EQ bin centers (pre-computed, 512 logarithmically-spaced frequencies 20Hz-16kHz)
     let eq_centers = EqBinCenters::new();
     let mut linear_centers = LinearBinCenters::new(current_sample_rate, current_sample_rate / 4.0);
-    let mut milkdrop_centers = LinearBinCenters::new(current_sample_rate, current_sample_rate / 2.0);
     // Per-frame state for smoothed EQ bins and global rolling max normalization
     let mut prev_eq_bins = [0.0f32; NUM_EQ_BINS];
     let mut eq_rolling_max: f32 = 0.0;
@@ -743,7 +742,6 @@ fn main() {
                     current_sample_rate = sample_rate;
                     band_config = bands::default_band_config(FFT_SIZE, sample_rate);
                     linear_centers = LinearBinCenters::new(sample_rate, sample_rate / 4.0);
-                    milkdrop_centers = LinearBinCenters::new(sample_rate, sample_rate / 2.0);
                 }
 
                 // Read samples from the dedicated FFT snapshot buffer (updated by
@@ -852,6 +850,7 @@ fn main() {
                     &mut eq_rolling_max,
                     0.9995,     // Rolling max decay per frame
                     cli.gain,
+                    false,
                 );
 
                 // Map raw FFT spectrum to 512 linear EQ-style bins (for external shaders)
@@ -876,8 +875,8 @@ fn main() {
                     true,
                 );
 
-                // Map raw FFT spectrum to 512 linear EQ-style bins for MilkDrop (no dB scaling)
-                let left_milkdrop_bins = milkdrop_centers.process(
+                // Map raw FFT spectrum to 512 logarithmic EQ-style bins for MilkDrop (with dB scaling)
+                let left_milkdrop_bins = eq_centers.process(
                     &left_spectrum,
                     sample_rate,
                     &mut prev_milkdrop_bins_l,
@@ -885,9 +884,9 @@ fn main() {
                     &mut milkdrop_rolling_max_l,
                     0.9995,
                     cli.gain,
-                    false,
+                    true,
                 );
-                let right_milkdrop_bins = milkdrop_centers.process(
+                let right_milkdrop_bins = eq_centers.process(
                     &right_spectrum,
                     sample_rate,
                     &mut prev_milkdrop_bins_r,
@@ -895,7 +894,7 @@ fn main() {
                     &mut milkdrop_rolling_max_r,
                     0.9995,
                     cli.gain,
-                    false,
+                    true,
                 );
 
                 let now = std::time::SystemTime::now()

@@ -133,7 +133,7 @@ pub fn generate_warp_mesh(
 
                 // Translate back and apply shifts
                 let warped_u = dx_center + v_cx - v_dx;
-                let warped_v = dy_center + v_cy - v_dy;
+                let warped_v = dy_center + v_cy + v_dy;
 
                 let pos_x = (u_norm as f32) * 2.0 - 1.0;
                 let pos_y = (v_norm as f32) * 2.0 - 1.0;

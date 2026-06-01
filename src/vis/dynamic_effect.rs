@@ -703,13 +703,27 @@ impl VisualEffect for DynamicEffect {
             let _ = graph.compile(device, config);
         } else {
             if let Some(mp) = self.milkdrop_pipelines.take() {
+                // Warp Pass Node
+                let warp_node = RenderGraphNode {
+                    name: "Warp Pass".to_string(),
+                    pipeline: Some(mp.warp_pipeline),
+                    bind_group: None,
+                    output: Some("feedback".to_string()),
+                    inputs: vec![NodeInput::Feedback("feedback".to_string())],
+                    load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                    draw_call: Box::new(MilkDropWarpDraw {
+                        vertex_buffer: self.vertex_buffer.as_ref().unwrap().clone(),
+                        vertex_count: Arc::clone(&self.milkdrop_warp_vertex_count),
+                    }),
+                };
+
                 // Decay Pass Node
                 let decay_node = RenderGraphNode {
                     name: "Decay Pass".to_string(),
                     pipeline: Some(mp.decay_pipeline),
                     bind_group: None,
                     output: Some("feedback".to_string()),
-                    inputs: vec![],
+                    inputs: vec![NodeInput::Texture("feedback".to_string())],
                     load_op: PassLoadOp::Load,
                     draw_call: Box::new(MilkDropDecayDraw {
                         decay_factor: Arc::clone(&self.milkdrop_decay_factor),
@@ -722,26 +736,12 @@ impl VisualEffect for DynamicEffect {
                     pipeline: None,
                     bind_group: None,
                     output: Some("feedback".to_string()),
-                    inputs: vec![],
+                    inputs: vec![NodeInput::Texture("feedback".to_string())],
                     load_op: PassLoadOp::Load,
                     draw_call: Box::new(MilkDropGeometryDraw {
                         geom_draw_calls: Arc::clone(&self.milkdrop_geom_draw_calls),
                         geom_pipelines: self.geom_pipelines.as_ref().unwrap().clone(),
                         geom_vertex_buffer: self.geom_vertex_buffer.as_ref().unwrap().clone(),
-                    }),
-                };
-                
-                // Warp Pass Node
-                let warp_node = RenderGraphNode {
-                    name: "Warp Pass".to_string(),
-                    pipeline: Some(mp.warp_pipeline),
-                    bind_group: None,
-                    output: Some("intermediate".to_string()),
-                    inputs: vec![NodeInput::Feedback("feedback".to_string())],
-                    load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
-                    draw_call: Box::new(MilkDropWarpDraw {
-                        vertex_buffer: self.vertex_buffer.as_ref().unwrap().clone(),
-                        vertex_count: Arc::clone(&self.milkdrop_warp_vertex_count),
                     }),
                 };
                 
@@ -751,14 +751,14 @@ impl VisualEffect for DynamicEffect {
                     pipeline: Some(mp.composite_pipeline),
                     bind_group: None,
                     output: None,
-                    inputs: vec![NodeInput::Texture("intermediate".to_string())],
+                    inputs: vec![NodeInput::Texture("feedback".to_string())],
                     load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
                     draw_call: Box::new(FullscreenQuadDraw),
                 };
                 
+                graph.add_node(warp_node);
                 graph.add_node(decay_node);
                 graph.add_node(geom_node);
-                graph.add_node(warp_node);
                 graph.add_node(comp_node);
 
                 let _ = graph.compile(device, config);

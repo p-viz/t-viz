@@ -272,8 +272,11 @@ fn topological_sort(nodes: &[RenderGraphNode]) -> Result<Vec<usize>, String> {
     for (i, node) in nodes.iter().enumerate() {
         for input in &node.inputs {
             if let NodeInput::Texture(name) = input {
-                // Find node that outputs this texture
-                if let Some(dep_idx) = nodes.iter().position(|n| n.output.as_ref() == Some(name)) {
+                // Find the closest preceding node that outputs this texture
+                if let Some(dep_idx) = nodes[..i].iter().rposition(|n| n.output.as_ref() == Some(name)) {
+                    adj[i].push(dep_idx);
+                } else if let Some(dep_idx) = nodes.iter().position(|n| n.output.as_ref() == Some(name)) {
+                    // Fallback to any node if none precedes
                     adj[i].push(dep_idx);
                 }
             }

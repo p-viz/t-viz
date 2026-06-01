@@ -892,6 +892,7 @@ fn main() {
                     true,
                     1.0,
                     false, // use_equalization
+                    true,  // normalize
                 );
                 let right_linear_bins = linear_centers.process(
                     &right_spectrum,
@@ -905,6 +906,7 @@ fn main() {
                     true,
                     1.0,
                     false, // use_equalization
+                    true,  // normalize
                 );
 
                 // Map raw FFT spectrum to 512 linear equalized bins for MilkDrop
@@ -916,10 +918,11 @@ fn main() {
                     fft_decay,
                     &mut milkdrop_rolling_max_l,
                     0.9995,
-                    cli.gain,
-                    true,
-                    2.0,
-                    true, // use_equalization
+                    100.0 * cli.gain,
+                    false, // use_db = false (MilkDrop uses linear scale)
+                    10.0,  // clamp_val (un-normalized peaks allowed)
+                    true,  // use_equalization
+                    false, // normalize = false (MilkDrop spectrum bins are un-normalized)
                 );
                 let right_milkdrop_bins = linear_centers.process(
                     &right_spectrum,
@@ -929,10 +932,11 @@ fn main() {
                     fft_decay,
                     &mut milkdrop_rolling_max_r,
                     0.9995,
-                    cli.gain,
-                    true,
-                    2.0,
-                    true, // use_equalization
+                    100.0 * cli.gain,
+                    false, // use_db = false
+                    10.0,  // clamp_val
+                    true,  // use_equalization
+                    false, // normalize = false
                 );
 
                 // Perform Winamp/MilkDrop custom sound analysis

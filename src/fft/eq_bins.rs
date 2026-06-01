@@ -153,6 +153,7 @@ impl LinearBinCenters {
         use_db: bool,
         clamp_val: f32,
         use_equalization: bool,
+        normalize: bool,
     ) -> [f32; NUM_EQ_BINS] {
         let nyquist = sample_rate / 2.0;
         let num_raw = spectrum.len();
@@ -195,30 +196,44 @@ impl LinearBinCenters {
             bins[i] = smoothed;
         }
 
-        // Update global rolling maximum (fast attack, slow decay)
-        let frame_max = bins.iter().copied().fold(0.0f32, f32::max);
-        if frame_max > *rolling_max {
-            *rolling_max = frame_max;
-        } else {
-            *rolling_max = (*rolling_max * max_decay).max(1e-3); // Floor rolling max to prevent noise floor amplification
-        }
-
-        // Normalize to [0, 1] and apply gain
-        let inv_max = if *rolling_max > 1e-8 { 1.0 / *rolling_max } else { 1.0 };
-        for b in bins.iter_mut() {
-            let norm_val = *b * inv_max;
-            
-            let val = if use_db {
-                // Convert to dB scale (compress dynamic range)
-                // -60 dB to 0 dB mapped to 0..1
-                let db = 20.0 * (norm_val + 1e-8).log10();
-                let min_db = -60.0;
-                ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
+        if normalize {
+            // Update global rolling maximum (fast attack, slow decay)
+            let frame_max = bins.iter().copied().fold(0.0f32, f32::max);
+            if frame_max > *rolling_max {
+                *rolling_max = frame_max;
             } else {
-                norm_val
-            };
-            
-            *b = (val * gain).min(clamp_val);
+                *rolling_max = (*rolling_max * max_decay).max(1e-3); // Floor rolling max to prevent noise floor amplification
+            }
+
+            // Normalize to [0, 1] and apply gain
+            let inv_max = if *rolling_max > 1e-8 { 1.0 / *rolling_max } else { 1.0 };
+            for b in bins.iter_mut() {
+                let norm_val = *b * inv_max;
+                
+                let val = if use_db {
+                    // Convert to dB scale (compress dynamic range)
+                    // -60 dB to 0 dB mapped to 0..1
+                    let db = 20.0 * (norm_val + 1e-8).log10();
+                    let min_db = -60.0;
+                    ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
+                } else {
+                    norm_val
+                };
+                
+                *b = (val * gain).min(clamp_val);
+            }
+        } else {
+            // No rolling-max normalisation
+            for b in bins.iter_mut() {
+                let val = if use_db {
+                    let db = 20.0 * (*b + 1e-8).log10();
+                    let min_db = -60.0;
+                    ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
+                } else {
+                    *b
+                };
+                *b = (val * gain).min(clamp_val);
+            }
         }
 
         bins
@@ -270,6 +285,7 @@ mod tests {
             true,
             1.0,
             false, // use_equalization
+            true,  // normalize
         );
 
         let max_idx = processed

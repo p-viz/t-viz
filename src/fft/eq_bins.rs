@@ -108,17 +108,15 @@ impl EqBinCenters {
     }
 }
 
-/// Pre-computed linearly-spaced bin center frequencies
-/// covering 0 Hz to Nyquist / 2 (ShaderToy limit).
+/// Pre-computed linearly-spaced bin center frequencies.
 pub struct LinearBinCenters {
     pub centers: [f32; NUM_EQ_BINS],
 }
 
 impl LinearBinCenters {
-    /// Compute 512 linearly-spaced center frequencies from 0 Hz to Nyquist / 2.
-    pub fn new(sample_rate: f32) -> Self {
+    /// Compute 512 linearly-spaced center frequencies from 0 Hz to max_freq.
+    pub fn new(_sample_rate: f32, max_freq: f32) -> Self {
         let mut centers = [0.0f32; NUM_EQ_BINS];
-        let max_freq = sample_rate / 4.0; // Shadertoy frequency range limit (0..Nyquist/2)
         for i in 0..NUM_EQ_BINS {
             let t = i as f32 / (NUM_EQ_BINS - 1) as f32;
             centers[i] = t * max_freq;
@@ -136,6 +134,7 @@ impl LinearBinCenters {
         rolling_max: &mut f32,
         max_decay: f32,
         gain: f32,
+        use_db: bool,
     ) -> [f32; NUM_EQ_BINS] {
         let nyquist = sample_rate / 2.0;
         let num_raw = spectrum.len();
@@ -178,16 +177,20 @@ impl LinearBinCenters {
             *rolling_max = (*rolling_max * max_decay).max(1e-3); // Floor rolling max to prevent noise floor amplification
         }
 
-        // Normalize to [0, 1], apply decibel scaling, and apply gain
+        // Normalize to [0, 1] and apply gain
         let inv_max = if *rolling_max > 1e-8 { 1.0 / *rolling_max } else { 1.0 };
         for b in bins.iter_mut() {
             let norm_val = *b * inv_max;
             
-            // Convert to dB scale (compress dynamic range)
-            // -60 dB to 0 dB mapped to 0..1
-            let db = 20.0 * (norm_val + 1e-8).log10();
-            let min_db = -60.0;
-            let val = ((db - min_db) / (-min_db)).clamp(0.0, 1.0);
+            let val = if use_db {
+                // Convert to dB scale (compress dynamic range)
+                // -60 dB to 0 dB mapped to 0..1
+                let db = 20.0 * (norm_val + 1e-8).log10();
+                let min_db = -60.0;
+                ((db - min_db) / (-min_db)).clamp(0.0, 1.0)
+            } else {
+                norm_val
+            };
             
             *b = (val * gain).min(1.0);
         }
@@ -204,8 +207,8 @@ mod tests {
     #[test]
     fn test_linear_bin_centers_spacing() {
         let sample_rate = 44100.0;
-        let bin_centers = LinearBinCenters::new(sample_rate);
         let max_freq = sample_rate / 4.0;
+        let bin_centers = LinearBinCenters::new(sample_rate, max_freq);
 
         assert!((bin_centers.centers[0] - 0.0).abs() < 1e-4);
         assert!((bin_centers.centers[NUM_EQ_BINS - 1] - max_freq).abs() < 1e-4);
@@ -219,7 +222,8 @@ mod tests {
     #[test]
     fn test_linear_bin_centers_process() {
         let sample_rate = 44100.0;
-        let bin_centers = LinearBinCenters::new(sample_rate);
+        let max_freq = sample_rate / 4.0;
+        let bin_centers = LinearBinCenters::new(sample_rate, max_freq);
         
         let mut spectrum = vec![Complex::new(0.0f32, 0.0f32); FFT_SIZE / 2 + 1];
         let target_idx = FFT_SIZE / 8; //lands in the middle of the new range (0..sample_rate/4)
@@ -236,6 +240,7 @@ mod tests {
             &mut rolling_max,
             0.99,
             1.0,
+            true,
         );
 
         let max_idx = processed

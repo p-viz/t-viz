@@ -620,21 +620,30 @@ impl GpuRenderer {
             registry.active = idx;
         }
 
+        let is_milkdrop = if let Ok(active_effect) = registry.get_or_compile_effect(registry.active, &self.device, &self.config) {
+            active_effect.is_milkdrop()
+        } else {
+            false
+        };
+
         if let (Some(at), Some(at_fft), Some(at_wave)) = (
             &self.audio_texture,
             &self.audio_texture_isf_fft,
             &self.audio_texture_isf_wave,
         ) {
+            let bins_l = if is_milkdrop { &features.milkdrop_bins_l } else { &features.linear_bins_l };
+            let bins_r = if is_milkdrop { &features.milkdrop_bins_r } else { &features.linear_bins_r };
+
             at.write_combined_data(
                 &self.queue,
-                &features.linear_bins_l,
-                &features.linear_bins_r,
+                bins_l,
+                bins_r,
                 &features.waveform,
             );
             at_fft.write_isf_fft_data(
                 &self.queue,
-                &features.linear_bins_l,
-                &features.linear_bins_r,
+                bins_l,
+                bins_r,
             );
             at_wave.write_isf_wave_data(
                 &self.queue,

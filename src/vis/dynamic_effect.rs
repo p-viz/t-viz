@@ -974,6 +974,10 @@ impl VisualEffect for DynamicEffect {
         false
     }
 
+    fn is_milkdrop(&self) -> bool {
+        self.math_engine.is_some()
+    }
+
     fn render_graph(&self) -> Option<&crate::renderer::RenderGraph> {
         Some(&self.render_graph)
     }

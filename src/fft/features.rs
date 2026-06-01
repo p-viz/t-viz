@@ -18,6 +18,8 @@ pub struct AudioFeatures {
     pub bins: [f32; 512],
     pub linear_bins_l: [f32; 512],
     pub linear_bins_r: [f32; 512],
+    pub milkdrop_bins_l: [f32; 512],
+    pub milkdrop_bins_r: [f32; 512],
     pub waveform: [f32; 512],
     pub waveform_l: [f32; 512],
     pub waveform_r: [f32; 512],
@@ -41,6 +43,8 @@ impl Default for AudioFeatures {
             bins: [0.0f32; 512],
             linear_bins_l: [0.0f32; 512],
             linear_bins_r: [0.0f32; 512],
+            milkdrop_bins_l: [0.0f32; 512],
+            milkdrop_bins_r: [0.0f32; 512],
             waveform: [0.0f32; 512],
             waveform_l: [0.0f32; 512],
             waveform_r: [0.0f32; 512],
@@ -72,6 +76,8 @@ impl AudioFeatures {
             bins: [0.0f32; 512],
             linear_bins_l: [0.0f32; 512],
             linear_bins_r: [0.0f32; 512],
+            milkdrop_bins_l: [0.0f32; 512],
+            milkdrop_bins_r: [0.0f32; 512],
             waveform: [0.0f32; 512],
             waveform_l: [0.0f32; 512],
             waveform_r: [0.0f32; 512],
@@ -100,6 +106,13 @@ impl AudioFeatures {
     pub fn with_linear_bins(mut self, left: [f32; 512], right: [f32; 512]) -> Self {
         self.linear_bins_l = left;
         self.linear_bins_r = right;
+        self
+    }
+
+    /// Set milkdrop bins data and return self (builder pattern).
+    pub fn with_milkdrop_bins(mut self, left: [f32; 512], right: [f32; 512]) -> Self {
+        self.milkdrop_bins_l = left;
+        self.milkdrop_bins_r = right;
         self
     }
 

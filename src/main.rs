@@ -174,7 +174,8 @@ fn main() {
 
     // EQ bin centers (pre-computed, 512 logarithmically-spaced frequencies 20Hz-16kHz)
     let eq_centers = EqBinCenters::new();
-    let mut linear_centers = LinearBinCenters::new(current_sample_rate);
+    let mut linear_centers = LinearBinCenters::new(current_sample_rate, current_sample_rate / 4.0);
+    let mut milkdrop_centers = LinearBinCenters::new(current_sample_rate, current_sample_rate / 2.0);
     // Per-frame state for smoothed EQ bins and global rolling max normalization
     let mut prev_eq_bins = [0.0f32; NUM_EQ_BINS];
     let mut eq_rolling_max: f32 = 0.0;
@@ -183,6 +184,11 @@ fn main() {
     let mut prev_linear_bins_r = [0.0f32; NUM_EQ_BINS];
     let mut linear_rolling_max_l: f32 = 0.0;
     let mut linear_rolling_max_r: f32 = 0.0;
+
+    let mut prev_milkdrop_bins_l = [0.0f32; NUM_EQ_BINS];
+    let mut prev_milkdrop_bins_r = [0.0f32; NUM_EQ_BINS];
+    let mut milkdrop_rolling_max_l: f32 = 0.0;
+    let mut milkdrop_rolling_max_r: f32 = 0.0;
 
     // Auto-detect terminal size at startup
     let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((120, 40));
@@ -736,7 +742,8 @@ fn main() {
                 if (sample_rate - current_sample_rate).abs() > 1.0 {
                     current_sample_rate = sample_rate;
                     band_config = bands::default_band_config(FFT_SIZE, sample_rate);
-                    linear_centers = LinearBinCenters::new(sample_rate);
+                    linear_centers = LinearBinCenters::new(sample_rate, sample_rate / 4.0);
+                    milkdrop_centers = LinearBinCenters::new(sample_rate, sample_rate / 2.0);
                 }
 
                 // Read samples from the dedicated FFT snapshot buffer (updated by
@@ -856,6 +863,7 @@ fn main() {
                     &mut linear_rolling_max_l,
                     0.9995,
                     cli.gain,
+                    true,
                 );
                 let right_linear_bins = linear_centers.process(
                     &right_spectrum,
@@ -865,6 +873,29 @@ fn main() {
                     &mut linear_rolling_max_r,
                     0.9995,
                     cli.gain,
+                    true,
+                );
+
+                // Map raw FFT spectrum to 512 linear EQ-style bins for MilkDrop (no dB scaling)
+                let left_milkdrop_bins = milkdrop_centers.process(
+                    &left_spectrum,
+                    sample_rate,
+                    &mut prev_milkdrop_bins_l,
+                    0.35,
+                    &mut milkdrop_rolling_max_l,
+                    0.9995,
+                    cli.gain,
+                    false,
+                );
+                let right_milkdrop_bins = milkdrop_centers.process(
+                    &right_spectrum,
+                    sample_rate,
+                    &mut prev_milkdrop_bins_r,
+                    0.35,
+                    &mut milkdrop_rolling_max_r,
+                    0.9995,
+                    cli.gain,
+                    false,
                 );
 
                 let now = std::time::SystemTime::now()
@@ -882,6 +913,7 @@ fn main() {
                 let mut features = AudioFeatures::from_band_energy(&bands_energy)
                     .with_bins(bins)
                     .with_linear_bins(left_linear_bins, right_linear_bins)
+                    .with_milkdrop_bins(left_milkdrop_bins, right_milkdrop_bins)
                     .with_waveforms(waveform, left_waveform, right_waveform)
                     .with_i_audio_level(rms_l, rms_r)
                     .with_i_date(i_date);

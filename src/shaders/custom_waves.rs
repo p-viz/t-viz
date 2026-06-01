@@ -97,7 +97,7 @@ pub fn evaluate_waves(
             let sample_val = i as f64 / (samples.max(2) - 1) as f64;
             let audio_idx = ((sample_val * 511.0).round() as usize).clamp(0, 511);
             let raw_audio = if b_spectrum {
-                features.bins[audio_idx] as f64
+                ((features.milkdrop_bins_l[audio_idx] + features.milkdrop_bins_r[audio_idx]) * 0.5) as f64
             } else {
                 features.waveform[audio_idx] as f64
             };
@@ -106,7 +106,7 @@ pub fn evaluate_waves(
 
             let audio_idx2 = (audio_idx + sep).min(511);
             let raw_audio2 = if b_spectrum {
-                features.bins[audio_idx2] as f64
+                ((features.milkdrop_bins_l[audio_idx2] + features.milkdrop_bins_r[audio_idx2]) * 0.5) as f64
             } else {
                 features.waveform[audio_idx2] as f64
             };

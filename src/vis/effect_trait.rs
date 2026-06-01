@@ -50,6 +50,11 @@ pub trait VisualEffect: Send {
         false
     }
 
+    /// Query whether this effect is a MilkDrop effect. Default false.
+    fn is_milkdrop(&self) -> bool {
+        false
+    }
+
     /// Return the render graph of this effect. Default None.
     fn render_graph(&self) -> Option<&crate::renderer::RenderGraph> {
         None

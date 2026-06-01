@@ -471,11 +471,11 @@ mod tests {
 
         assert!(!vertices.is_empty());
         let first_x = vertices[0].position[0];
-        // x is initialized to sample_val = 0.0.
+        // x is initialized to w_x = 0.5 (since bSpectrum is false).
         // value1 = waveform_l[0] * scaling = 0.8 * 0.5 = 0.4.
-        // x = x + value1 = 0.0 + 0.4 = 0.4.
-        // position[0] = px * 2.0 - 1.0 = 0.4 * 2.0 - 1.0 = -0.2.
-        assert!((first_x - (-0.2)).abs() < 1e-6);
+        // x = x + value1 = 0.5 + 0.4 = 0.9.
+        // position[0] = px * 2.0 - 1.0 = 0.9 * 2.0 - 1.0 = 0.8.
+        assert!((first_x - 0.8).abs() < 1e-6);
 
         assert!((vertices[0].color[0] - 0.1).abs() < 1e-6);
         assert!((vertices[0].color[1] - 0.2).abs() < 1e-6);

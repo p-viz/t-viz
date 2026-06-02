@@ -6,7 +6,7 @@ wave: 3
 depends_on: [14-01, 14-03]
 files_modified:
   - src/shaders/milkdrop.rs
-  - src/shaders/milkdrop_pipelines.rs
+  - src/shaders/milkdrop_template.wgsl.in
   - src/shaders/warp_mesh.rs
   - src/vis/dynamic_effect.rs
   - src/renderer/gpu.rs

@@ -1,0 +1,121 @@
+# Phase 14: milkdrop-compliance - Research
+
+**Gathered:** 2026-06-02
+**Confidence:** HIGH
+**Source:** gsd-phase-researcher (evalexpr 8.0 API verified via Context7, wgpu 22 + naga 22 patterns verified against existing `src/shaders/transpile.rs`)
+
+## Key Findings
+
+### D-04 AST walker is the critical-path sub-task
+
+The current `loop()` and `while()` implementations in `src/shaders/math_context.rs:139-168` are no-op stubs that return the body once. evalexpr 8.0's `Function::new` callback cannot re-enter the parent AST body — it receives `Vec<Value>` arguments and returns a single `Value`, with no way to ask the engine to re-evaluate an AST node against a mutable context. The only viable approach is a manual `Node::Function` walker: at the top of `MathEngine::eval_node` (or wrapped around `eval_with_context_mut`), detect `Node::Function { identifier: "loop" | "while", arguments }`, evaluate the first argument to a count/condition, then re-evaluate the body node against the *same* `HashMapContext` up to N times, mutating the context in place so writes persist across iterations.
+
+This sub-task unblocks 12+ R-series presets. Per D-04, the iteration cap is **32**, with fallback to single-iteration behavior (current state) + `tracing::warn!` log entry when exceeded. Truncate-to-32 was explicitly rejected in the discussion — fallback preserves the preset's visual effect with the limitation logged for diagnosis.
+
+### D-03 q1..q32 writeback is a "delete code" task
+
+`src/shaders/milkdrop.rs:819-826` already does `float q1 = q1_uni;` (read) at function entry, and `:997-1005` does the inverse writeback (`q1_uni = q1;`). D-03's job is to **remove the writeback** and route everything through the existing `var<uniform> q_vars` (binding 25 in `milkdrop_template.wgsl.in:10-16`) so the per_frame CPU AST and the WGSL shader share one source of truth.
+
+Two regexes suffice (the `q_vars` field types are all `f32`, so no type coercion issues):
+- Write: `q(\d+)\s*=` → `q_vars.q$1 =` (inside the warp shader)
+- Read: `q(\d+)` (read) → `q_vars.q$1` (read) (inside the warp shader)
+
+This eliminates the `q_uni` indirection layer entirely. Must be applied at transpile time (before Naga sees the GLSL), not at runtime. New `LazyLock<Regex>` statics follow the v0.8 pattern from `milkdrop_rewriter.rs`.
+
+### D-02 per_pixel requires a new render pass, not a new buffer
+
+Current implementation in `src/shaders/warp_mesh.rs:9-89` evaluates `per_vertex` AST on a CPU 32×24 grid and uploads to the vertex buffer — per_pixel writes (`dx`, `dy`, `cx`, `cy`, `sx`, `sy`, `warp`, `zoom`, `rot`) currently never reach a fragment stage. D-02 needs a fullscreen fragment pass that runs the `per_pixel` AST per-pixel and then influences the warp stage.
+
+**Pipeline placement:** R-series presets (e.g. MilkDrop2077.0009) show `per_pixel` writes that influence `warp` in the same frame. The fragment-shader evaluation of `per_pixel` must produce values that the warp stage can read. Two viable positions:
+1. **per_pixel runs first** (before warp): uploads results to a small uniform/storage buffer the warp shader reads. CPU per_vertex still runs on the 32×24 grid (no change).
+2. **per_pixel runs as a fragment stage inside the warp pipeline** (per-fragment block in the warp fullscreen quad): writes to `dx`/`dy`/etc. are then immediately applied to the warp displacement in the same fragment invocation.
+
+**Open question for planner:** Position 2 is more aligned with project-m semantics (single pass, immediate write/read) but requires the warp shader to be a fullscreen quad, not a vertex-displaced mesh. Position 1 keeps the mesh-based warp unchanged and adds a separate pre-pass — simpler but doubles the render cost per frame.
+
+D-02 decision from CONTEXT.md says "true per-pixel fragment-shader pass" — that maps to position 2. The mesh-based warp is replaced by a fullscreen quad warp that reads pre-computed per_vertex (CPU) OR per_pixel (GPU) writes to the same q_vars uniform. Since per_pixel writes must influence the warp, and the warp is now fullscreen, the cleanest path is: **CPU per_vertex runs first → uploads to uniforms → GPU per_pixel runs as a fullscreen quad → reads/writes q_vars uniforms → warp fragment runs and reads the same uniforms**.
+
+### D-04 (sampler_worms alias) is low-risk
+
+Only 3 of 17 shipped presets use `sampler sampler_worms;` (MilkDrop2077.0003:684, MilkDrop2077.0008:69, MilkDrop2077.0009:680). The project-m precedent is to alias `sampler_worms` → `sampler_noise_lq` in the GLSL preamble (`src/shaders/milkdrop.rs:484-571` where the preamble is built). Local `sampler sampler_worms;` declarations are line-scoped and can be stripped via a single regex (`sampler\s+sampler_worms\s*;` → empty) before the preamble is generated. Naga's strict GLSL→WGSL will reject the unknown sampler name without this alias.
+
+### D-05 GLSL helper overloads follow the established regex pipeline
+
+8 of 17 presets use `per_pixel_*`. The warp/composite GLSL generated by `transpile.rs` already runs through a regex-rewrite pipeline (see `amod_swizzle` / `sampler2d_parameters` rewrites at lines 227-300). Adding `max(vec2, scalar)`, `min(vec2, scalar)`, and similar overloads follows the established pattern: inject `#define max(a,b) ...` style macros into the GLSL preamble before Naga sees it.
+
+D-05's "dev-mode only" surfacing is **not new infrastructure**: the hot-reload error pipeline at `effect_registry.rs:272-273` and `gpu.rs:401-402/475-476/545-546` already feeds `s.last_hot_reload_error` (120 frames) to the info bar at `info_bar.rs:34`. D-05's only structural change is a gating flag in `main.rs` that controls whether non-hot-reload preset failures also surface in the info bar (per D-05: "when `--dev-mode` is active, surface a one-line status in the info bar").
+
+## Standard Stack Verification
+
+| Dependency | Version | Status | Notes |
+|---|---|---|---|
+| `evalexpr` | 8.0 | Verified | `Node::Function { identifier, arguments }`, `iter_function_identifiers`, `eval_with_context_mut` confirmed via Context7 |
+| `wgpu` | 22 (pinned) | Verified | Fullscreen quad pipeline pattern already used in `transpile.rs` and `dynamic_effect.rs` |
+| `naga` | 22 | Verified | `glsl-in` + `wgsl-out` features active; preamble injection point stable |
+| `regex` | 1 | Verified | All static regexes use `LazyLock<Regex>` pattern from v0.8 |
+| `notify` | 8 | Verified | Hot-reload pipeline already triggers re-transpilation on shader file change |
+
+## Architecture Notes
+
+- **Multi-pass pipeline order:** D-02's per_pixel fragment pass slots between Geometry and Warp, OR as a fragment stage inside the Warp fullscreen quad. CPU per_frame (which writes q_vars via the AST walker) runs first, then per_pixel (also a fragment stage), then warp (fullscreen quad reading the same q_vars uniforms).
+- **AST storage:** `MathEngine` already stores `per_frame_ast`, `per_vertex_ast`, `custom_wave_per_frame_ast`, `custom_shape_per_frame_ast` (lines 24-28). The AST walker for `loop()`/`while()` operates on these existing nodes; no new parse path needed.
+- **Hot-reload integration:** Any new transpilation step (D-03 q-var refactor, D-05 max overload) must be invoked on hot-reload too. The existing `HotReloadHandler` flow covers this if new transpilation functions are called from the same entry point that initial load uses.
+- **Test strategy:** The 17 shipped presets + R-series smoke corpus provide built-in regression coverage. Each sub-task's acceptance test: the corresponding 17-preset smoke test passes + 1-2 R-series presets render without fallback.
+
+## Pitfalls
+
+| Pitfall | Mitigation |
+|---|---|
+| evalexpr 8.0 callback cannot re-enter AST body | Use `Node::Function` pattern match in a custom walker before calling `eval_with_context_mut` |
+| Naga GLSL→WGSL strict on unknown samplers | Strip `sampler sampler_worms;` declarations + add alias in preamble |
+| q_vars write/read sync between CPU per_frame and GPU per_pixel | per_frame runs first; q_vars uploaded to GPU uniform buffer before per_pixel fragment pass |
+| 32-iteration cap exceeded by R-series | Warn + single-iter fallback (D-04 explicit choice — truncate rejected) |
+| New render pass doubles GPU cost per frame | Accept the cost (D-02 explicit — "true per-pixel fragment-shader pass") |
+| Regex on warp shader must not match `q_vars` itself | Anchor: negative lookbehind for `q_vars\.` before the `q(\d+)` read pattern |
+| max/min overloads may shadow built-in `max`/`min` in some Naga versions | Test with the 17-preset corpus; if conflict, use fully-qualified GLSL builtins in the macro body |
+
+## Recommended Plan Order
+
+In dependency order (per the researcher's analysis):
+
+1. **D-04 AST walker** — unblocks everything else; evalexpr 8.0 has the `Node::Function { identifier, arguments }` shape to match on
+2. **D-04 sampler_worms alias** — independent, can be parallel with #1
+3. **D-03 q1..q32 writeback removal** — depends on D-04 walker for consistent AST traversal
+4. **D-02 per_pixel fragment pass** — depends on D-04 walker for per_pixel AST evaluation on GPU-friendly inputs
+5. **D-05 GLSL helper overloads + dev-mode gating** — independent, can be last
+
+The 17-preset shipped corpus plus the R-series smoke corpus provides built-in regression coverage for every sub-task.
+
+## Open Questions for Planner
+
+1. **D-02 pipeline placement:** Should the per_pixel fragment pass run before warp (CPU per_vertex reads use the same writes) or as a fragment stage inside the warp (per_pixel writes immediately feed warp displacement)? D-02 says "true per-pixel fragment-shader pass" — lean toward in-warp-fragment for project-m fidelity, but the planner should verify against the simplest implementation that meets the 17-preset + R-series smoke test.
+2. **D-04 fallback behavior on cap exceeded:** Per D-04, fall back to single-iteration + warn. Should the preset still attempt to render (with possibly broken visuals) or skip with a one-line status? D-05 covers dev-mode surfacing; the fallback render is probably preferable for visual continuity.
+3. **D-03 q_vars write/read sync timing:** If per_frame (CPU) writes q1 and per_pixel (GPU fragment) reads q1, the GPU read sees the value uploaded at frame start (per the existing `dynamic_effect.rs:793-797` upload). Is this the intended semantics, or does per_pixel need a CPU read-then-re-upload at per_pixel time? Per project-m: per_frame writes are visible to per_pixel reads in the same frame via the uniform buffer.
+
+## File Paths Referenced (canonical)
+
+- `src/shaders/math_context.rs:139-168` — `loop()` and `while()` functions (D-04 walker site)
+- `src/shaders/math_engine.rs:24-28` — `MathEngine` AST storage
+- `src/shaders/math_engine.rs:369` — `run_per_frame` main entry
+- `src/shaders/equation_parser.rs:123` — `parse_equations` (D-04 foundation)
+- `src/shaders/milkdrop_rewriter.rs` — `rewrite_buffer_expressions` (D-03 pattern)
+- `src/shaders/milkdrop_template.wgsl.in:10-16` — `MilkDropUniforms` struct with q1..q32, binding 25
+- `src/shaders/milkdrop.rs:296-304` — preset parser routing per_vertex/per_pixel
+- `src/shaders/milkdrop.rs:484-571` — GLSL preamble construction (D-04 sampler_worms strip site)
+- `src/shaders/milkdrop.rs:819-826, 997-1005` — q_uni read/writeback (D-03 deletion targets)
+- `src/shaders/warp_mesh.rs:9-89` — current per_vertex CPU grid eval (D-02 replacement)
+- `src/shaders/transpile.rs:227-300` — existing regex rewrites (D-05 pattern)
+- `src/vis/dynamic_effect.rs:787-797` — per_frame pipeline + q1..q32 upload
+- `src/vis/dynamic_effect.rs:261` — MilkDrop uniform buffer init
+- `src/renderer/gpu.rs:264-268` — cascading fallback chain (D-05 preserves)
+- `src/renderer/gpu.rs:401-402/475-476/545-546` — hot-reload error pipeline
+- `src/vis/effect_registry.rs:272-273` — hot-reload error capture
+- `src/transport/info_bar.rs:34` — `s.last_hot_reload_error` info bar path
+- `presets/milk/MilkDrop2077.0003.milk:684` — sampler_worms reference
+- `presets/milk/MilkDrop2077.0008.milk:69` — sampler_worms reference
+- `presets/milk/MilkDrop2077.0009.milk:680` — sampler_worms reference
+
+---
+
+*Phase: 14-milkdrop-compliance*
+*Research gathered: 2026-06-02 via gsd-phase-researcher*
+*Confidence: HIGH — all 5 sub-tasks mapped to specific line sites, evalexpr 8.0 API verified, wgpu/naga patterns verified*

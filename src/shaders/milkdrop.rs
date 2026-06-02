@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::LazyLock;
 use regex::Regex;
 
-use super::transpile::{glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga, inject_glsl_helpers, rewrite_reducible_overloads};
+use super::transpile::{glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga};
 
 // ── Static regexes (compiled once per process lifetime) ──
 
@@ -739,6 +739,158 @@ pub const MILKDROP_WGSL_MAPPING: &str = r#"
 // | GetBlur1(uv)           | textureSample(mainTex, mainSamp, uv).rgb         | Function inlined by Naga     |
 // | rot_s1_1               | uniform rot_s1_1: vec4;                          | Declared in uniform block    |
 "#;
+
+// ── D-05: GLSL helper overloads for mixed-type max/min ──
+//
+// These are MilkDrop-specific — Naga's GLSL frontend doesn't support
+// max(vec2, float), max(int, float), etc. We provide named function
+// overloads (not #define macros) to avoid shadowing built-in max/min
+// that existing presets rely on for same-type calls.
+
+static RE_INT_LITERAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[+-]?\d+$").expect("RE_INT_LITERAL: basic integer pattern")
+});
+
+/// Check if the TOP-LEVEL expression is a vecN constructor call.
+fn top_level_is_vec_constructor(expr: &str, prefix: &str) -> bool {
+    let trimmed = expr.trim();
+    if !trimmed.starts_with(prefix) || trimmed.len() <= prefix.len() {
+        return false;
+    }
+    trimmed[prefix.len()..].trim_start().starts_with('(')
+}
+
+fn is_vec2_type(expr: &str) -> bool { top_level_is_vec_constructor(expr, "vec2") }
+fn is_vec3_type(expr: &str) -> bool { top_level_is_vec_constructor(expr, "vec3") }
+fn is_vec4_type(expr: &str) -> bool { top_level_is_vec_constructor(expr, "vec4") }
+
+fn is_int_type(expr: &str) -> bool {
+    let trimmed = expr.trim();
+    RE_INT_LITERAL.is_match(trimmed) || top_level_is_vec_constructor(trimmed, "int")
+}
+
+fn is_float_simple(expr: &str) -> bool {
+    let trimmed = expr.trim();
+    !is_vec2_type(trimmed) && !is_vec3_type(trimmed) && !is_vec4_type(trimmed) && !is_int_type(trimmed)
+}
+
+/// Given the contents of a max(...) or min(...) call, determine if it
+/// needs rewriting and return the replacement suffix.
+fn rewrite_mixed_max_min_call_args(args_str: &str, is_max: bool) -> Option<String> {
+    let args_str = args_str.trim();
+    let mut depth = 0i32;
+    let mut comma_pos = None;
+    for (i, ch) in args_str.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => { comma_pos = Some(i); break; }
+            _ => {}
+        }
+    }
+    let comma_pos = comma_pos?;
+    let first = args_str[..comma_pos].trim();
+    let second = args_str[comma_pos + 1..].trim();
+    let prefix = if is_max { "_tviz_max" } else { "_tviz_min" };
+
+    if is_vec2_type(first) && is_float_simple(second) {
+        return Some(format!("{0}_vec2_f({1}, {2})", prefix, first, second));
+    }
+    if is_float_simple(first) && is_vec2_type(second) {
+        return Some(format!("{0}_f_vec2({1}, {2})", prefix, first, second));
+    }
+    if is_vec3_type(first) && is_float_simple(second) {
+        return Some(format!("{0}_vec3_f({1}, {2})", prefix, first, second));
+    }
+    if is_float_simple(first) && is_vec3_type(second) {
+        return Some(format!("{0}_f_vec3({1}, {2})", prefix, first, second));
+    }
+    if is_vec4_type(first) && is_float_simple(second) {
+        return Some(format!("{0}_vec4_f({1}, {2})", prefix, first, second));
+    }
+    if is_float_simple(first) && is_vec4_type(second) {
+        return Some(format!("{0}_f_vec4({1}, {2})", prefix, first, second));
+    }
+    if is_int_type(first) && is_float_simple(second) {
+        return Some(format!("{0}_if({1}, {2})", prefix, first, second));
+    }
+    if is_float_simple(first) && is_int_type(second) {
+        return Some(format!("{0}_fi({1}, {2})", prefix, first, second));
+    }
+    None
+}
+
+pub fn inject_glsl_helpers(preamble: &mut String) {
+    preamble.push_str("// D-05: GLSL helper overloads for mixed-type max/min\n");
+    preamble.push_str("vec2 _tviz_max_vec2_f(vec2 a, float b) { return vec2(max(a.x, b), max(a.y, b)); }\n");
+    preamble.push_str("vec2 _tviz_max_f_vec2(float a, vec2 b) { return vec2(max(a, b.x), max(a, b.y)); }\n");
+    preamble.push_str("vec2 _tviz_min_vec2_f(vec2 a, float b) { return vec2(min(a.x, b), min(a.y, b)); }\n");
+    preamble.push_str("vec2 _tviz_min_f_vec2(float a, vec2 b) { return vec2(min(a, b.x), min(a, b.y)); }\n");
+    preamble.push_str("vec3 _tviz_max_vec3_f(vec3 a, float b) { return vec3(max(a.x, b), max(a.y, b), max(a.z, b)); }\n");
+    preamble.push_str("vec3 _tviz_max_f_vec3(float a, vec3 b) { return vec3(max(a, b.x), max(a, b.y), max(a, b.z)); }\n");
+    preamble.push_str("vec3 _tviz_min_vec3_f(vec3 a, float b) { return vec3(min(a.x, b), min(a.y, b), min(a.z, b)); }\n");
+    preamble.push_str("vec3 _tviz_min_f_vec3(float a, vec3 b) { return vec3(min(a, b.x), min(a, b.y), min(a, b.z)); }\n");
+    preamble.push_str("vec4 _tviz_max_vec4_f(vec4 a, float b) { return vec4(max(a.x, b), max(a.y, b), max(a.z, b), max(a.w, b)); }\n");
+    preamble.push_str("vec4 _tviz_max_f_vec4(float a, vec4 b) { return vec4(max(a, b.x), max(a, b.y), max(a, b.z), max(a, b.w)); }\n");
+    preamble.push_str("vec4 _tviz_min_vec4_f(vec4 a, float b) { return vec4(min(a.x, b), min(a.y, b), min(a.z, b), min(a.w, b)); }\n");
+    preamble.push_str("vec4 _tviz_min_f_vec4(float a, vec4 b) { return vec4(min(a, b.x), min(a, b.y), min(a, b.z), min(a, b.w)); }\n");
+    preamble.push_str("float _tviz_max_if(int a, float b) { return max(float(a), b); }\n");
+    preamble.push_str("float _tviz_max_fi(float a, int b) { return max(a, float(b)); }\n");
+    preamble.push_str("float _tviz_min_if(int a, float b) { return min(float(a), b); }\n");
+    preamble.push_str("float _tviz_min_fi(float a, int b) { return min(a, float(b)); }\n\n");
+}
+
+pub fn rewrite_reducible_overloads(glsl: &str) -> String {
+    let mut result = String::new();
+    let chars: Vec<char> = glsl.chars().collect();
+    let mut idx = 0;
+
+    while idx < chars.len() {
+        let is_max = if idx + 3 < chars.len()
+            && chars[idx..idx+3].iter().collect::<String>() == "max"
+            && (idx == 0 || !chars[idx-1].is_alphanumeric() && chars[idx-1] != '_')
+        {
+            Some(true)
+        } else if idx + 3 < chars.len()
+            && chars[idx..idx+3].iter().collect::<String>() == "min"
+            && (idx == 0 || !chars[idx-1].is_alphanumeric() && chars[idx-1] != '_')
+        {
+            Some(false)
+        } else {
+            None
+        };
+
+        if let Some(is_max) = is_max {
+            let keyword_end = idx + 3;
+            let mut scan = keyword_end;
+            while scan < chars.len() && chars[scan].is_whitespace() { scan += 1; }
+            if scan < chars.len() && chars[scan] == '(' {
+                let start_args = scan + 1;
+                let mut end_args = start_args;
+                let mut paren_count = 1i32;
+                while end_args < chars.len() {
+                    match chars[end_args] {
+                        '(' => paren_count += 1,
+                        ')' => { paren_count -= 1; if paren_count == 0 { break; } }
+                        _ => {}
+                    }
+                    end_args += 1;
+                }
+                if paren_count == 0 {
+                    let args_str: String = chars[start_args..end_args].iter().collect();
+                    if let Some(replacement) = rewrite_mixed_max_min_call_args(&args_str, is_max) {
+                        result.push_str(&replacement);
+                        idx = end_args + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        result.push(chars[idx]);
+        idx += 1;
+    }
+    result
+}
 
 pub fn generate_milkdrop_injection(glsl: &str, tex_wrap: bool) -> String {
     let stripped = RE_VERSION.replace_all(glsl, "").to_string();
@@ -1485,5 +1637,115 @@ void main() {
             }
         }
         assert!(compiled_count > 0, "Should have compiled at least one MilkDrop preset");
+    }
+
+    // ── D-05: GLSL helper overload tests ──
+
+    #[test]
+    fn test_inject_glsl_helpers_adds_functions() {
+        let mut preamble = String::new();
+        inject_glsl_helpers(&mut preamble);
+        assert!(preamble.contains("_tviz_max_vec2_f"));
+        assert!(preamble.contains("_tviz_min_vec2_f"));
+        assert!(preamble.contains("_tviz_max_vec3_f"));
+        assert!(preamble.contains("_tviz_min_vec3_f"));
+        assert!(preamble.contains("_tviz_max_vec4_f"));
+        assert!(preamble.contains("_tviz_min_vec4_f"));
+        assert!(preamble.contains("_tviz_max_if"));
+        assert!(preamble.contains("_tviz_min_if"));
+        assert!(preamble.contains("_tviz_max_fi"));
+        assert!(preamble.contains("_tviz_min_fi"));
+    }
+
+    #[test]
+    fn test_rewrite_max_vec2_float() {
+        let input = "void main() { vec2 a = max(vec2(0.5, 0.3), 0.2); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, "void main() { vec2 a = _tviz_max_vec2_f(vec2(0.5, 0.3), 0.2); }");
+    }
+
+    #[test]
+    fn test_rewrite_max_float_vec2() {
+        let input = "void main() { vec2 a = max(0.5, vec2(b)); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, "void main() { vec2 a = _tviz_max_f_vec2(0.5, vec2(b)); }");
+    }
+
+    #[test]
+    fn test_rewrite_min_vec2_float() {
+        let input = "void main() { vec2 a = min(vec2(0.5, 0.3), 0.2); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, "void main() { vec2 a = _tviz_min_vec2_f(vec2(0.5, 0.3), 0.2); }");
+    }
+
+    #[test]
+    fn test_rewrite_min_float_vec2() {
+        let input = "void main() { vec2 a = min(0.5, vec2(b)); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, "void main() { vec2 a = _tviz_min_f_vec2(0.5, vec2(b)); }");
+    }
+
+    #[test]
+    fn test_rewrite_max_vec3_float() {
+        let input = "void main() { vec3 a = max(vec3(0.5), 0.2); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, "void main() { vec3 a = _tviz_max_vec3_f(vec3(0.5), 0.2); }");
+    }
+
+    #[test]
+    fn test_rewrite_max_float_vec3() {
+        let input = "void main() { vec3 a = max(0.5, vec3(b)); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, "void main() { vec3 a = _tviz_max_f_vec3(0.5, vec3(b)); }");
+    }
+
+    #[test]
+    fn test_rewrite_max_int_float() {
+        let input = "void main() { float a = max(0, b); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, "void main() { float a = _tviz_max_if(0, b); }");
+    }
+
+    #[test]
+    fn test_rewrite_max_float_int() {
+        let input = "void main() { float a = max(b, 0); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, "void main() { float a = _tviz_max_fi(b, 0); }");
+    }
+
+    #[test]
+    fn test_rewrite_noop_float_float() {
+        let input = "void main() { float a = max(b, c); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, input);
+    }
+
+    #[test]
+    fn test_rewrite_noop_vec2_vec2() {
+        let input = "void main() { vec2 a = max(vec2(0.5), vec2(0.3)); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, input);
+    }
+
+    #[test]
+    fn test_rewrite_nested_in_expression() {
+        let input = "void main() { float a = zoom - max(0, (mid_att - 1.2)) * cos(time); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, "void main() { float a = zoom - _tviz_max_if(0, (mid_att - 1.2)) * cos(time); }");
+    }
+
+    #[test]
+    fn test_rewrite_preset_0008_per_pixel() {
+        let input = "zoom = zoom - max(0,(mid_att-1.2))*cos(time*1.4+rad*9);";
+        let result = rewrite_reducible_overloads(input);
+        assert!(result.contains("_tviz_max_if(0,"));
+        assert!(result.contains("(mid_att-1.2)"));
+    }
+
+    #[test]
+    fn test_rewrite_does_not_touch_tviz_helpers() {
+        let input = "void main() { vec2 a = _tviz_max_vec2_f(b, 0.5); }";
+        let result = rewrite_reducible_overloads(input);
+        assert_eq!(result, input);
     }
 }

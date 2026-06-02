@@ -13,7 +13,7 @@ struct MilkDropUniforms {
     q17: f32, q18: f32, q19: f32, q20: f32, q21: f32, q22: f32, q23: f32, q24: f32,
     q25: f32, q26: f32, q27: f32, q28: f32, q29: f32, q30: f32, q31: f32, q32: f32,
 };
-@group(0) @binding(25) var<uniform> q_vars: MilkDropUniforms;
+@group(0) @binding(25) var<storage, read_write> q_vars: MilkDropUniforms;
 
 @group(0) @binding(3) var feedback_texture: texture_2d<f32>;
 @group(0) @binding(24) var feedback_sampler: sampler;

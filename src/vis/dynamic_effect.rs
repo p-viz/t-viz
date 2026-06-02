@@ -245,25 +245,29 @@ impl VisualEffect for DynamicEffect {
             count: None,
         });
 
-        // MilkDrop uniforms at binding 25
+        // MilkDrop q1..q32 storage at binding 25
+        // D-03 q-var refactor: declared as a read_write storage buffer
+        // (WGSL `var<storage, read_write>`) so the warp shader can assign
+        // to `q_vars.qN` directly. A uniform buffer would be read-only
+        // and naga would reject `q_vars.q1 = expr` with InvalidStorePointer.
         if self.math_engine.is_some() {
             layout_entries.push(wgpu::BindGroupLayoutEntry {
                 binding: 25,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
                     has_dynamic_offset: false,
                     min_binding_size: wgpu::BufferSize::new(128), // 32 floats = 128 bytes
                 },
                 count: None,
             });
 
-            // Initialize MilkDrop uniform buffer (q1..q32)
+            // Initialize MilkDrop q1..q32 storage buffer
             let q_data = [0.0f32; 32];
             self.milkdrop_uniform_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(&format!("{} MilkDrop Uniforms", self.name)),
+                label: Some(&format!("{} MilkDrop QVars Storage", self.name)),
                 contents: bytemuck::cast_slice(&q_data),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             }));
 
             // Allocate vertex buffer for 32x24 mesh grid (4608 vertices * 16 bytes = 73,728 bytes)
@@ -790,7 +794,10 @@ impl VisualEffect for DynamicEffect {
             self.decay_factor = engine.get_param_float("fdecay", 0.98) as f32;
             self.milkdrop_decay_factor.store(self.decay_factor.to_bits(), std::sync::atomic::Ordering::Relaxed);
 
-            // Upload q1..q32 to GPU uniform buffer
+            // Upload q1..q32 to GPU storage buffer (single write_buffer call
+            // for the whole 32-float MilkDropUniforms struct — D-03 q-var refactor
+            // eliminates the 32 individual per-var writes that the old uniform
+            // buffer path needed)
             let q_vals = engine.get_q_values();
             if let Some(ref buf) = self.milkdrop_uniform_buffer {
                 queue.write_buffer(buf, 0, bytemuck::cast_slice(&q_vals));

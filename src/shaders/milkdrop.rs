@@ -480,15 +480,22 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("#define treb_att treble_att\n");
     preamble.push_str("#define vol_att total_energy_att\n\n");
 
-    // MilkDropUniforms (binding = 25)
-    preamble.push_str("layout(binding = 25) uniform MilkDropUniforms {\n");
+    // MilkDropUniforms (binding = 25) — instance name `q_vars` so the GLSL
+    // user code (post-rewriter) reads/writes fields as `q_vars.q1`..`q_vars.q32`.
+    // This is the D-03 q-var refactor: the CPU math engine's q1..q32 state
+    // and the GPU shader's q1..q32 storage share one source of truth via this
+    // storage buffer (WGSL `var<storage, read_write>`). naga transpiles
+    // GLSL `buffer` → WGSL `var<storage, read_write>` and GLSL `uniform` →
+    // WGSL `var<uniform>` (read-only — which is why we MUST use `buffer` so
+    // the user shader can assign to `q_vars.qN`).
+    preamble.push_str("layout(binding = 25) buffer MilkDropUniforms {\n");
     
     // q1 to q32
     for i in 1..=32 {
-        preamble.push_str(&format!("    float q{}_uni;\n", i));
+        preamble.push_str(&format!("    float q{};\n", i));
     }
     
-    preamble.push_str("};\n\n");
+    preamble.push_str("} q_vars;\n\n");
 
     // Other per-frame MilkDrop uniforms defined as constants/macros
     preamble.push_str("#define progress 0.0\n");
@@ -529,15 +536,16 @@ pub fn generate_milkdrop_preamble() -> String {
         }
     }
 
-    // Grouped Q blocks (macros)
-    preamble.push_str("#define _qa vec4(q1, q2, q3, q4)\n");
-    preamble.push_str("#define _qb vec4(q5, q6, q7, q8)\n");
-    preamble.push_str("#define _qc vec4(q9, q10, q11, q12)\n");
-    preamble.push_str("#define _qd vec4(q13, q14, q15, q16)\n");
-    preamble.push_str("#define _qe vec4(q17, q18, q19, q20)\n");
-    preamble.push_str("#define _qf vec4(q21, q22, q23, q24)\n");
-    preamble.push_str("#define _qg vec4(q25, q26, q27, q28)\n");
-    preamble.push_str("#define _qh vec4(q29, q30, q31, q32)\n\n");
+    // Grouped Q blocks (macros) — reference the named uniform block instance
+    // `q_vars` so the expanded code reads as `q_vars.qN` (D-03 q-var refactor).
+    preamble.push_str("#define _qa vec4(q_vars.q1, q_vars.q2, q_vars.q3, q_vars.q4)\n");
+    preamble.push_str("#define _qb vec4(q_vars.q5, q_vars.q6, q_vars.q7, q_vars.q8)\n");
+    preamble.push_str("#define _qc vec4(q_vars.q9, q_vars.q10, q_vars.q11, q_vars.q12)\n");
+    preamble.push_str("#define _qd vec4(q_vars.q13, q_vars.q14, q_vars.q15, q_vars.q16)\n");
+    preamble.push_str("#define _qe vec4(q_vars.q17, q_vars.q18, q_vars.q19, q_vars.q20)\n");
+    preamble.push_str("#define _qf vec4(q_vars.q21, q_vars.q22, q_vars.q23, q_vars.q24)\n");
+    preamble.push_str("#define _qg vec4(q_vars.q25, q_vars.q26, q_vars.q27, q_vars.q28)\n");
+    preamble.push_str("#define _qh vec4(q_vars.q29, q_vars.q30, q_vars.q31, q_vars.q32)\n\n");
 
     // Layout bindings for main feedback texture and samplers
     preamble.push_str("layout(binding = 3) uniform texture2D feedback_texture;\n");
@@ -718,6 +726,14 @@ pub fn transpile_milkdrop(source: &str, tex_wrap: bool) -> Result<String, String
     // 4. Preprocess for Naga (run only on user source to protect the preamble)
     let preprocessed = preprocess_for_naga(&preprocessed);
 
+    // 4b. D-03 q-var refactor: rewrite q1..q32 references in the user shader
+    // to q_vars.q1..q_vars.q32 so they route through the named uniform block
+    // declared in the GLSL preamble (no stack-local copies). Applied BEFORE
+    // preamble injection so the rewriter only sees user code — the preamble's
+    // `q1`..`q32` field names and the `_qa`..`_qh` macro definitions are not
+    // touched (they are already in the form needed by GLSL, and Naga).
+    let preprocessed = super::milkdrop_rewriter::rewrite_q_vars_in_warp(&preprocessed);
+
     // 5. Inject MilkDrop preamble
     let injected = generate_milkdrop_injection(&preprocessed, tex_wrap);
 
@@ -820,19 +836,15 @@ pub fn translate_milkdrop_hlsl_to_glsl(
     if let Some(pos) = glsl.find("void main()") {
         let decls = glsl[..pos].trim().to_string();
         let mut body = glsl[pos + "void main()".len()..].to_string();
+        // D-03 q-var refactor: the `float q1 = q1_uni; ... float q32 = q32_uni;`
+        // read boilerplate is GONE. The warp shader accesses q-var state
+        // through the named uniform block `q_vars.q1`..`q_vars.q32` directly
+        // (via the q-var rewriter applied earlier in transpile_milkdrop).
         let mut local_initializers = "vec2 uv = uv_in;\nvec2 uv_orig = uv_orig_in;\nvec3 ret = vec3(0.0);\n\
             float aspectx = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.y / resolution.x) : 1.0;\n\
             float aspecty = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.x / resolution.y) : 1.0;\n\
             float rad = length((uv - vec2(0.5)) * vec2(aspectx, aspecty));\n\
-            float ang = atan((uv.y - 0.5) * aspecty, (uv.x - 0.5) * aspectx);\n\
-            float q1 = q1_uni; float q2 = q2_uni; float q3 = q3_uni; float q4 = q4_uni;\n\
-            float q5 = q5_uni; float q6 = q6_uni; float q7 = q7_uni; float q8 = q8_uni;\n\
-            float q9 = q9_uni; float q10 = q10_uni; float q11 = q11_uni; float q12 = q12_uni;\n\
-            float q13 = q13_uni; float q14 = q14_uni; float q15 = q15_uni; float q16 = q16_uni;\n\
-            float q17 = q17_uni; float q18 = q18_uni; float q19 = q19_uni; float q20 = q20_uni;\n\
-            float q21 = q21_uni; float q22 = q22_uni; float q23 = q23_uni; float q24 = q24_uni;\n\
-            float q25 = q25_uni; float q26 = q26_uni; float q27 = q27_uni; float q28 = q28_uni;\n\
-            float q29 = q29_uni; float q30 = q30_uni; float q31 = q31_uni; float q32 = q32_uni;\n".to_string();
+            float ang = atan((uv.y - 0.5) * aspecty, (uv.x - 0.5) * aspectx);\n".to_string();
         let mut global_funcs = String::new();
         let mut global_vars = String::new();
         if !decls.is_empty() {
@@ -1004,9 +1016,15 @@ mod tests {
 
     #[test]
     fn test_milkdrop_preamble_contains_q_vars() {
+        // D-03 q-var refactor: the preamble now declares a NAMED uniform block
+        // `q_vars` with field names `q1`..`q32` (no more `q1_uni`..`q32_uni`
+        // indirection). The user shader accesses fields as `q_vars.q1` etc.
+        // after the q-var rewriter runs.
         let preamble = generate_milkdrop_preamble();
-        assert!(preamble.contains("float q1_uni;"));
-        assert!(preamble.contains("float q32_uni;"));
+        assert!(preamble.contains("} q_vars;"), "preamble should declare named uniform block `q_vars`, got:\n{}", preamble);
+        assert!(preamble.contains("    float q1;\n"), "preamble should declare field `q1`, got:\n{}", preamble);
+        assert!(preamble.contains("    float q32;\n"), "preamble should declare field `q32`, got:\n{}", preamble);
+        assert!(!preamble.contains("q1_uni"), "preamble should no longer contain q1_uni (D-03 removed), got:\n{}", preamble);
     }
 
     #[test]

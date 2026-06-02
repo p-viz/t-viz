@@ -909,7 +909,9 @@ fn main() {
                     true,  // normalize
                 );
 
-                // Map raw FFT spectrum to 512 linear equalized bins for MilkDrop
+                // Map raw FFT spectrum to 512 linear equalized bins for MilkDrop.
+                // project-m (MilkdropFFT.cpp) applies the equalization curve directly
+                // to |spectrumData[i]| without any normalization, so we use gain=1.0 here.
                 let left_milkdrop_bins = linear_centers.process(
                     &left_spectrum,
                     sample_rate,
@@ -918,7 +920,7 @@ fn main() {
                     fft_decay,
                     &mut milkdrop_rolling_max_l,
                     0.9995,
-                    100.0 * cli.gain,
+                    cli.gain,
                     false, // use_db = false (MilkDrop uses linear scale)
                     10.0,  // clamp_val (un-normalized peaks allowed)
                     true,  // use_equalization
@@ -932,7 +934,7 @@ fn main() {
                     fft_decay,
                     &mut milkdrop_rolling_max_r,
                     0.9995,
-                    100.0 * cli.gain,
+                    cli.gain,
                     false, // use_db = false
                     10.0,  // clamp_val
                     true,  // use_equalization

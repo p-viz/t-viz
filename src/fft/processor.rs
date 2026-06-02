@@ -86,15 +86,11 @@ impl FFTProcessor {
             *s *= w;
         }
 
-        // Execute FFT
+        // Execute FFT — no normalization applied; project-m's MilkdropFFT reference
+        // (MilkdropFFT.cpp::TimeToFrequencyDomain) takes |spectrumData[i]| directly and
+        // multiplies by the equalization table. Dividing here would shrink the magnitudes
+        // and require downstream gain hacks that distort the bin distribution.
         fft.process(input_buffer, spectrum_buffer).expect("FFT processing failed");
-
-        // Normalize spectrum to ensure Parseval's theorem holds and bin values scale correctly
-        let norm_factor = (self.fft_size as f32).sqrt();
-        for val in spectrum_buffer.iter_mut() {
-            val.re /= norm_factor;
-            val.im /= norm_factor;
-        }
 
         // Return slice to pre-allocated spectrum buffer
         self.spectrum_buffer.as_ref().expect("Spectrum buffer not initialized").as_slice()

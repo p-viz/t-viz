@@ -630,7 +630,7 @@ mod tests {
     #[test]
     fn test_math_context_mod() {
         let empty_arr = [vec![], vec![], vec![], vec![]];
-        let mut initial = HashMap::new();
+        let initial = HashMap::new();
         let per_frame = vec![
             "q1 = mod(9.4, 2.1)".to_string(), // mod(9, 2) = 1
             "q2 = mod(8, 0)".to_string(),     // mod(8, 0) = 0

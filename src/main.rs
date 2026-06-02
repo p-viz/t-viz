@@ -289,6 +289,9 @@ fn main() {
         registry.register_builtin("Spectrogram", PresetSource::BuiltInSpectrogram);
     }
 
+    // D-05: Pass --dev-mode flag to effect registry for info bar surfacing
+    registry.set_dev_mode(cli.dev_mode);
+
     gpu_renderer.set_effect_registry(registry);
 
     // Load external presets from the preset path (metadata only)
@@ -1114,6 +1117,18 @@ fn main() {
                                     active_preset_name, preset_shuffle_str, preset_cycling
                                 )
                             };
+                            // D-05: Get preset skipped reason from registry for dev-mode info bar surfacing
+                            let preset_skipped_reason = if cli.dev_mode {
+                                let effects = gpu_renderer.get_effects_clone();
+                                let mut guard = effects.lock().unwrap();
+                                if let Some(ref mut registry) = *guard {
+                                    registry.take_preset_skipped_reason()
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
                             render_info_bar(
                                 &mut transport.grid,
                                 filename,
@@ -1133,6 +1148,7 @@ fn main() {
                                 state.skipped_presets_count,
                                 state.skipped_message_frames_remaining,
                                 hot_reload_error.as_deref(),
+                                preset_skipped_reason.as_deref(),
                             );
                             let _ = output::write_grid(
                                 &transport.grid,

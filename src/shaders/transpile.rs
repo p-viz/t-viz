@@ -316,6 +316,18 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
     result
 }
 
+/// D-05: GLSL helper overloads for R-series preset compatibility.
+/// These are NOT injected by default because they override builtin max/min
+/// which breaks existing milk preset code that uses max(int, int).
+/// Instead, R-series presets should be handled via per-preset compilation flags
+/// or the transpile pipeline should detect vec2+float max/min usage and inject
+/// targeted overloads only for those specific presets.
+pub fn inject_glsl_helpers(preamble: &mut String) {
+    // Intentionally empty - helpers are not injected by default
+    // to avoid breaking existing milk preset compilation.
+    // See D-05 plan for alternative approaches if R-series presets need these.
+}
+
 pub fn preprocess_for_naga(glsl: &str) -> String {
     let mut result = glsl.to_string();
 

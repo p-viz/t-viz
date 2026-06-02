@@ -32,6 +32,8 @@ pub fn render_info_bar(
     skipped_count: u32,
     skipped_message_frames: u32,
     hot_reload_error: Option<&str>,
+    // D-05: preset skip reason surfaced in dev-mode
+    preset_skipped_reason: Option<&str>,
 ) {
     let gh = grid.height();
     let gw = grid.width() as usize;
@@ -85,9 +87,12 @@ pub fn render_info_bar(
     let preset_section_width = gw.saturating_sub(100) / 100 * 35;
 
     // Determine preset section text: hot-reload error takes highest priority,
-    // then skipped message, then preset section
+    // then preset skipped reason (dev-mode), then skipped message, then preset section
     let preset_section_text = if let Some(err) = hot_reload_error {
         format!("[HOT-RELOAD ERROR] {}", err)
+    } else if let Some(reason) = preset_skipped_reason {
+        // D-05: Surface preset skip reason in dev-mode
+        format!("preset skipped: {}", reason)
     } else if skipped_count > 0 && skipped_message_frames > 0 {
         format!("{} incompatible presets, please see shader-errors.log", skipped_count)
     } else {

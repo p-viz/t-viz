@@ -1,0 +1,40 @@
+void main()  {vec2 uv = uv_in;
+vec2 uv_orig = uv_orig_in;
+vec3 ret = vec3(0.0);
+float aspectx = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.y / resolution.x) : 1.0;
+float aspecty = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.x / resolution.y) : 1.0;
+float rad = length((uv - vec2(0.5)) * vec2(aspectx, aspecty));
+float ang = atan((uv.y - 0.5) * aspecty, (uv.x - 0.5) * aspectx);
+
+// sampler sampler_worms;
+vec3 color, mus;
+float dx,dy;
+
+
+
+
+vec2 uv1 = (uv-.5) * aspect.xy;
+
+vec2 uv6 = uv1;
+float z = q10*24.0*length(((uv1.x)*(uv1.y)));
+vec2 d = normalize(uv1);
+vec2 rs = clamp(tan(z)*d,-2.0,2.0);
+uv += .01*lum(GetBlur1(uv))*vec2(0.0,1.0);
+uv -= rs/200.0;
+
+uv6 = .35*sin(uv*6.0+rand_frame.x*16.0);
+mus = vec3(.1/(length(uv6)));
+mus *= .5*(1.0+roam_cos);
+
+vec3 blur = GetBlur2(fract(uv));
+
+vec3 crisp= tex2D(sampler_main,uv);
+
+vec3 ret1 = crisp - blur*0.019 + 0.072*mus;
+
+q25 = 1.0;
+ret = q25*(ret1*.99-.025) + (1.0-q25)* GetPixel(uv_orig);
+
+
+fragColor = vec4(ret, 1.0);
+}

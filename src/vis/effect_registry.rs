@@ -30,6 +30,8 @@ pub struct EffectRegistry {
     pub cache: Vec<(String, Box<dyn VisualEffect>)>,
     pub active: usize,
     pub in_flight: Arc<Mutex<HashSet<String>>>,
+    dev_mode: bool,
+    last_preset_skipped_reason: Option<String>,
 }
 
 impl EffectRegistry {
@@ -39,6 +41,8 @@ impl EffectRegistry {
             cache: Vec::new(),
             active: 0,
             in_flight: Arc::new(Mutex::new(HashSet::new())),
+            dev_mode: false,
+            last_preset_skipped_reason: None,
         }
     }
 
@@ -155,9 +159,12 @@ impl EffectRegistry {
                         self.presets[idx].shader_source.as_mut().expect(&format!("shader_source present for preset {} after read of {}", idx, path.display()))
                     }
                 };
-                let dynamic_effect = load_shader_as_effect(shader_source, device, config)
-                    .map_err(|e| format!("Failed to compile dynamic effect '{}': {}", name, e))?;
-                Box::new(dynamic_effect)
+                Box::new(load_shader_as_effect(shader_source, device, config)
+                    .map_err(|e| {
+                        // D-05: Report preset skip reason for dev-mode info bar surfacing
+                        self.report_preset_skipped(format!("{}: {}", name, e));
+                        format!("Failed to compile dynamic effect '{}': {}", name, e)
+                    })?)
             }
         };
 
@@ -326,6 +333,21 @@ impl EffectRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.presets.is_empty()
+    }
+
+    pub fn set_dev_mode(&mut self, dev_mode: bool) {
+        self.dev_mode = dev_mode;
+    }
+
+    pub fn report_preset_skipped(&mut self, reason: String) {
+        tracing::warn!("preset skipped: {}", reason);
+        if self.dev_mode {
+            self.last_preset_skipped_reason = Some(reason);
+        }
+    }
+
+    pub fn take_preset_skipped_reason(&mut self) -> Option<String> {
+        self.last_preset_skipped_reason.take()
     }
 }
 

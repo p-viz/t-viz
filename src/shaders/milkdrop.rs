@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::LazyLock;
 use regex::Regex;
 
-use super::transpile::{glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga};
+use super::transpile::{glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga, inject_glsl_helpers};
 
 // ── Static regexes (compiled once per process lifetime) ──
 
@@ -612,6 +612,9 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("layout(binding = 13) uniform sampler noisevol_hq_sampler;\n");
     preamble.push_str("#define sampler_noisevol_hq sampler2D(noisevol_hq_texture, noisevol_hq_sampler)\n");
     preamble.push_str("#define tex3D(s, uv) vec4(0.0)\n\n");
+
+    // D-05: Inject GLSL helper overloads (max/min with vec2+scalar, vec3+scalar)
+    inject_glsl_helpers(&mut preamble);
 
     preamble.push_str("layout(binding = 4) uniform texture2D audio_texture;\n");
     preamble.push_str("layout(binding = 5) uniform sampler audio_sampler;\n\n");

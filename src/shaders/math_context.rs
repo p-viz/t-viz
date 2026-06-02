@@ -99,6 +99,15 @@ pub fn create_math_context() -> HashMapContext {
     add_fn_2(&mut context, "below", |a, b| if a < b { 1.0 } else { 0.0 });
     add_fn_2(&mut context, "sigmoid", |x, y| 1.0 / (1.0 + (-x * y).exp()));
 
+    add_fn_2(&mut context, "mod", |a, b| {
+        let b_int = b.round() as i64;
+        if b_int == 0 {
+            0.0
+        } else {
+            (a.round() as i64 % b_int) as f64
+        }
+    });
+
     // if(cond, true_val, false_val)
     let if_func = Function::new(|arg| {
         let args = get_args(arg);

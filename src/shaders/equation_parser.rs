@@ -173,4 +173,15 @@ mod tests {
         let prep_stmt1 = preprocess_elements_raw(&statements[1]);
         assert_eq!(prep_stmt1.trim(), "");
     }
+
+    #[test]
+    fn test_modulo_rewrite() {
+        let input = "stickybit = time%2;";
+        let rewritten = crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(input);
+        assert_eq!(rewritten, "stickybit = mod(time, 2);");
+
+        let input_nested = "prog = (prog+beat)%8;";
+        let rewritten_nested = crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(input_nested);
+        assert_eq!(rewritten_nested, "prog = mod((prog+beat), 8);");
+    }
 }

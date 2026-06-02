@@ -162,7 +162,7 @@ impl MathEngine {
                     "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" |
                     "sqr" | "sqrt" | "pow" | "exp" | "log" | "log10" | "abs" |
                     "sign" | "min" | "max" | "int" | "rand" | "equal" | "above" |
-                    "below" | "sigmoid" | "if" | "loop" | "while" | "true" | "false" |
+                    "below" | "sigmoid" | "mod" | "if" | "loop" | "while" | "true" | "false" |
                     "read_megabuf" | "assign_megabuf" | "read_gmegabuf" | "assign_gmegabuf"
                 );
                 if !is_fn {
@@ -625,5 +625,127 @@ mod tests {
 
         let fwavealpha = engine.context.get_value("fwavealpha").unwrap().as_float().unwrap();
         assert!((fwavealpha - 0.001).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_math_context_mod() {
+        let empty_arr = [vec![], vec![], vec![], vec![]];
+        let mut initial = HashMap::new();
+        let per_frame = vec![
+            "q1 = mod(9.4, 2.1)".to_string(), // mod(9, 2) = 1
+            "q2 = mod(8, 0)".to_string(),     // mod(8, 0) = 0
+            "q3 = mod(-5.2, 3)".to_string(),  // mod(-5, 3) = -2
+        ];
+        let mut engine = MathEngine::new(
+            &[],
+            &per_frame,
+            &[],
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            initial,
+        );
+        let features = crate::fft::features::AudioFeatures::default();
+        engine.run_per_frame(&features, 1.0, 0.016, (800, 600));
+
+        let q_vals = engine.get_q_values();
+        assert_eq!(q_vals[0], 1.0);
+        assert_eq!(q_vals[1], 0.0);
+        assert_eq!(q_vals[2], -2.0);
+    }
+
+    #[test]
+    fn test_custom_wave_point_persistence() {
+        let mut initial = HashMap::new();
+        initial.insert("wavecode_0_enabled".to_string(), 1.0);
+        initial.insert("wavecode_0_samples".to_string(), 4.0);
+        initial.insert("wave_a".to_string(), 0.0);
+
+        let custom_wave_init = [vec![], vec![], vec![], vec![]];
+        let custom_wave_per_frame = [vec![], vec![], vec![], vec![]];
+        let custom_wave_per_point = [
+            vec![
+                "zs = if(below(zs, 1), 9.0, zs)".to_string(),
+                "x = zs".to_string(),
+                "zs = zs + 1.0".to_string(),
+            ],
+            vec![],
+            vec![],
+            vec![],
+        ];
+
+        let mut engine = MathEngine::new(
+            &[],
+            &[],
+            &[],
+            &custom_wave_init,
+            &custom_wave_per_frame,
+            &custom_wave_per_point,
+            &[vec![], vec![], vec![], vec![]],
+            &[vec![], vec![], vec![], vec![]],
+            initial,
+        );
+
+        let mut features = crate::fft::features::AudioFeatures::default();
+        features.waveform = [0.0f32; 512];
+        features.waveform_l = [0.0f32; 512];
+        features.waveform_r = [0.0f32; 512];
+
+        // Frame 1
+        engine.run_per_frame(&features, 1.0, 0.016, (800, 600));
+        let mut vertices = Vec::new();
+        let mut draw_calls = Vec::new();
+        engine.evaluate_custom_geometry(&features, &mut vertices, &mut draw_calls);
+
+        assert_eq!(vertices.len(), 4);
+        assert!((vertices[0].position[0] - 17.0).abs() < 1e-6);
+        assert!((vertices[3].position[0] - 23.0).abs() < 1e-6);
+
+        // Frame 2
+        vertices.clear();
+        draw_calls.clear();
+        engine.run_per_frame(&features, 2.0, 0.016, (800, 600));
+        engine.evaluate_custom_geometry(&features, &mut vertices, &mut draw_calls);
+
+        assert_eq!(vertices.len(), 4);
+        assert!((vertices[0].position[0] - 25.0).abs() < 1e-6);
+        assert!((vertices[3].position[0] - 31.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_milk_2077_crash() {
+        let path = std::path::Path::new("presets/milk/MilkDrop2077.0009.milk");
+        let preset = crate::shaders::milkdrop::parse_milk_file(path).unwrap();
+        let mut params = preset.params.clone();
+        for (k, v) in &preset.q_vars {
+            params.insert(k.clone(), *v);
+        }
+        let mut engine = MathEngine::new(
+            &preset.per_frame_init_eqs,
+            &preset.per_frame_eqs,
+            &preset.per_vertex_eqs,
+            &preset.custom_wave_init_eqs,
+            &preset.custom_wave_per_frame_eqs,
+            &preset.custom_wave_per_point_eqs,
+            &preset.custom_shape_init_eqs,
+            &preset.custom_shape_per_frame_eqs,
+            params,
+        );
+        let mut features = crate::fft::features::AudioFeatures::default();
+        features.bass_rel = 1.2;
+        features.mid_rel = 1.1;
+        features.treble_rel = 1.3;
+        features.bass_att = 1.2;
+        features.mid_att = 1.1;
+        features.treble_att = 1.3;
+        
+        for frame in 0..10 {
+            engine.run_per_frame(&features, frame as f32 * 0.016, 0.016, (800, 600));
+            let mut vertices = Vec::new();
+            let mut draw_calls = Vec::new();
+            engine.evaluate_custom_geometry(&features, &mut vertices, &mut draw_calls);
+        }
     }
 }

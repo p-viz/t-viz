@@ -227,6 +227,28 @@ pub fn rewrite_buffer_expressions(eq: &str) -> String {
             }
         }
 
+        if s.as_bytes()[i] == b'%' {
+            let base_start = find_base_start(&s, i);
+            let base_expr_raw = &s[base_start..i];
+            let trimmed_base_len = base_expr_raw.trim_start().len();
+            let actual_base_start = base_start + (base_expr_raw.len() - trimmed_base_len);
+            let base_expr = base_expr_raw.trim().to_string();
+
+            let rhs_start = i + 1;
+            let rhs_end = find_rhs_end(&s, rhs_start);
+            let rhs_expr_raw = &s[rhs_start..rhs_end];
+            let trimmed_rhs_len = rhs_expr_raw.trim_end().len();
+            let actual_rhs_end = rhs_start + trimmed_rhs_len;
+            let rhs_expr = rhs_expr_raw.trim().to_string();
+
+            if !base_expr.is_empty() && !rhs_expr.is_empty() {
+                let replacement = format!("mod({}, {})", base_expr, rhs_expr);
+                s.replace_range(actual_base_start..actual_rhs_end, &replacement);
+                i = actual_base_start;
+                continue;
+            }
+        }
+
         i += 1;
     }
     s

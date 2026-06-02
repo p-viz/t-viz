@@ -81,7 +81,7 @@ pub fn evaluate_waves(
         let mut smoothed_val_l = 0.0;
         let mut smoothed_val_r = 0.0;
 
-        let mut point_vars = HashMap::new();
+        let mut point_vars = wave_frame_vars.clone();
         point_vars.insert("r".to_string(), Value::Float(f_r));
         point_vars.insert("g".to_string(), Value::Float(f_g));
         point_vars.insert("b".to_string(), Value::Float(f_b));
@@ -149,6 +149,8 @@ pub fn evaluate_waves(
                 color: [pr as f32, pg as f32, pb as f32, pa as f32],
             });
         }
+
+        custom_wave_states[w_idx] = point_vars;
 
         if !wave_vertices.is_empty() {
             let pipeline_type = match (b_use_dots, b_additive) {

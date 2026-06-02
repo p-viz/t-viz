@@ -51,6 +51,8 @@ impl RenderGraphDraw for MilkDropGeometryDraw {
                 "line_additive" => Some(&self.geom_pipelines.line_additive_pipeline),
                 "point" => Some(&self.geom_pipelines.point_pipeline),
                 "point_additive" => Some(&self.geom_pipelines.point_additive_pipeline),
+                "border" => Some(&self.geom_pipelines.border_pipeline),
+                "border_additive" => Some(&self.geom_pipelines.border_additive_pipeline),
                 _ => None,
             };
             if let Some(pipe) = pipeline {

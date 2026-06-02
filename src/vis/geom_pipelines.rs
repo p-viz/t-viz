@@ -4,8 +4,9 @@ use crate::shaders::math_engine::GeometryVertex;
 
 /// MilkDrop geometry pipeline collection for custom shape/wave rendering.
 ///
-/// Contains 6 render pipelines for shape_fill, line, and point primitives
-/// in both standard and additive blend modes.
+/// Contains 8 render pipelines for shape_fill, line, point and border primitives
+/// in both standard and additive blend modes. Border uses TriangleStrip so the
+/// outline has actual width (project-m parity) instead of a 1px GPU line.
 pub struct GeometryPipelines {
     pub shape_fill_pipeline: wgpu::RenderPipeline,
     pub shape_fill_additive_pipeline: wgpu::RenderPipeline,
@@ -13,6 +14,8 @@ pub struct GeometryPipelines {
     pub line_additive_pipeline: wgpu::RenderPipeline,
     pub point_pipeline: wgpu::RenderPipeline,
     pub point_additive_pipeline: wgpu::RenderPipeline,
+    pub border_pipeline: wgpu::RenderPipeline,
+    pub border_additive_pipeline: wgpu::RenderPipeline,
 }
 
 impl GeometryPipelines {
@@ -149,6 +152,8 @@ impl GeometryPipelines {
             line_additive_pipeline: create_geom_pipeline(wgpu::PrimitiveTopology::LineStrip, additive_blend),
             point_pipeline: create_geom_pipeline(wgpu::PrimitiveTopology::PointList, standard_blend),
             point_additive_pipeline: create_geom_pipeline(wgpu::PrimitiveTopology::PointList, additive_blend),
+            border_pipeline: create_geom_pipeline(wgpu::PrimitiveTopology::TriangleStrip, standard_blend),
+            border_additive_pipeline: create_geom_pipeline(wgpu::PrimitiveTopology::TriangleStrip, additive_blend),
         }
     }
 }

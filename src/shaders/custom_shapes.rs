@@ -162,16 +162,31 @@ pub fn evaluate_shapes(
             });
 
             if fborder_a > 0.0 {
-                let mut border_vertices = Vec::with_capacity(fsides + 1);
+                // project-m draws shape borders as a closed triangle strip wrapping
+                // the perimeter, with an outward offset so the outline has actual
+                // visual width (not the 1px hardware line the prior code produced).
+                // The thickness scales with the shape radius so the border stays
+                // proportional to the shape rather than to screen pixels.
+                let thickness = ((frad * 0.05) as f32).max(0.002);
+                let mut border_vertices = Vec::with_capacity(2 * (fsides + 1));
+                let border_color = [fborder_r as f32, fborder_g as f32, fborder_b as f32, fborder_a as f32];
                 for j in 0..=fsides {
                     let idx = j % fsides;
+                    let inner_pos = perimeter[idx].position;
+                    let theta = fang + (idx as f64) * 2.0 * std::f64::consts::PI / (fsides as f64);
+                    let ox = (theta.cos() as f32) * thickness * aspectx as f32;
+                    let oy = (theta.sin() as f32) * thickness * aspecty as f32;
                     border_vertices.push(GeometryVertex {
-                        position: perimeter[idx].position,
-                        color: [fborder_r as f32, fborder_g as f32, fborder_b as f32, fborder_a as f32],
+                        position: [inner_pos[0], inner_pos[1]],
+                        color: border_color,
+                    });
+                    border_vertices.push(GeometryVertex {
+                        position: [inner_pos[0] + ox, inner_pos[1] + oy],
+                        color: border_color,
                     });
                 }
 
-                let border_pipeline = if additive { "line_additive" } else { "line" };
+                let border_pipeline = if additive { "border_additive" } else { "border" };
                 let border_offset = out_vertices.len() as u32;
                 let border_count = border_vertices.len() as u32;
                 out_vertices.extend(border_vertices);
@@ -182,11 +197,36 @@ pub fn evaluate_shapes(
                     vertex_count: border_count,
                 });
 
+                // thick_outline: draw a second offset strip slightly further out so
+                // the outline visually doubles in width without increasing vertex count
+                // of the primary strip (preserves the project-m aesthetic without
+                // ballooning the geometry buffer).
                 if thick_outline {
+                    let thick = thickness * 2.0;
+                    let mut thick_vertices = Vec::with_capacity(2 * (fsides + 1));
+                    for j in 0..=fsides {
+                        let idx = j % fsides;
+                        let inner_pos = perimeter[idx].position;
+                        let theta = fang + (idx as f64) * 2.0 * std::f64::consts::PI / (fsides as f64);
+                        let ox = (theta.cos() as f32) * thick * aspectx as f32;
+                        let oy = (theta.sin() as f32) * thick * aspecty as f32;
+                        thick_vertices.push(GeometryVertex {
+                            position: [inner_pos[0] + ox, inner_pos[1] + oy],
+                            color: border_color,
+                        });
+                        thick_vertices.push(GeometryVertex {
+                            position: [inner_pos[0] + ox * 1.5, inner_pos[1] + oy * 1.5],
+                            color: border_color,
+                        });
+                    }
+                    let thick_offset = out_vertices.len() as u32;
+                    let thick_count = thick_vertices.len() as u32;
+                    out_vertices.extend(thick_vertices);
+
                     out_draw_calls.push(DynamicDrawCall {
                         pipeline_type: border_pipeline.to_string(),
-                        vertex_offset: border_offset,
-                        vertex_count: border_count,
+                        vertex_offset: thick_offset,
+                        vertex_count: thick_count,
                     });
                 }
             }

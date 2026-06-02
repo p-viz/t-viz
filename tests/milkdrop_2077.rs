@@ -3,6 +3,8 @@
 //! parser coverage, equation evaluation, and shader translation.
 
 use std::path::PathBuf;
+use evalexpr::Context;
+use evalexpr::ContextWithMutableVariables;
 use t_viz::fft::features::AudioFeatures;
 use t_viz::shaders::math_engine::MathEngine;
 use t_viz::shaders::milkdrop::{
@@ -122,11 +124,19 @@ fn milkdrop_2077_0009_parses_and_runs() {
     if let Some(ref w) = preset.warp_shader {
         let g = translate_milkdrop_hlsl_to_glsl(w, true, tex_wrap, Some(&preset));
         let r = transpile_milkdrop(&g, tex_wrap);
+        std::fs::write("0009_warp_glsl.txt", &g).unwrap();
+        if let Ok(ref wgsl) = r {
+            std::fs::write("0009_warp_wgsl.txt", wgsl).unwrap();
+        }
         assert!(r.is_ok(), "warp transpile failed: {:?}", r.err());
     }
     if let Some(ref c) = preset.composite_shader {
         let g = translate_milkdrop_hlsl_to_glsl(c, false, tex_wrap, Some(&preset));
         let r = transpile_milkdrop(&g, tex_wrap);
+        std::fs::write("0009_comp_glsl.txt", &g).unwrap();
+        if let Ok(ref wgsl) = r {
+            std::fs::write("0009_comp_wgsl.txt", wgsl).unwrap();
+        }
         assert!(r.is_ok(), "composite transpile failed: {:?}", r.err());
     }
 }
@@ -297,3 +307,25 @@ fn probe_0009_state_after_run() {
         println!("t={} NaN/inf in q: {:?}", t, nonfinite);
     }
 }
+
+#[test]
+fn milkdrop_2077_0007_parses_and_runs() {
+    let preset = load_preset("MilkDrop2077.0007.milk");
+    let mut engine = build_engine(&preset);
+    let feats = audio_features();
+    engine.run_per_frame(&feats, 1.0, 0.016, (800, 600));
+
+    let mut verts = Vec::new();
+    let mut draws = Vec::new();
+    engine.evaluate_custom_geometry(&feats, &mut verts, &mut draws);
+
+    let wave_a = engine.get_param_float("wave_a", 1.0);
+    assert_eq!(wave_a, 0.0, "wave_a should be set to 0.0 by per-frame equation");
+
+    let has_builtin_draw = draws.iter().any(|d| {
+        d.pipeline_type == "line" || d.pipeline_type == "line_additive" ||
+        d.pipeline_type == "point" || d.pipeline_type == "point_additive"
+    });
+    assert!(!has_builtin_draw, "Preset 0007 should not render built-in waves since wave_a is 0.0");
+}
+

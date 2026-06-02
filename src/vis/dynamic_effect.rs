@@ -288,18 +288,18 @@ impl VisualEffect for DynamicEffect {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             }));
 
-            // D-02: Allocate vertex buffer for a fullscreen quad (4 vertices).
+            // D-02: Allocate vertex buffer for a fullscreen quad (6 vertices).
             // The warp pass now uses a fullscreen quad instead of a 32x24
             // grid mesh — per_pixel runs as a true fragment-shader pass and
             // the warp fragment shader reads per_pixel writes from q_vars
             // to displace the UV per pixel.
-            let dummy_mesh = vec![WarpVertex { position: [0.0, 0.0], uv: [0.0, 0.0] }; 4];
+            let dummy_mesh = vec![WarpVertex { position: [0.0, 0.0], uv: [0.0, 0.0] }; 6];
             self.vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} Mesh Vertex Buffer", self.name)),
                 contents: bytemuck::cast_slice(&dummy_mesh),
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             })));
-            self.mesh_vertex_count = 4;
+            self.mesh_vertex_count = 6;
 
             // Allocate a large vertex buffer for custom geometry (e.g. 65536 vertices)
             let dummy_geom = vec![GeometryVertex { position: [0.0, 0.0], color: [0.0, 0.0, 0.0, 0.0] }; 65536];

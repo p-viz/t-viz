@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use evalexpr::*;
 
-use crate::shaders::math_context::{eval_node_with_loop, get_context_f64, get_map_f64};
+use crate::shaders::math_context::{eval_node_with_fallback, get_context_f64, get_map_f64};
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::vertex_types::{DynamicDrawCall, GeometryVertex};
 
@@ -98,7 +98,7 @@ pub fn evaluate_shapes(
                 for node in &shape_per_frame_ast[s_idx] {
                     // D-04: AST walker enables loop()/while() in custom_shape
                     // per_frame expressions. Transparent for other statements.
-                    let _ = eval_node_with_loop(node, &mut shape_ctx);
+                    let _ = eval_node_with_fallback(node, &mut shape_ctx);
                 }
             }
 

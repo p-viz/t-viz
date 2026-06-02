@@ -896,7 +896,7 @@ fn main() {
                     0.35,
                     0.35,       // EMA smooth factor (attack/decay identical for standard)
                     &mut eq_rolling_max,
-                    0.9995,     // Rolling max decay per frame
+                    0.99,       // Rolling max decay per frame (responsive adaptation)
                     cli.gain,
                     false,
                     1.0,
@@ -910,7 +910,7 @@ fn main() {
                     0.35,
                     0.35,
                     &mut linear_rolling_max_l,
-                    0.9995,
+                    0.99,
                     cli.gain,
                     true,
                     1.0,
@@ -924,7 +924,7 @@ fn main() {
                     0.35,
                     0.35,
                     &mut linear_rolling_max_r,
-                    0.9995,
+                    0.99,
                     cli.gain,
                     true,
                     1.0,
@@ -942,7 +942,7 @@ fn main() {
                     fft_attack,
                     fft_decay,
                     &mut milkdrop_rolling_max_l,
-                    0.9995,
+                    0.99,
                     cli.gain,
                     false, // use_db = false (MilkDrop uses linear scale)
                     10.0,  // clamp_val (un-normalized peaks allowed)
@@ -956,7 +956,7 @@ fn main() {
                     fft_attack,
                     fft_decay,
                     &mut milkdrop_rolling_max_r,
-                    0.9995,
+                    0.99,
                     cli.gain,
                     false, // use_db = false
                     10.0,  // clamp_val

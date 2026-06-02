@@ -143,10 +143,19 @@ impl AudioPlayer {
 
         let (stream, device_rate) = {
             let rb = self.ring_buffer.clone();
+            let fft_buf_cb = self.fft_buffer.clone();
+            let fft_buf_size_cb = self.fft_buffer_size;
             let cb = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 if let Ok(mut g) = rb.lock() {
                     for sample in data.iter_mut() {
                         *sample = g.try_pop().unwrap_or(0.0);
+                    }
+                }
+                if let Ok(mut fb) = fft_buf_cb.lock() {
+                    fb.extend_from_slice(data);
+                    if fb.len() > fft_buf_size_cb {
+                        let drain_len = fb.len() - fft_buf_size_cb;
+                        fb.drain(..drain_len);
                     }
                 }
             };
@@ -159,17 +168,26 @@ impl AudioPlayer {
                         .map_err(|e2| {
                             PlayerError::BuildStream(format!(
                                 "exact config ({e1}), default config ({e2})"
-                            ))
+                             ))
                         })?;
                     let default_cfg: cpal::StreamConfig = default.into();
                     tracing::warn!("using device default: {}ch, {}Hz",
                         default_cfg.channels, default_cfg.sample_rate.0);
                     let dr = default_cfg.sample_rate.0;
                     let rb2 = self.ring_buffer.clone();
+                    let fft_buf_cb2 = self.fft_buffer.clone();
+                    let fft_buf_size_cb2 = self.fft_buffer_size;
                     let cb2 = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                         if let Ok(mut g) = rb2.lock() {
                             for sample in data.iter_mut() {
                                 *sample = g.try_pop().unwrap_or(0.0);
+                            }
+                        }
+                        if let Ok(mut fb) = fft_buf_cb2.lock() {
+                            fb.extend_from_slice(data);
+                            if fb.len() > fft_buf_size_cb2 {
+                                let drain_len = fb.len() - fft_buf_size_cb2;
+                                fb.drain(..drain_len);
                             }
                         }
                     };
@@ -392,15 +410,7 @@ impl AudioPlayer {
                                     std::thread::sleep(std::time::Duration::from_millis(2));
                                 }
                             }
-                            // Update FFT snapshot buffer (sliding window)
-                            if let Ok(mut fft_buf) = fft_buf.lock() {
-                                cycle_output_frames += out_frames as u64;
-                                fft_buf.extend_from_slice(&clamped);
-                                if fft_buf.len() > fft_buf_size {
-                                    let drain_len = fft_buf.len() - fft_buf_size;
-                                    fft_buf.drain(..drain_len);
-                                }
-                            }
+                            cycle_output_frames += out_frames as u64;
                         }
                         needed = resampler.input_frames_next();
                     }
@@ -421,14 +431,6 @@ impl AudioPlayer {
                         }
                         if offset < clamped.len() {
                             std::thread::sleep(std::time::Duration::from_millis(2));
-                        }
-                    }
-                    // Update FFT snapshot buffer (sliding window)
-                    if let Ok(mut fft_buf) = fft_buf.lock() {
-                        fft_buf.extend_from_slice(&clamped);
-                        if fft_buf.len() > fft_buf_size {
-                            let drain_len = fft_buf.len() - fft_buf_size;
-                            fft_buf.drain(..drain_len);
                         }
                     }
                     total_output_frames += clamped.len() as u64 / num_ch as u64;

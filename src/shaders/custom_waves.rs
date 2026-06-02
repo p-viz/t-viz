@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use evalexpr::*;
 
 use crate::fft::features::AudioFeatures;
-use crate::shaders::math_context::{eval_node_with_loop, get_context_f64, get_map_f64};
+use crate::shaders::math_context::{eval_node_with_fallback, get_context_f64, get_map_f64};
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::vertex_types::{DynamicDrawCall, GeometryVertex};
 
@@ -66,7 +66,7 @@ pub fn evaluate_waves(
             for node in &custom_wave_per_frame_ast[w_idx] {
                 // D-04: AST walker enables loop()/while() in custom_wave
                 // per_frame expressions. Transparent for other statements.
-                let _ = eval_node_with_loop(node, &mut wave_frame_ctx);
+                let _ = eval_node_with_fallback(node, &mut wave_frame_ctx);
             }
         }
 
@@ -148,7 +148,7 @@ pub fn evaluate_waves(
                 for node in &custom_wave_per_point_ast[w_idx] {
                     // D-04: AST walker enables loop()/while() in custom_wave
                     // per_point expressions. Transparent for other statements.
-                    let _ = eval_node_with_loop(node, &mut point_ctx);
+                    let _ = eval_node_with_fallback(node, &mut point_ctx);
                 }
             }
 

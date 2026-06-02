@@ -48,6 +48,42 @@ pub const MAX_LOOP_ITERATIONS: usize = 32;
 /// implementation so it can be used with `HashMapContext` (per_frame), the
 /// `VertexContext` wrapper (per_vertex, custom_wave, custom_shape) and any
 /// other mutable context the engine constructs in the future.
+pub struct FallbackContext<'a, C: ContextWithMutableVariables> {
+    pub inner: &'a mut C,
+}
+
+impl<'a, C: ContextWithMutableVariables> Context for FallbackContext<'a, C> {
+    fn get_value(&self, identifier: &str) -> Option<&Value> {
+        static ZERO: Value = Value::Float(0.0);
+        let val = self.inner.get_value(identifier);
+        if val.is_none() {
+            Some(&ZERO)
+        } else {
+            val
+        }
+    }
+
+    fn call_function(&self, identifier: &str, argument: &Value) -> Result<Value, EvalexprError> {
+        self.inner.call_function(identifier, argument)
+    }
+}
+
+impl<'a, C: ContextWithMutableVariables> ContextWithMutableVariables for FallbackContext<'a, C> {
+    fn set_value(&mut self, identifier: String, value: Value) -> Result<(), EvalexprError> {
+        self.inner.set_value(identifier, value)
+    }
+}
+
+/// Evaluates a node against a context, automatically wrapping it in a FallbackContext
+/// so that uninitialized variables default to 0.0 rather than causing errors.
+pub fn eval_node_with_fallback<C: ContextWithMutableVariables>(
+    node: &Node,
+    context: &mut C,
+) -> Result<Value, EvalexprError> {
+    let mut fallback = FallbackContext { inner: context };
+    eval_node_with_loop(node, &mut fallback)
+}
+
 pub fn eval_node_with_loop<C: ContextWithMutableVariables>(
     node: &Node,
     context: &mut C,
@@ -78,12 +114,15 @@ pub fn eval_node_with_loop<C: ContextWithMutableVariables>(
             return node.eval_with_context_mut(context);
         }
         let args = tuple_node[0].children();
-        if args.len() != 2 {
+        if args.len() != 2 && args.len() != 3 {
             return node.eval_with_context_mut(context);
         }
 
         match identifier.as_str() {
             "loop" => {
+                if args.len() != 2 {
+                    return node.eval_with_context_mut(context);
+                }
                 // loop(count, body) — evaluate count, then re-evaluate body N times.
                 let count_value = eval_node_with_loop(&args[0], context)?;
                 let count_f = val_to_f64(&count_value).unwrap_or(0.0);
@@ -106,6 +145,9 @@ pub fn eval_node_with_loop<C: ContextWithMutableVariables>(
                 Ok(last)
             }
             "while" => {
+                if args.len() != 2 {
+                    return node.eval_with_context_mut(context);
+                }
                 // while(cond, body) — re-evaluate body while cond is truthy,
                 // up to the cap. Truthiness follows project-m semantics:
                 // a number is truthy iff > 0, a bool is truthy iff true,
@@ -119,6 +161,19 @@ pub fn eval_node_with_loop<C: ContextWithMutableVariables>(
                     last = eval_node_with_loop(&args[1], context)?;
                 }
                 Ok(last)
+            }
+            "if" => {
+                if args.len() != 3 {
+                    return node.eval_with_context_mut(context);
+                }
+                // if(cond, true_val, false_val) — lazy evaluation.
+                let cond_value = eval_node_with_loop(&args[0], context)?;
+                let cond = val_to_f64(&cond_value).unwrap_or(0.0);
+                if cond > 0.0 {
+                    eval_node_with_loop(&args[1], context)
+                } else {
+                    eval_node_with_loop(&args[2], context)
+                }
             }
             // Non-loop/while function call: delegate to the standard eval
             // path. The walker is invoked explicitly for each top-level
@@ -146,6 +201,25 @@ pub fn eval_node_with_loop<C: ContextWithMutableVariables>(
                     last = eval_node_with_loop(child, context)?;
                 }
                 Ok(last)
+            }
+            Operator::Assign => {
+                let children = node.children();
+                if children.len() == 2 {
+                    if let Operator::VariableIdentifierWrite { identifier } = children[0].operator() {
+                        let val = eval_node_with_loop(&children[1], context)?;
+                        let val = match val {
+                            Value::Int(i) => Value::Float(i as f64),
+                            Value::Boolean(b) => Value::Float(if b { 1.0 } else { 0.0 }),
+                            other => other,
+                        };
+                        context.set_value(identifier.clone(), val.clone())?;
+                        Ok(val)
+                    } else {
+                        node.eval_with_context_mut(context)
+                    }
+                } else {
+                    node.eval_with_context_mut(context)
+                }
             }
             // Any other operator: transparent pass-through to standard
             // eval. The walker is invoked explicitly for each top-level
@@ -509,4 +583,61 @@ mod tests {
         let v = val_to_f64(&result).unwrap();
         assert!(v.abs() < 1e-9, "sin(0) should be 0.0 via standard eval fallback, got {}", v);
     }
+
+    fn run_fallback_walker_stmts(stmts: &[&str], ctx: &mut HashMapContext) -> Result<Value, EvalexprError> {
+        for stmt in stmts {
+            let node = build_operator_tree(stmt)?;
+            eval_node_with_fallback(&node, ctx)?;
+        }
+        Ok(Value::Empty)
+    }
+
+    #[test]
+    fn test_fallback_context_uninitialized_variables() {
+        let mut ctx = HashMapContext::new();
+        // Evaluating "a = b + 1.0" where b is not in the context.
+        // With standard eval/walker, this would fail with VariableIdentifierNotFound.
+        // With eval_node_with_fallback, b should resolve to 0.0, so a = 1.0.
+        let _ = run_fallback_walker_stmts(&["a = b + 1.0"], &mut ctx).unwrap();
+        let a = ctx.get_value("a").and_then(|v| val_to_f64(v).ok()).unwrap_or(-9.9);
+        assert_eq!(a, 1.0, "uninitialized variable b should resolve to 0.0, yielding a = 1.0");
+
+        // Now test accumulator pattern: "atime = atime + 2.0".
+        // First execution: atime starts as 0.0 -> sets atime = 2.0.
+        let _ = run_fallback_walker_stmts(&["atime = atime + 2.0"], &mut ctx).unwrap();
+        let atime1 = ctx.get_value("atime").and_then(|v| val_to_f64(v).ok()).unwrap_or(-9.9);
+        assert_eq!(atime1, 2.0);
+
+        // Second execution: atime starts as 2.0 -> sets atime = 4.0.
+        let _ = run_fallback_walker_stmts(&["atime = atime + 2.0"], &mut ctx).unwrap();
+        let atime2 = ctx.get_value("atime").and_then(|v| val_to_f64(v).ok()).unwrap_or(-9.9);
+        assert_eq!(atime2, 4.0);
+    }
+
+    #[test]
+    fn test_lazy_if_evaluation() {
+        // We must register the "if" function so the fallback or standard eval knows it,
+        // but the walker will intercept it and evaluate branches lazily.
+        let mut ctx = create_math_context();
+
+        // 1. False branch: condition = 0.0. "if(0.0, a = 1.0, b = 2.0)".
+        // Only "b = 2.0" should be evaluated. "a" should NOT be modified.
+        let _ = run_fallback_walker_stmts(&["if(0.0, a = 1.0, b = 2.0)"], &mut ctx).unwrap();
+        let a = ctx.get_value("a").and_then(|v| val_to_f64(v).ok());
+        let b = ctx.get_value("b").and_then(|v| val_to_f64(v).ok());
+        assert_eq!(a, None, "true branch should not be evaluated");
+        assert_eq!(b, Some(2.0), "false branch should be evaluated");
+
+        // Reset context
+        let mut ctx = create_math_context();
+
+        // 2. True branch: condition = 1.0. "if(1.0, a = 1.0, b = 2.0)".
+        // Only "a = 1.0" should be evaluated. "b" should NOT be modified.
+        let _ = run_fallback_walker_stmts(&["if(1.0, a = 1.0, b = 2.0)"], &mut ctx).unwrap();
+        let a = ctx.get_value("a").and_then(|v| val_to_f64(v).ok());
+        let b = ctx.get_value("b").and_then(|v| val_to_f64(v).ok());
+        assert_eq!(a, Some(1.0), "true branch should be evaluated");
+        assert_eq!(b, None, "false branch should not be evaluated");
+    }
 }
+

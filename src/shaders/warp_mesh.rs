@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use evalexpr::*;
 
-use crate::shaders::math_context::{eval_node_with_loop, get_context_f64};
+use crate::shaders::math_context::{eval_node_with_fallback, get_context_f64};
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::vertex_types::WarpVertex;
 
@@ -69,7 +69,7 @@ pub fn generate_warp_mesh(
             // expressions. Transparent for other statements. The cap is
             // enforced per-call inside the walker, so a per_vertex that
             // happens to be expensive is still bounded.
-            let _ = eval_node_with_loop(node, &mut v_context);
+            let _ = eval_node_with_fallback(node, &mut v_context);
         }
         // Result: any per_vertex writes to zoom/dx/dy/etc. are now in
         // the parent context (since VertexContext's local_vars shadows
@@ -77,17 +77,17 @@ pub fn generate_warp_mesh(
         // get_context_f64 call from the engine will pick them up.
     }
 
-    // Emit a fullscreen quad: 4 vertices at clip-space corners.
+    // Emit a fullscreen quad: 6 vertices (2 triangles) at clip-space corners.
     // UVs are the unwarped texture coordinates (0..1) — the warp
     // fragment shader will apply the displacement (per-pixel).
     vec![
-        // top-left
+        // Triangle 1: top-left, bottom-left, top-right
         WarpVertex { position: [-1.0,  1.0], uv: [0.0, 0.0] },
-        // top-right
-        WarpVertex { position: [ 1.0,  1.0], uv: [1.0, 0.0] },
-        // bottom-left
         WarpVertex { position: [-1.0, -1.0], uv: [0.0, 1.0] },
-        // bottom-right
+        WarpVertex { position: [ 1.0,  1.0], uv: [1.0, 0.0] },
+        // Triangle 2: top-right, bottom-left, bottom-right
+        WarpVertex { position: [ 1.0,  1.0], uv: [1.0, 0.0] },
+        WarpVertex { position: [-1.0, -1.0], uv: [0.0, 1.0] },
         WarpVertex { position: [ 1.0, -1.0], uv: [1.0, 1.0] },
     ]
 }

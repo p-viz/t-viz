@@ -3,8 +3,6 @@
 //! parser coverage, equation evaluation, and shader translation.
 
 use std::path::PathBuf;
-use evalexpr::Context;
-use evalexpr::ContextWithMutableVariables;
 use t_viz::fft::features::AudioFeatures;
 use t_viz::shaders::math_engine::MathEngine;
 use t_viz::shaders::milkdrop::{
@@ -124,19 +122,11 @@ fn milkdrop_2077_0009_parses_and_runs() {
     if let Some(ref w) = preset.warp_shader {
         let g = translate_milkdrop_hlsl_to_glsl(w, true, tex_wrap, Some(&preset));
         let r = transpile_milkdrop(&g, tex_wrap);
-        std::fs::write("0009_warp_glsl.txt", &g).unwrap();
-        if let Ok(ref wgsl) = r {
-            std::fs::write("0009_warp_wgsl.txt", wgsl).unwrap();
-        }
         assert!(r.is_ok(), "warp transpile failed: {:?}", r.err());
     }
     if let Some(ref c) = preset.composite_shader {
         let g = translate_milkdrop_hlsl_to_glsl(c, false, tex_wrap, Some(&preset));
         let r = transpile_milkdrop(&g, tex_wrap);
-        std::fs::write("0009_comp_glsl.txt", &g).unwrap();
-        if let Ok(ref wgsl) = r {
-            std::fs::write("0009_comp_wgsl.txt", wgsl).unwrap();
-        }
         assert!(r.is_ok(), "composite transpile failed: {:?}", r.err());
     }
 }

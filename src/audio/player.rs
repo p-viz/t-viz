@@ -208,7 +208,7 @@ impl AudioPlayer {
         // Thread lifecycle: runs while stop_flag is false; pauses when pause_flag is true.
         let rb = self.ring_buffer.clone();
         let fft_buf = self.fft_buffer.clone();
-        let fft_buf_size = self.fft_buffer_size;
+        let _fft_buf_size = self.fft_buffer_size;
         let loaded = self.loaded_audio.as_ref()
             .ok_or_else(|| PlayerError::Config("No audio loaded before play()".to_string()))?
             .clone();

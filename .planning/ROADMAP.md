@@ -65,10 +65,14 @@ Capture per_pixel writes to dx/dy/cx/cy/sx/sy/warp/zoom/rot into the warp mesh o
 Add sampler_worms (alias to sampler_noise_lq) or remove the local declaration reference.
 Add max(vec2, scalar) and similar overloads to the GLSL helper set if any R-series warp shaders rely on them.
 
-**Goal:** [To be planned]
-**Requirements**: TBD
+**Goal:** Make t-viz's MilkDrop (.milk) preset transpiler compliant with project-m's reference semantics, enabling the R-series community presets to render correctly.
+**Requirements**: MILK-01..07
 **Depends on:** Phase 13
-**Plans:** 0 plans
+**Plans:** 5 plans
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 14 to break down)
+- [x] 14-01 — D-04 AST walker (loop/while)
+- [x] 14-02 — D-04 sampler_worms alias
+- [x] 14-03 — D-03 q-var refactor (storage buffer)
+- [ ] 14-04 — D-02 per_pixel fragment pass
+- [ ] 14-05 — D-05 GLSL helpers + dev gating

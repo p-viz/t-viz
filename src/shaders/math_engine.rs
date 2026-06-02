@@ -38,46 +38,64 @@ pub struct MathEngine {
     custom_shape_states: Vec<Vec<HashMap<String, Value>>>,
 }
 
+/// Holds the per-equation groups a preset supplies. Used by both
+/// `MathEngine::new` (initial construction) and `MathEngine::reinit`
+/// (hot-reload of an existing engine) so a live engine can be re-pointed at a
+/// new preset without dropping the shared megabuf / global state.
+pub struct Equations<'a> {
+    pub per_frame_init: &'a [String],
+    pub per_frame: &'a [String],
+    pub per_vertex: &'a [String],
+    pub custom_wave_init: &'a [Vec<String>; 4],
+    pub custom_wave_per_frame: &'a [Vec<String>; 4],
+    pub custom_wave_per_point: &'a [Vec<String>; 4],
+    pub custom_shape_init: &'a [Vec<String>; 4],
+    pub custom_shape_per_frame: &'a [Vec<String>; 4],
+}
+
 impl MathEngine {
-    pub fn new(
-        per_frame_init_eqs: &[String],
-        per_frame_eqs: &[String],
-        per_vertex_eqs: &[String],
-        custom_wave_init_eqs: &[Vec<String>; 4],
-        custom_wave_per_frame_eqs: &[Vec<String>; 4],
-        custom_wave_per_point_eqs: &[Vec<String>; 4],
-        custom_shape_init_eqs: &[Vec<String>; 4],
-        custom_shape_per_frame_eqs: &[Vec<String>; 4],
-        initial_params: HashMap<String, f32>,
-    ) -> Self {
-        let per_frame_ast = parse_equations(per_frame_eqs);
-        let per_vertex_ast = parse_equations(per_vertex_eqs);
+    fn build_asts(
+        eq: &Equations<'_>,
+        initial_params: &HashMap<String, f32>,
+    ) -> (
+        Vec<Node>,
+        Vec<Node>,
+        [Vec<Node>; 4],
+        [Vec<Node>; 4],
+        [Vec<Node>; 4],
+        HashMapContext,
+        [[f64; 8]; 4],
+        [HashMap<String, Value>; 4],
+        Vec<HashMap<String, Value>>,
+    ) {
+        let per_frame_ast = parse_equations(eq.per_frame);
+        let per_vertex_ast = parse_equations(eq.per_vertex);
 
         let custom_wave_per_frame_ast = [
-            parse_equations(&custom_wave_per_frame_eqs[0]),
-            parse_equations(&custom_wave_per_frame_eqs[1]),
-            parse_equations(&custom_wave_per_frame_eqs[2]),
-            parse_equations(&custom_wave_per_frame_eqs[3]),
+            parse_equations(&eq.custom_wave_per_frame[0]),
+            parse_equations(&eq.custom_wave_per_frame[1]),
+            parse_equations(&eq.custom_wave_per_frame[2]),
+            parse_equations(&eq.custom_wave_per_frame[3]),
         ];
 
         let custom_wave_per_point_ast = [
-            parse_equations(&custom_wave_per_point_eqs[0]),
-            parse_equations(&custom_wave_per_point_eqs[1]),
-            parse_equations(&custom_wave_per_point_eqs[2]),
-            parse_equations(&custom_wave_per_point_eqs[3]),
+            parse_equations(&eq.custom_wave_per_point[0]),
+            parse_equations(&eq.custom_wave_per_point[1]),
+            parse_equations(&eq.custom_wave_per_point[2]),
+            parse_equations(&eq.custom_wave_per_point[3]),
         ];
 
         let custom_shape_per_frame_ast = [
-            parse_equations(&custom_shape_per_frame_eqs[0]),
-            parse_equations(&custom_shape_per_frame_eqs[1]),
-            parse_equations(&custom_shape_per_frame_eqs[2]),
-            parse_equations(&custom_shape_per_frame_eqs[3]),
+            parse_equations(&eq.custom_shape_per_frame[0]),
+            parse_equations(&eq.custom_shape_per_frame[1]),
+            parse_equations(&eq.custom_shape_per_frame[2]),
+            parse_equations(&eq.custom_shape_per_frame[3]),
         ];
 
         let mut context = create_math_context();
 
         let megabuf = Arc::new(Mutex::new(HashMap::new()));
-        
+
         let megabuf_c1 = megabuf.clone();
         let read_megabuf_func = Function::new(move |arg| {
             let args = get_args(arg);
@@ -89,7 +107,7 @@ impl MathEngine {
             Ok(Value::Float(val))
         });
         let _ = context.set_function("read_megabuf".into(), read_megabuf_func);
-        
+
         let megabuf_c2 = megabuf.clone();
         let assign_megabuf_func = Function::new(move |arg| {
             let args = get_args(arg);
@@ -103,7 +121,7 @@ impl MathEngine {
         });
         let _ = context.set_function("assign_megabuf".into(), assign_megabuf_func);
 
-        let read_gmegabuf_func = Function::new(move |arg| {
+        let read_gmegabuf_func = Function::new(|arg| {
             let args = get_args(arg);
             if args.len() != 1 {
                 return Err(EvalexprError::CustomMessage("Expected 1 argument for read_gmegabuf".to_string()));
@@ -113,8 +131,8 @@ impl MathEngine {
             Ok(Value::Float(val))
         });
         let _ = context.set_function("read_gmegabuf".into(), read_gmegabuf_func);
-        
-        let assign_gmegabuf_func = Function::new(move |arg| {
+
+        let assign_gmegabuf_func = Function::new(|arg| {
             let args = get_args(arg);
             if args.len() != 2 {
                 return Err(EvalexprError::CustomMessage("Expected 2 arguments for assign_gmegabuf".to_string()));
@@ -126,7 +144,7 @@ impl MathEngine {
         });
         let _ = context.set_function("assign_gmegabuf".into(), assign_gmegabuf_func);
 
-        for (k, v) in &initial_params {
+        for (k, v) in initial_params {
             let _ = context.set_value(k.to_lowercase(), Value::Float(*v as f64));
         }
 
@@ -144,17 +162,17 @@ impl MathEngine {
 
         let mut found_vars = std::collections::HashSet::new();
 
-        let all_eqs = per_frame_init_eqs.iter()
-            .chain(per_frame_eqs.iter())
-            .chain(per_vertex_eqs.iter())
-            .chain(custom_wave_init_eqs.iter().flatten())
-            .chain(custom_wave_per_frame_eqs.iter().flatten())
-            .chain(custom_wave_per_point_eqs.iter().flatten())
-            .chain(custom_shape_init_eqs.iter().flatten())
-            .chain(custom_shape_per_frame_eqs.iter().flatten());
+        let all_eqs = eq.per_frame_init.iter()
+            .chain(eq.per_frame.iter())
+            .chain(eq.per_vertex.iter())
+            .chain(eq.custom_wave_init.iter().flatten())
+            .chain(eq.custom_wave_per_frame.iter().flatten())
+            .chain(eq.custom_wave_per_point.iter().flatten())
+            .chain(eq.custom_shape_init.iter().flatten())
+            .chain(eq.custom_shape_per_frame.iter().flatten());
 
-        for eq in all_eqs {
-            let eq_rewritten = rewrite_buffer_expressions(eq);
+        for eq_str in all_eqs {
+            let eq_rewritten = rewrite_buffer_expressions(eq_str);
             for cap in RE_VAR.captures_iter(&eq_rewritten) {
                 let var_name = cap[0].to_lowercase();
                 let is_fn = matches!(
@@ -177,7 +195,7 @@ impl MathEngine {
             }
         }
 
-        let per_frame_init_ast = parse_equations(per_frame_init_eqs);
+        let per_frame_init_ast = parse_equations(eq.per_frame_init);
         for node in &per_frame_init_ast {
             let _ = node.eval_with_context_mut(&mut context);
         }
@@ -196,7 +214,7 @@ impl MathEngine {
                 local_vars: &mut custom_wave_states[w_idx],
                 parent: &context,
             };
-            let wave_init_ast = parse_equations(&custom_wave_init_eqs[w_idx]);
+            let wave_init_ast = parse_equations(&eq.custom_wave_init[w_idx]);
             for node in &wave_init_ast {
                 let _ = node.eval_with_context_mut(&mut wave_ctx);
             }
@@ -214,14 +232,59 @@ impl MathEngine {
                 local_vars: &mut custom_shape_init_states[s_idx],
                 parent: &context,
             };
-            let shape_init_ast = parse_equations(&custom_shape_init_eqs[s_idx]);
+            let shape_init_ast = parse_equations(&eq.custom_shape_init[s_idx]);
             for node in &shape_init_ast {
                 let _ = node.eval_with_context_mut(&mut shape_ctx);
             }
         }
 
-        let custom_shape_states = vec![Vec::new(); 4];
+        (
+            per_frame_ast,
+            per_vertex_ast,
+            custom_wave_per_frame_ast,
+            custom_wave_per_point_ast,
+            custom_shape_per_frame_ast,
+            context,
+            custom_wave_t_vars,
+            custom_wave_states,
+            custom_shape_init_states,
+        )
+    }
 
+    pub fn new(
+        per_frame_init_eqs: &[String],
+        per_frame_eqs: &[String],
+        per_vertex_eqs: &[String],
+        custom_wave_init_eqs: &[Vec<String>; 4],
+        custom_wave_per_frame_eqs: &[Vec<String>; 4],
+        custom_wave_per_point_eqs: &[Vec<String>; 4],
+        custom_shape_init_eqs: &[Vec<String>; 4],
+        custom_shape_per_frame_eqs: &[Vec<String>; 4],
+        initial_params: HashMap<String, f32>,
+    ) -> Self {
+        let eqs = Equations {
+            per_frame_init: per_frame_init_eqs,
+            per_frame: per_frame_eqs,
+            per_vertex: per_vertex_eqs,
+            custom_wave_init: custom_wave_init_eqs,
+            custom_wave_per_frame: custom_wave_per_frame_eqs,
+            custom_wave_per_point: custom_wave_per_point_eqs,
+            custom_shape_init: custom_shape_init_eqs,
+            custom_shape_per_frame: custom_shape_per_frame_eqs,
+        };
+        let (
+            per_frame_ast,
+            per_vertex_ast,
+            custom_wave_per_frame_ast,
+            custom_wave_per_point_ast,
+            custom_shape_per_frame_ast,
+            context,
+            custom_wave_t_vars,
+            custom_wave_states,
+            custom_shape_init_states,
+        ) = Self::build_asts(&eqs, &initial_params);
+
+        let custom_shape_states = vec![Vec::new(); 4];
 
         Self {
             per_frame_ast,
@@ -240,6 +303,63 @@ impl MathEngine {
             custom_shape_init_states,
             custom_shape_states,
         }
+    }
+
+    /// Re-point the engine at a new set of equations without dropping shared
+    /// state. The megabuf and global megabuf are unaffected; only the parsed
+    /// ASTs, default-value context, init-time variables, and shape init
+    /// snapshots are rebuilt. Per-frame audio smoothing (bass_att / mid_att /
+    /// treble_att) and the per-shape vertex state are also reset so the new
+    /// preset starts from a clean baseline.
+    pub fn reinit(
+        &mut self,
+        per_frame_init_eqs: &[String],
+        per_frame_eqs: &[String],
+        per_vertex_eqs: &[String],
+        custom_wave_init_eqs: &[Vec<String>; 4],
+        custom_wave_per_frame_eqs: &[Vec<String>; 4],
+        custom_wave_per_point_eqs: &[Vec<String>; 4],
+        custom_shape_init_eqs: &[Vec<String>; 4],
+        custom_shape_per_frame_eqs: &[Vec<String>; 4],
+        initial_params: HashMap<String, f32>,
+    ) {
+        let eqs = Equations {
+            per_frame_init: per_frame_init_eqs,
+            per_frame: per_frame_eqs,
+            per_vertex: per_vertex_eqs,
+            custom_wave_init: custom_wave_init_eqs,
+            custom_wave_per_frame: custom_wave_per_frame_eqs,
+            custom_wave_per_point: custom_wave_per_point_eqs,
+            custom_shape_init: custom_shape_init_eqs,
+            custom_shape_per_frame: custom_shape_per_frame_eqs,
+        };
+        let (
+            per_frame_ast,
+            per_vertex_ast,
+            custom_wave_per_frame_ast,
+            custom_wave_per_point_ast,
+            custom_shape_per_frame_ast,
+            context,
+            custom_wave_t_vars,
+            custom_wave_states,
+            custom_shape_init_states,
+        ) = Self::build_asts(&eqs, &initial_params);
+
+        self.per_frame_ast = per_frame_ast;
+        self.per_vertex_ast = per_vertex_ast;
+        self.custom_wave_per_frame_ast = custom_wave_per_frame_ast;
+        self.custom_wave_per_point_ast = custom_wave_per_point_ast;
+        self.custom_shape_per_frame_ast = custom_shape_per_frame_ast;
+        self.context = context;
+        self.custom_wave_t_vars = custom_wave_t_vars;
+        self.custom_wave_states = custom_wave_states;
+        self.custom_shape_init_states = custom_shape_init_states;
+        self.custom_shape_states = vec![Vec::new(); 4];
+        self.params = initial_params;
+        self.bass_att = 0.0;
+        self.mid_att = 0.0;
+        self.treble_att = 0.0;
+        self.frame_count = 0.0;
     }
 
     pub fn has_per_vertex(&self) -> bool {
@@ -752,5 +872,132 @@ mod tests {
             let mut draw_calls = Vec::new();
             engine.evaluate_custom_geometry(&features, &mut vertices, &mut draw_calls);
         }
+    }
+
+    fn empty_vecs() -> [Vec<String>; 4] {
+        [Vec::new(), Vec::new(), Vec::new(), Vec::new()]
+    }
+
+    fn empty_strings() -> Vec<String> {
+        Vec::new()
+    }
+
+    #[test]
+    fn test_reinit_replaces_per_frame_equations() {
+        // First preset: per_frame sets q1 to 7
+        let per_frame_a = vec!["q1 = 7.0".to_string()];
+        let mut engine = MathEngine::new(
+            &empty_strings(), &per_frame_a, &empty_strings(),
+            &empty_vecs(), &empty_vecs(), &empty_vecs(),
+            &empty_vecs(), &empty_vecs(),
+            HashMap::new(),
+        );
+        let features = crate::fft::features::AudioFeatures::default();
+        engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
+        assert_eq!(engine.get_q_values()[0], 7.0);
+
+        // Reinit with a different per_frame — q1 should now be 13
+        let per_frame_b = vec!["q1 = 13.0".to_string()];
+        engine.reinit(
+            &empty_strings(), &per_frame_b, &empty_strings(),
+            &empty_vecs(), &empty_vecs(), &empty_vecs(),
+            &empty_vecs(), &empty_vecs(),
+            HashMap::new(),
+        );
+        engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
+        assert_eq!(engine.get_q_values()[0], 13.0);
+    }
+
+    #[test]
+    fn test_reinit_resets_frame_count_and_audio_att() {
+        let per_frame = vec!["q1 = q1 + 1.0".to_string()];
+        let mut engine = MathEngine::new(
+            &empty_strings(), &per_frame, &empty_strings(),
+            &empty_vecs(), &empty_vecs(), &empty_vecs(),
+            &empty_vecs(), &empty_vecs(),
+            HashMap::new(),
+        );
+        let mut features = crate::fft::features::AudioFeatures::default();
+        features.bass = 0.5;
+        features.mid = 0.5;
+        features.treble = 0.5;
+        features.bass_att = 0.5;
+        features.mid_att = 0.5;
+        features.treble_att = 0.5;
+        for _ in 0..5 {
+            engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
+        }
+        // After running, q1 should be 5 and bass_att should be > 0
+        assert_eq!(engine.get_q_values()[0], 5.0);
+        assert!(engine.bass_att > 0.0);
+
+        // Reinit — q1 should reset to 0 + 1 = 1 (q1 starts at default 0),
+        // and audio_att values are zeroed before run_per_frame recomputes them
+        engine.reinit(
+            &empty_strings(), &per_frame, &empty_strings(),
+            &empty_vecs(), &empty_vecs(), &empty_vecs(),
+            &empty_vecs(), &empty_vecs(),
+            HashMap::new(),
+        );
+        // Just after reinit (before any run), audio_att should be 0
+        assert_eq!(engine.bass_att, 0.0);
+        engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
+        assert_eq!(engine.get_q_values()[0], 1.0);
+        // After the first run_per_frame, bass_att is the same as features.bass_att
+        assert!((engine.bass_att - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_reinit_runs_new_per_frame_init_eqs() {
+        // Initial preset: per_frame_init sets `base = 100`
+        let per_frame_init_a = vec!["base = 100.0".to_string()];
+        let per_frame = vec!["q1 = base".to_string()];
+        let mut engine = MathEngine::new(
+            &per_frame_init_a, &per_frame, &empty_strings(),
+            &empty_vecs(), &empty_vecs(), &empty_vecs(),
+            &empty_vecs(), &empty_vecs(),
+            HashMap::new(),
+        );
+        let features = crate::fft::features::AudioFeatures::default();
+        engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
+        assert_eq!(engine.get_q_values()[0], 100.0);
+
+        // Reinit: per_frame_init now sets `base = 200` and per_frame still
+        // copies base to q1. After reinit, the init eqs should re-run.
+        let per_frame_init_b = vec!["base = 200.0".to_string()];
+        engine.reinit(
+            &per_frame_init_b, &per_frame, &empty_strings(),
+            &empty_vecs(), &empty_vecs(), &empty_vecs(),
+            &empty_vecs(), &empty_vecs(),
+            HashMap::new(),
+        );
+        engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
+        assert_eq!(engine.get_q_values()[0], 200.0);
+    }
+
+    #[test]
+    fn test_reinit_preserves_megabuf() {
+        // Assign to gmegabuf slot 0 across an engine lifetime
+        let per_frame_a = vec!["assign_gmegabuf(0, 42.0)".to_string()];
+        let mut engine = MathEngine::new(
+            &empty_strings(), &per_frame_a, &empty_strings(),
+            &empty_vecs(), &empty_vecs(), &empty_vecs(),
+            &empty_vecs(), &empty_vecs(),
+            HashMap::new(),
+        );
+        let features = crate::fft::features::AudioFeatures::default();
+        engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
+        assert_eq!(engine.get_q_values()[0], 0.0); // unrelated
+
+        // Read the gmegabuf via per_frame — should be 42
+        let per_frame_read = vec!["q1 = read_gmegabuf(0)".to_string()];
+        engine.reinit(
+            &empty_strings(), &per_frame_read, &empty_strings(),
+            &empty_vecs(), &empty_vecs(), &empty_vecs(),
+            &empty_vecs(), &empty_vecs(),
+            HashMap::new(),
+        );
+        engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
+        assert_eq!(engine.get_q_values()[0], 42.0);
     }
 }

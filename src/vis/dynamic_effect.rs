@@ -257,27 +257,44 @@ impl VisualEffect for DynamicEffect {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: false },
                     has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(128), // 32 floats = 128 bytes
+                    // D-02: 41 floats = 164 bytes (q1..q32 + dx/dy/cx/cy/sx/sy/warp/zoom/rot).
+                    // Matches the WGSL struct layout in milkdrop_template.wgsl.in and the
+                    // GLSL `buffer MilkDropUniforms` block in the preamble.
+                    min_binding_size: wgpu::BufferSize::new(164),
                 },
                 count: None,
             });
 
-            // Initialize MilkDrop q1..q32 storage buffer
-            let q_data = [0.0f32; 32];
+            // D-02: Initialize MilkDrop q1..q32 + per_pixel system var storage
+            // buffer. Total size 41 floats = 164 bytes. The CPU per_frame
+            // writes to this buffer once per frame; the GPU per_pixel pass
+            // overwrites dx/dy/cx/cy/sx/sy/warp/zoom/rot, and the GPU warp
+            // pass reads them — single source of truth, no stack-local copies.
+            let mut q_data = [0.0f32; 41];
+            // Default values for per_pixel system vars (match project-m semantics)
+            q_data[34] = 0.5; // cx
+            q_data[35] = 0.5; // cy
+            q_data[36] = 1.0; // sx
+            q_data[37] = 1.0; // sy
+            q_data[39] = 1.0; // zoom
             self.milkdrop_uniform_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} MilkDrop QVars Storage", self.name)),
                 contents: bytemuck::cast_slice(&q_data),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             }));
 
-            // Allocate vertex buffer for 32x24 mesh grid (4608 vertices * 16 bytes = 73,728 bytes)
-            let dummy_mesh = vec![WarpVertex { position: [0.0, 0.0], uv: [0.0, 0.0] }; 4608];
+            // D-02: Allocate vertex buffer for a fullscreen quad (4 vertices).
+            // The warp pass now uses a fullscreen quad instead of a 32x24
+            // grid mesh — per_pixel runs as a true fragment-shader pass and
+            // the warp fragment shader reads per_pixel writes from q_vars
+            // to displace the UV per pixel.
+            let dummy_mesh = vec![WarpVertex { position: [0.0, 0.0], uv: [0.0, 0.0] }; 4];
             self.vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} Mesh Vertex Buffer", self.name)),
                 contents: bytemuck::cast_slice(&dummy_mesh),
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             })));
-            self.mesh_vertex_count = 4608;
+            self.mesh_vertex_count = 4;
 
             // Allocate a large vertex buffer for custom geometry (e.g. 65536 vertices)
             let dummy_geom = vec![GeometryVertex { position: [0.0, 0.0], color: [0.0, 0.0, 0.0, 0.0] }; 65536];
@@ -794,16 +811,24 @@ impl VisualEffect for DynamicEffect {
             self.decay_factor = engine.get_param_float("fdecay", 0.98) as f32;
             self.milkdrop_decay_factor.store(self.decay_factor.to_bits(), std::sync::atomic::Ordering::Relaxed);
 
-            // Upload q1..q32 to GPU storage buffer (single write_buffer call
-            // for the whole 32-float MilkDropUniforms struct — D-03 q-var refactor
-            // eliminates the 32 individual per-var writes that the old uniform
-            // buffer path needed)
-            let q_vals = engine.get_q_values();
+            // Upload the full MilkDropUniforms struct (q1..q32 + dx/dy/cx/cy/
+            // sx/sy/warp/zoom/rot) to the GPU storage buffer in a single
+            // write_buffer call. Total 41 floats = 164 bytes. The CPU
+            // per_frame sets the initial values; the GPU per_pixel pass
+            // overwrites dx/dy/cx/cy/sx/sy/warp/zoom/rot and the GPU warp
+            // pass reads them — single source of truth, no stack-local copies.
+            let q_vals = engine.get_milkdrop_uniforms();
             if let Some(ref buf) = self.milkdrop_uniform_buffer {
                 queue.write_buffer(buf, 0, bytemuck::cast_slice(&q_vals));
             }
 
-            // Generate warped grid mesh using CPU math engine
+            // D-02: Generate the warp mesh (now a fullscreen quad — 4
+            // vertices). The CPU per_vertex AST is still evaluated inside
+            // generate_warp_mesh for any consumer (preserves backward
+            // compat for presets that set zoom/dx/dy/etc. in per_vertex),
+            // but the actual mesh is a static 4-vertex quad. The warp
+            // fragment shader applies the displacement per-pixel using
+            // q_vars.dx/dy/zoom/rot.
             let mesh = engine.generate_warp_mesh(32, 24);
             self.mesh_vertex_count = mesh.len() as u32;
             if let Some(ref v_buf) = self.vertex_buffer {

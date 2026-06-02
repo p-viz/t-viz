@@ -515,7 +515,23 @@ pub fn generate_milkdrop_preamble() -> String {
     for i in 1..=32 {
         preamble.push_str(&format!("    float q{};\n", i));
     }
-    
+
+    // D-02 per-pixel system variables. Same field order as the WGSL
+    // struct (milkdrop_template.wgsl.in) so the GLSL `buffer` block and
+    // the WGSL `var<storage, read_write>` struct share the same layout.
+    // The CPU per_frame sets these (via single write_buffer per frame),
+    // the GPU per_pixel pass overwrites them, and the GPU warp pass
+    // reads them — single source of truth, no stack-local copies.
+    preamble.push_str("    float dx;\n");
+    preamble.push_str("    float dy;\n");
+    preamble.push_str("    float cx;\n");
+    preamble.push_str("    float cy;\n");
+    preamble.push_str("    float sx;\n");
+    preamble.push_str("    float sy;\n");
+    preamble.push_str("    float warp;\n");
+    preamble.push_str("    float zoom;\n");
+    preamble.push_str("    float rot;\n");
+
     preamble.push_str("} q_vars;\n\n");
 
     // Other per-frame MilkDrop uniforms defined as constants/macros

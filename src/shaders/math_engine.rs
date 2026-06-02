@@ -474,6 +474,31 @@ impl MathEngine {
         q_vals
     }
 
+    /// D-02: get the full MilkDropUniforms struct (q1..q32 + dx/dy/cx/cy/sx/sy/warp/zoom/rot)
+    /// for upload to the q_vars storage buffer. The total size is 41 floats = 164 bytes
+    /// (matches the WGSL struct layout in milkdrop_template.wgsl.in and the GLSL
+    /// `buffer MilkDropUniforms` block in the preamble).
+    pub fn get_milkdrop_uniforms(&self) -> [f32; 41] {
+        let mut vals = [0.0f32; 41];
+        for i in 0..32 {
+            let name = format!("q{}", i + 1);
+            vals[i] = get_context_f64(&self.context, &name, 0.0) as f32;
+        }
+        // Per-pixel system variables (offset 32..40) — read from the same
+        // HashMapContext where per_frame / per_vertex equations wrote to
+        // them. Defaults match project-m semantics.
+        vals[32] = get_context_f64(&self.context, "dx", 0.0) as f32;
+        vals[33] = get_context_f64(&self.context, "dy", 0.0) as f32;
+        vals[34] = get_context_f64(&self.context, "cx", 0.5) as f32;
+        vals[35] = get_context_f64(&self.context, "cy", 0.5) as f32;
+        vals[36] = get_context_f64(&self.context, "sx", 1.0) as f32;
+        vals[37] = get_context_f64(&self.context, "sy", 1.0) as f32;
+        vals[38] = get_context_f64(&self.context, "warp", 0.0) as f32;
+        vals[39] = get_context_f64(&self.context, "zoom", 1.0) as f32;
+        vals[40] = get_context_f64(&self.context, "rot", 0.0) as f32;
+        vals
+    }
+
     pub fn generate_warp_mesh(&self, grid_w: u32, grid_h: u32) -> Vec<WarpVertex> {
         warp_mesh::generate_warp_mesh(&self.per_vertex_ast, &self.context, grid_w, grid_h)
     }

@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::LazyLock;
 use regex::Regex;
 
-use super::transpile::{glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga, inject_glsl_helpers};
+use super::transpile::{glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga, inject_glsl_helpers, rewrite_reducible_overloads};
 
 // ── Static regexes (compiled once per process lifetime) ──
 
@@ -783,6 +783,10 @@ pub fn transpile_milkdrop(source: &str, tex_wrap: bool) -> Result<String, String
 
     // 4. Preprocess for Naga (run only on user source to protect the preamble)
     let preprocessed = preprocess_for_naga(&preprocessed);
+    // 4a. D-05: Rewrite mixed-type max/min calls (vec2+scalar, int+float) that
+    // Naga's GLSL frontend can't handle. Applied after general preprocessing
+    // but before q-var rewrite so both user code patterns are covered.
+    let preprocessed = rewrite_reducible_overloads(&preprocessed);
 
     // 4b. D-03 q-var refactor: rewrite q1..q32 references in the user shader
     // to q_vars.q1..q_vars.q32 so they route through the named uniform block

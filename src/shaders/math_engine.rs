@@ -163,6 +163,7 @@ impl MathEngine {
                     "sqr" | "sqrt" | "pow" | "exp" | "log" | "log10" | "abs" |
                     "sign" | "min" | "max" | "int" | "rand" | "equal" | "above" |
                     "below" | "sigmoid" | "mod" | "if" | "loop" | "while" | "true" | "false" |
+                    "bnot" | "bor" | "band" | "shr" | "shl" | "b2n" | "inv" |
                     "read_megabuf" | "assign_megabuf" | "read_gmegabuf" | "assign_gmegabuf"
                 );
                 if !is_fn {
@@ -302,6 +303,10 @@ impl MathEngine {
             ("fvideoechozoom", 1.0), ("fvideoechoalpha", 0.0), ("nvideoorientation", 0.0),
             ("darkencenter", 0.0), ("bwrap", 0.0), ("binvert", 0.0),
             ("bbrighten", 0.0), ("bdarken", 0.0), ("bsolarize", 0.0),
+            // Per-frame 2077 / R022 effects
+            ("b1n", 0.0), ("b2n", 0.0), ("b3n", 0.0),
+            ("b1x", 0.0), ("b2x", 0.0), ("b3x", 0.0),
+            ("b1ed", 0.0), ("b2ed", 0.0), ("b3ed", 0.0),
         ];
 
         for (name, def) in &defaults {

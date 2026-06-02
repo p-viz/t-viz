@@ -91,7 +91,10 @@ pub fn evaluate_waves(
         point_vars.insert("x".to_string(), Value::Float(w_x));
         point_vars.insert("y".to_string(), Value::Float(w_y));
         for k in 1..=8 {
-            point_vars.insert(format!("t{}", k), Value::Float(custom_wave_t_vars[w_idx][k - 1]));
+            let t_name = format!("t{}", k);
+            if !point_vars.contains_key(&t_name) {
+                point_vars.insert(t_name, Value::Float(custom_wave_t_vars[w_idx][k - 1]));
+            }
         }
 
         let mut wave_vertices = Vec::with_capacity(samples);

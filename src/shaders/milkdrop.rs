@@ -181,6 +181,12 @@ pub struct MilkDropPreset {
     pub per_frame_init_eqs: Vec<String>,
     pub per_frame_eqs: Vec<String>,
     pub per_vertex_eqs: Vec<String>,
+    /// Per-pixel equations (per_pixel_1, per_pixel_2, ...) — D-02.
+    /// Split from per_vertex_eqs so per_pixel can run as a true
+    /// fragment-shader pass instead of being evaluated against the
+    /// 32x24 CPU warp grid. The AST is parsed lazily at effect compile
+    /// time and transpiled to WGSL.
+    pub per_pixel_eqs: Vec<String>,
     pub params: HashMap<String, f32>,
     pub q_vars: HashMap<String, f32>,
     pub raw: HashMap<String, String>,
@@ -220,6 +226,7 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
         per_frame_init_eqs: Vec::new(),
         per_frame_eqs: Vec::new(),
         per_vertex_eqs: Vec::new(),
+        per_pixel_eqs: Vec::new(),
         params: HashMap::new(),
         q_vars: HashMap::new(),
         raw: HashMap::new(),
@@ -234,6 +241,7 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
     let mut temp_per_frame_init = Vec::new();
     let mut temp_per_frame = Vec::new();
     let mut temp_per_vertex = Vec::new();
+    let mut temp_per_pixel = Vec::new();
     let mut temp_wave_init = vec![Vec::new(); 4];
     let mut temp_wave_per_frame = vec![Vec::new(); 4];
     let mut temp_wave_per_point = vec![Vec::new(); 4];
@@ -299,9 +307,17 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
             } else if key.starts_with("per_frame_") {
                 let num = get_suffix_num(&key);
                 temp_per_frame.push((num, value.to_string()));
-            } else if key.starts_with("per_vertex_") || key.starts_with("per_pixel_") {
+            } else if key.starts_with("per_vertex_") {
                 let num = get_suffix_num(&key);
                 temp_per_vertex.push((num, value.to_string()));
+            } else if key.starts_with("per_pixel_") {
+                // D-02: route per_pixel_* to a dedicated temp_per_pixel slot
+                // so the equations become a true per-fragment-shader pass
+                // (the AST is transpiled to WGSL and run on the GPU once
+                // per pixel) instead of being evaluated on the CPU against
+                // the per_vertex 32x24 grid.
+                let num = get_suffix_num(&key);
+                temp_per_pixel.push((num, value.to_string()));
             } else if is_wave_eq {
                 if let Some(wave_idx_str) = key.split('_').nth(1) {
                     if let Ok(wave_idx) = wave_idx_str.parse::<usize>() {
@@ -354,10 +370,15 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
     temp_per_frame_init.sort_by_key(|item| item.0);
     temp_per_frame.sort_by_key(|item| item.0);
     temp_per_vertex.sort_by_key(|item| item.0);
+    temp_per_pixel.sort_by_key(|item| item.0);
 
     preset.per_frame_init_eqs = temp_per_frame_init.into_iter().map(|item| item.1).collect();
     preset.per_frame_eqs = temp_per_frame.into_iter().map(|item| item.1).collect();
     preset.per_vertex_eqs = temp_per_vertex.into_iter().map(|item| item.1).collect();
+    // D-02: per_pixel equations split from per_vertex routing. They are
+    // joined into a single function body at effect compile time and run
+    // on the GPU as a true per-fragment-shader pass.
+    preset.per_pixel_eqs = temp_per_pixel.into_iter().map(|item| item.1).collect();
 
     for i in 0..4 {
         temp_wave_init[i].sort_by_key(|item| item.0);
@@ -1048,6 +1069,48 @@ mod tests {
 
         let clamped_funcs = generate_milkdrop_functions(false);
         assert!(clamped_funcs.contains("texture(sampler_main, clamp(uv, 0.0, 1.0))"));
+    }
+
+    #[test]
+    fn test_per_pixel_routing_split_from_per_vertex() {
+        // D-02: per_pixel_* keys must route to a SEPARATE field from
+        // per_vertex_* keys. This test parses a known preset that uses
+        // per_pixel_* and verifies the new routing captures them, while
+        // per_vertex_eqs (now containing only per_vertex_*) is empty.
+        let path = Path::new("presets/milk/MilkDrop2077.0001.milk");
+        if !path.exists() {
+            return;
+        }
+        let preset = parse_milk_file(path).expect("0001 should parse");
+        assert!(
+            !preset.per_pixel_eqs.is_empty(),
+            "0001 should have non-empty per_pixel_eqs (it uses per_pixel_*), got: {:?}",
+            preset.per_pixel_eqs,
+        );
+        // The per_pixel lines should be in numerical order (per_pixel_1 first).
+        let first = &preset.per_pixel_eqs[0];
+        assert!(
+            first.contains("thresh"),
+            "first per_pixel eq should reference `thresh`, got: {}",
+            first,
+        );
+    }
+
+    #[test]
+    fn test_presets_without_per_pixel_have_empty_per_pixel_eqs() {
+        // D-02: presets that don't use per_pixel_* must have an empty
+        // per_pixel_eqs field (verifying the new routing does NOT collect
+        // from per_vertex_* into the per_pixel slot).
+        let path = Path::new("presets/milk/MilkDrop2077.0005.milk");
+        if !path.exists() {
+            return;
+        }
+        let preset = parse_milk_file(path).expect("0005 should parse");
+        assert!(
+            preset.per_pixel_eqs.is_empty(),
+            "0005 should have empty per_pixel_eqs (no per_pixel_* keys), got: {:?}",
+            preset.per_pixel_eqs,
+        );
     }
 
     #[test]

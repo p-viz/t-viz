@@ -58,7 +58,11 @@ fn milkdrop_2077_0001_parses_and_runs() {
     assert!(preset.warp_shader.is_some(), "warp shader missing");
     assert!(preset.composite_shader.is_some(), "composite shader missing");
     assert!(!preset.per_frame_eqs.is_empty(), "no per_frame equations");
-    assert!(!preset.per_vertex_eqs.is_empty(), "no per_vertex equations");
+    // D-02: 0001 uses per_pixel_* (not per_vertex_*). After the routing
+    // split, per_pixel_eqs is the field that captures these equations
+    // for the new GPU fragment-shader pass.
+    assert!(!preset.per_pixel_eqs.is_empty(), "no per_pixel equations (0001 should have per_pixel_*)");
+    assert!(preset.per_vertex_eqs.is_empty(), "0001 should have no per_vertex_* equations");
 
     let mut engine = build_engine(&preset);
     let feats = audio_features();

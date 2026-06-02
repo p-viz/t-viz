@@ -56,3 +56,19 @@
 | 11. Audio & FFT Heap Allocation Removal | v0.85 | 2/2 | Complete | 2026-05-31 |
 | 12. Auto-scale Resolution | v0.85 | 3/3 | Complete | 2026-05-31 |
 | 13. Async GPU Readback | v0.85 | 2/2 | Complete | 2026-05-31 |
+
+### Phase 14: milkdrop-compliance
+
+Replace single-iteration loop/while with an AST walker (highest impact, unblocks the entire R-series).
+Writeback q1..q32 local writes in the warp shader to the MilkDrop uniform buffer before exit, or fold q-var reads into a single var<uniform> instead of stack locals.
+Capture per_pixel writes to dx/dy/cx/cy/sx/sy/warp/zoom/rot into the warp mesh or ideally run per_pixel as a true per-vertex pass.
+Add sampler_worms (alias to sampler_noise_lq) or remove the local declaration reference.
+Add max(vec2, scalar) and similar overloads to the GLSL helper set if any R-series warp shaders rely on them.
+
+**Goal:** [To be planned]
+**Requirements**: TBD
+**Depends on:** Phase 13
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 14 to break down)

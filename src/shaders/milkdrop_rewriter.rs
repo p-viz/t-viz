@@ -15,6 +15,14 @@ static RE_CHAR: LazyLock<regex::Regex> = LazyLock::new(|| {
         .expect("RE_CHAR: valid char literal pattern")
 });
 
+// Matches a local `sampler sampler_worms;` declaration line in translated HLSL→GLSL.
+// project-m precedent: strip the declaration since the sampler is provided as an
+// alias for sampler_noise_lq via the GLSL preamble.
+static RE_SAMPLER_WORMS_DECL: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"^\s*sampler\s+sampler_worms\s*;\s*\n?")
+        .expect("RE_SAMPLER_WORMS_DECL: matches local sampler_worms declaration line")
+});
+
 pub fn get_gmegabuf() -> &'static Mutex<HashMap<usize, f64>> {
     G_MEGABUF.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -252,4 +260,12 @@ pub fn rewrite_buffer_expressions(eq: &str) -> String {
         i += 1;
     }
     s
+}
+
+/// Strip local `sampler sampler_worms;` declarations from generated GLSL so
+/// naga does not see an unknown sampler name. The GLSL preamble aliases
+/// `sampler_worms` to `sampler_noise_lq`, so any references to it remain
+/// valid after stripping the declaration.
+pub fn strip_sampler_worms_declarations(input: &str) -> String {
+    RE_SAMPLER_WORMS_DECL.replace_all(input, "").to_string()
 }

@@ -549,7 +549,11 @@ pub fn generate_milkdrop_preamble() -> String {
     // Layout bindings for noise textures/samplers
     preamble.push_str("layout(binding = 6) uniform texture2D noise_lq_texture;\n");
     preamble.push_str("layout(binding = 7) uniform sampler noise_lq_sampler;\n");
-    preamble.push_str("#define sampler_noise_lq sampler2D(noise_lq_texture, noise_lq_sampler)\n\n");
+    preamble.push_str("#define sampler_noise_lq sampler2D(noise_lq_texture, noise_lq_sampler)\n");
+    // project-m precedent: alias sampler_worms to sampler_noise_lq so presets
+    // that declare `sampler sampler_worms;` (e.g. MilkDrop2077 R-series .0003/.0008/.0009)
+    // resolve through the existing noise_lq binding.
+    preamble.push_str("#define sampler_worms sampler_noise_lq\n\n");
 
     preamble.push_str("layout(binding = 8) uniform texture2D noise_mq_texture;\n");
     preamble.push_str("layout(binding = 9) uniform sampler noise_mq_sampler;\n");
@@ -716,6 +720,11 @@ pub fn transpile_milkdrop(source: &str, tex_wrap: bool) -> Result<String, String
 
     // 5. Inject MilkDrop preamble
     let injected = generate_milkdrop_injection(&preprocessed, tex_wrap);
+
+    // 5b. Strip local `sampler sampler_worms;` declarations — the GLSL preamble
+    // aliases sampler_worms to sampler_noise_lq, so naga only sees references
+    // (which now resolve via the alias) and never the unknown declaration.
+    let injected = super::milkdrop_rewriter::strip_sampler_worms_declarations(&injected);
 
     // 6. Transpile via Naga
     let wgsl = match glsl_to_wgsl(&injected) {

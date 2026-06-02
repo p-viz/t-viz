@@ -19,6 +19,7 @@ pub mod warp_mesh;
 pub use isf::{IsfMetadata, IsfParam, IsfField, transpile_isf};
 pub use math_context::*;
 pub use milkdrop_rewriter::*;
+pub use milkdrop_rewriter::strip_sampler_worms_declarations;
 pub use vertex_context::VertexContext;
 pub use vertex_types::*;
 

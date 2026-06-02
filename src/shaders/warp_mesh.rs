@@ -24,7 +24,7 @@ use crate::shaders::vertex_types::WarpVertex;
 /// affected by this change (per_vertex is empty for them).
 pub fn generate_warp_mesh(
     per_vertex_ast: &[Node],
-    context: &HashMapContext,
+    context: &mut HashMapContext,
     grid_w: u32,
     grid_h: u32,
 ) -> Vec<WarpVertex> {
@@ -65,16 +65,21 @@ pub fn generate_warp_mesh(
         };
 
         for node in per_vertex_ast {
-            // D-04: AST walker enables loop()/while() in per_vertex
-            // expressions. Transparent for other statements. The cap is
-            // enforced per-call inside the walker, so a per_vertex that
-            // happens to be expensive is still bounded.
             let _ = eval_node_with_fallback(node, &mut v_context);
         }
-        // Result: any per_vertex writes to zoom/dx/dy/etc. are now in
-        // the parent context (since VertexContext's local_vars shadows
-        // the parent for reads but writes propagate up). The next
-        // get_context_f64 call from the engine will pick them up.
+
+        // Propagate per_vertex writes back to the parent context so that
+        // warp parameter changes (zoom, rot, dx, dy, sx, sy, cx, cy, warp)
+        // are visible to the engine's q_vars upload. Vertex-local variables
+        // (x, y, rad, ang) are NOT propagated — they represent a single
+        // representative vertex position (center of screen) and don't belong
+        // in the per-frame context.
+        let propagate_keys = ["zoom", "rot", "warp", "dx", "dy", "sx", "sy", "cx", "cy"];
+        for key in &propagate_keys {
+            if let Some(val) = local_vars.get(*key) {
+                let _ = context.set_value(key.to_string(), val.clone());
+            }
+        }
     }
 
     // Emit a fullscreen quad: 6 vertices (2 triangles) at clip-space corners.

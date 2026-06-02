@@ -499,8 +499,8 @@ impl MathEngine {
         vals
     }
 
-    pub fn generate_warp_mesh(&self, grid_w: u32, grid_h: u32) -> Vec<WarpVertex> {
-        warp_mesh::generate_warp_mesh(&self.per_vertex_ast, &self.context, grid_w, grid_h)
+    pub fn generate_warp_mesh(&mut self, grid_w: u32, grid_h: u32) -> Vec<WarpVertex> {
+        warp_mesh::generate_warp_mesh(&self.per_vertex_ast, &mut self.context, grid_w, grid_h)
     }
 
     pub fn evaluate_custom_geometry(

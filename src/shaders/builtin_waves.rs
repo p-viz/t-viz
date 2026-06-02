@@ -12,6 +12,12 @@ pub fn evaluate_builtin_wave(
     out_vertices: &mut Vec<GeometryVertex>,
     out_draw_calls: &mut Vec<DynamicDrawCall>,
 ) {
+    // When fshader >= 1.0, the preset is shader-driven and the built-in wave
+    // should not render (projectM parity). Custom waves/shapes with their own
+    // enabled flags are unaffected.
+    let fshader = get_context_f64(context, "fshader", 0.0);
+    if fshader >= 1.0 { return; }
+
     let wave_a = get_context_f64(context, "wave_a", get_context_f64(context, "fwavealpha", 1.0));
     if wave_a <= 0.0 { return; }
 

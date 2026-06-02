@@ -435,7 +435,7 @@ impl MathEngine {
             ("b1n", 0.0), ("b2n", 0.0), ("b3n", 0.0),
             ("b1x", 0.0), ("b2x", 0.0), ("b3x", 0.0),
             ("b1ed", 0.0), ("b2ed", 0.0), ("b3ed", 0.0),
-            ("btexwrap", 1.0),
+            ("btexwrap", 1.0), ("fshader", 0.0),
         ];
 
         for (name, def) in &defaults {

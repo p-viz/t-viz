@@ -1,6 +1,163 @@
 use evalexpr::*;
 use std::collections::HashMap;
 
+/// Hard upper bound on the number of iterations the AST walker will execute
+/// for a single `loop(count, body)` or `while(cond, body)` invocation.
+///
+/// This cap is a security/safety control (D-04): a malicious or pathological
+/// preset cannot ask the walker to spin forever. The cap is per-invocation,
+/// so deeply nested loops each get their own 32-iteration budget rather than
+/// sharing one. The value is hard-coded — preset content cannot influence it.
+///
+/// R-series presets that use `loop()`/`while()` for beat-detection chains or
+/// accumulators typically iterate 4–8 times; 32 covers all known reasonable
+/// use. If a preset exceeds the cap, the walker falls back to a single
+/// iteration of the body and emits a `tracing::warn!` so the regression is
+/// visible in logs.
+pub const MAX_LOOP_ITERATIONS: usize = 32;
+
+/// Evaluate a single AST `Node` against a mutable context, with explicit
+/// handling of `loop(count, body)` and `while(cond, body)`.
+///
+/// evalexpr 8.0's `Function::new` callback cannot re-enter the parent AST
+/// body — it receives pre-evaluated `Vec<Value>` arguments and returns a
+/// single `Value`. The legacy `loop`/`while` `Function::new` registrations
+/// in `create_math_context` therefore could not iterate the body more than
+/// once (they had to return `args[1]` verbatim, which corresponds to the
+/// already-evaluated body value).
+///
+/// This walker solves that limitation by inspecting the `Node` directly
+/// before falling through to `eval_with_context_mut`. When the node is a
+/// function call with identifier `"loop"` or `"while"`, the walker
+/// re-evaluates the body `Node` against the *same* mutable context up to
+/// `MAX_LOOP_ITERATIONS` times, so writes performed by the body (e.g. `x +=
+/// 1`) persist across iterations. For all other nodes the walker is a
+/// transparent pass-through to the standard `eval_with_context_mut`.
+///
+/// `RootNode` and `Chain` (the two wrapping operators emitted by
+/// `build_operator_tree` for top-level statements) are unwrapped by
+/// recursing into their single child / sequence of children, so a
+/// `loop(...)` that is the entire content of a statement is caught before
+/// falling through to the standard evaluator. Nested
+/// `loop(2, loop(2, body))` is supported because the walker is invoked
+/// recursively on the body — when the body is itself a
+/// `FunctionIdentifier` with identifier `"loop"` or `"while"`, the
+/// recursive call handles it.
+///
+/// The walker is intentionally generic over any `ContextWithMutableVariables`
+/// implementation so it can be used with `HashMapContext` (per_frame), the
+/// `VertexContext` wrapper (per_vertex, custom_wave, custom_shape) and any
+/// other mutable context the engine constructs in the future.
+pub fn eval_node_with_loop<C: ContextWithMutableVariables>(
+    node: &Node,
+    context: &mut C,
+) -> Result<Value, EvalexprError> {
+    if let Operator::FunctionIdentifier { identifier } = node.operator() {
+        // The structure under a FunctionIdentifier node is:
+        //   FunctionIdentifier { identifier }
+        //     RootNode
+        //       Tuple
+        //         RootNode (arg 0 — e.g. count or condition)
+        //         RootNode (arg 1 — body)
+        // Each level is unwrapped before reaching the actual argument
+        // expressions. If the wrapping is missing, fall through to the
+        // standard evaluator — it will surface a proper evalexpr error to
+        // the caller.
+        let fn_children = node.children();
+        if fn_children.len() != 1 {
+            return node.eval_with_context_mut(context);
+        }
+        let tuple_node = match fn_children[0].operator() {
+            Operator::RootNode => fn_children[0].children(),
+            _ => return node.eval_with_context_mut(context),
+        };
+        if tuple_node.len() != 1 {
+            return node.eval_with_context_mut(context);
+        }
+        if !matches!(tuple_node[0].operator(), Operator::Tuple) {
+            return node.eval_with_context_mut(context);
+        }
+        let args = tuple_node[0].children();
+        if args.len() != 2 {
+            return node.eval_with_context_mut(context);
+        }
+
+        match identifier.as_str() {
+            "loop" => {
+                // loop(count, body) — evaluate count, then re-evaluate body N times.
+                let count_value = eval_node_with_loop(&args[0], context)?;
+                let count_f = val_to_f64(&count_value).unwrap_or(0.0);
+                if !count_f.is_finite() || count_f < 0.0 {
+                    return eval_node_with_loop(&args[1], context);
+                }
+                let count = count_f as usize;
+                if count > MAX_LOOP_ITERATIONS {
+                    tracing::warn!(
+                        "loop() iteration count {} exceeds cap {}; falling back to single iteration",
+                        count,
+                        MAX_LOOP_ITERATIONS
+                    );
+                    return eval_node_with_loop(&args[1], context);
+                }
+                let mut last = Value::Empty;
+                for _ in 0..count {
+                    last = eval_node_with_loop(&args[1], context)?;
+                }
+                Ok(last)
+            }
+            "while" => {
+                // while(cond, body) — re-evaluate body while cond is truthy,
+                // up to the cap. Truthiness follows project-m semantics:
+                // a number is truthy iff > 0, a bool is truthy iff true,
+                // anything else is falsy.
+                let mut last = Value::Empty;
+                for _ in 0..MAX_LOOP_ITERATIONS {
+                    let cond_value = eval_node_with_loop(&args[0], context)?;
+                    if !is_truthy(&cond_value) {
+                        break;
+                    }
+                    last = eval_node_with_loop(&args[1], context)?;
+                }
+                Ok(last)
+            }
+            // Non-loop/while function call: delegate to the standard eval
+            // path. The walker is invoked explicitly for each top-level
+            // statement by the engine, so a loop/while that is the entire
+            // statement is caught before falling through to here.
+            _ => node.eval_with_context_mut(context),
+        }
+    } else {
+        match node.operator() {
+            // `build_operator_tree` wraps every parsed expression in a
+            // `RootNode` (a single-child passthrough) and multi-statement
+            // expressions in a `Chain` (a sequence of N statements whose
+            // value is the last statement's value). Unwrap both via the
+            // walker so the inner FunctionIdentifier — if any — is seen.
+            Operator::RootNode => {
+                if let Some(child) = node.children().first() {
+                    eval_node_with_loop(child, context)
+                } else {
+                    Ok(Value::Empty)
+                }
+            }
+            Operator::Chain => {
+                let mut last = Value::Empty;
+                for child in node.children() {
+                    last = eval_node_with_loop(child, context)?;
+                }
+                Ok(last)
+            }
+            // Any other operator: transparent pass-through to standard
+            // eval. The walker is invoked explicitly for each top-level
+            // statement (per_frame, per_vertex, custom_wave_*,
+            // custom_shape_*) by the engine, so a loop/while that is the
+            // entire statement is caught at the FunctionIdentifier arm
+            // above before falling through here.
+            _ => node.eval_with_context_mut(context),
+        }
+    }
+}
+
 pub fn val_to_f64(v: &Value) -> Result<f64, EvalexprError> {
     if let Ok(f) = v.as_float() {
         Ok(f)
@@ -8,6 +165,18 @@ pub fn val_to_f64(v: &Value) -> Result<f64, EvalexprError> {
         Ok(i as f64)
     } else {
         Err(EvalexprError::expected_number(v.clone()))
+    }
+}
+
+/// Project-m truthiness test for a `Value` — used by the `while()` AST
+/// walker to decide whether to keep iterating. Mirrors project-m's
+/// "non-zero number is true, true bool is true" convention.
+fn is_truthy(v: &Value) -> bool {
+    match v {
+        Value::Boolean(b) => *b,
+        Value::Float(f) => f.is_finite() && *f > 0.0,
+        Value::Int(i) => *i > 0,
+        _ => false,
     }
 }
 
@@ -220,5 +389,124 @@ mod tests {
         // inv: 1/x with safe-zero
         assert!((eval_to_f64("inv(4)").unwrap() - 0.25).abs() < 1e-9);
         assert_eq!(eval_to_f64("inv(0)").unwrap(), 0.0);
+    }
+
+    // ── eval_node_with_loop walker tests (D-04) ────────────────────────
+    //
+    // These tests build raw AST `Node` trees via `build_operator_tree` and
+    // exercise the walker against a mutable `HashMapContext`. We bypass
+    // `create_math_context`'s registered `loop`/`while` `Function::new`
+    // stubs by evaluating with a *bare* `HashMapContext` (no pre-registered
+    // functions). That way the AST walker is the only thing that can satisfy
+    // the `loop`/`while` identifier — if the walker falls through to the
+    // standard eval, the test will fail with a `FunctionIdentifierNotFound`
+    // error rather than silently passing through the legacy stub.
+    //
+    // Each test invokes the walker the way the engine does: once per
+    // top-level statement. The `;` separator splits a multi-statement
+    // equation into independent AST nodes, and each is passed through the
+    // walker in order. This matches `parse_equations` in
+    // `src/shaders/equation_parser.rs`, which yields one `Node` per `;`-split
+    // statement.
+
+    fn run_walker_stmts(stmts: &[&str], ctx: &mut HashMapContext) -> Result<Value, EvalexprError> {
+        for stmt in stmts {
+            let node = build_operator_tree(stmt)?;
+            eprintln!("STMT: {} -> top operator = {:?}", stmt, node.operator());
+            // Dump inner structure
+            let mut stack: Vec<(usize, &Node)> = vec![(0, &node)];
+            while let Some((depth, n)) = stack.pop() {
+                let indent = "  ".repeat(depth);
+                eprintln!("{}op = {:?}", indent, n.operator());
+                for (i, c) in n.children().iter().enumerate() {
+                    eprintln!("{}  child[{}]", indent, i);
+                    stack.push((depth + 2, c));
+                }
+            }
+            eval_node_with_loop(&node, ctx)?;
+        }
+        Ok(Value::Empty)
+    }
+
+    #[test]
+    fn test_loop_iterates_with_state_persistence() {
+        // loop(3, counter = counter + 1) should increment counter 3 times.
+        // Initial counter = 0, after 3 iterations counter must be 3.
+        let mut ctx = HashMapContext::new();
+        let _ = run_walker_stmts(
+            &["counter = 0", "loop(3, counter = counter + 1)"],
+            &mut ctx,
+        )
+        .unwrap();
+        let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
+        assert_eq!(counter, 3.0, "loop(3, ...) should iterate body 3 times with writes persisting");
+    }
+
+    #[test]
+    fn test_loop_cap_exceeded_falls_back_to_single_iteration() {
+        // loop(100, counter = counter + 1) exceeds the 32-iteration cap. The
+        // walker must warn and execute the body exactly once. Initial counter
+        // = 0, so after fallback counter = 1 (not 0 and not 100).
+        let mut ctx = HashMapContext::new();
+        let _ = run_walker_stmts(
+            &["counter = 0", "loop(100, counter = counter + 1)"],
+            &mut ctx,
+        )
+        .unwrap();
+        let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
+        assert_eq!(
+            counter, 1.0,
+            "loop(100, ...) should fall back to single iteration; expected counter=1, got {}",
+            counter
+        );
+    }
+
+    #[test]
+    fn test_while_iterates_until_condition_false() {
+        // while(counter < 3, counter = counter + 1) should execute the body
+        // 3 times: counter goes 0->1 (cond 0<3 true), 1->2 (cond 1<3 true),
+        // 2->3 (cond 2<3 true), then re-evaluate cond: 3<3 false -> stop.
+        // Final counter = 3.
+        let mut ctx = HashMapContext::new();
+        let _ = run_walker_stmts(
+            &["counter = 0", "while(counter < 3, counter = counter + 1)"],
+            &mut ctx,
+        )
+        .unwrap();
+        let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
+        assert_eq!(counter, 3.0, "while should iterate until condition is false");
+    }
+
+    #[test]
+    fn test_nested_loops_accumulate_iterations() {
+        // loop(2, loop(2, counter = counter + 1)) should iterate the inner
+        // body 2*2 = 4 times. The per-call cap (32) is per-invocation, so
+        // nested calls each get their own full budget — total observed
+        // counter = 4.
+        let mut ctx = HashMapContext::new();
+        let _ = run_walker_stmts(
+            &["counter = 0", "loop(2, loop(2, counter = counter + 1))"],
+            &mut ctx,
+        )
+        .unwrap();
+        let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
+        assert_eq!(counter, 4.0, "nested loop(2, loop(2, ...)) should iterate 4 times total");
+    }
+
+    #[test]
+    fn test_walker_falls_through_to_standard_eval_for_other_calls() {
+        // sin(0) = 0 — a built-in function that is NOT loop/while. The walker
+        // must fall through to the standard eval-with-context-mut path so
+        // the function still resolves correctly. We use `create_math_context`
+        // (which registers `sin`) so the resolution path is exercised end to
+        // end: the walker does NOT handle `sin` (identifier is not
+        // "loop"/"while"), so it falls through to the standard evaluator
+        // which looks up the registered callback and returns the correct
+        // value.
+        let mut ctx = create_math_context();
+        let node = build_operator_tree("sin(0)").unwrap();
+        let result = eval_node_with_loop(&node, &mut ctx).unwrap();
+        let v = val_to_f64(&result).unwrap();
+        assert!(v.abs() < 1e-9, "sin(0) should be 0.0 via standard eval fallback, got {}", v);
     }
 }

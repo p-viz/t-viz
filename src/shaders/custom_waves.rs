@@ -134,13 +134,8 @@ pub fn evaluate_waves(
             point_vars.insert("value1".to_string(), Value::Float(smoothed_val_l * scaling));
             point_vars.insert("value2".to_string(), Value::Float(smoothed_val_r * scaling));
 
-            if b_spectrum {
-                point_vars.insert("x".to_string(), Value::Float(sample_val));
-                point_vars.insert("y".to_string(), Value::Float(0.5));
-            } else {
-                point_vars.insert("x".to_string(), Value::Float(w_x));
-                point_vars.insert("y".to_string(), Value::Float(w_y));
-            }
+            point_vars.insert("x".to_string(), Value::Float(0.5 + smoothed_val_l * scaling));
+            point_vars.insert("y".to_string(), Value::Float(0.5 + smoothed_val_r * scaling));
 
             {
                 let mut point_ctx = VertexContext {
@@ -155,8 +150,8 @@ pub fn evaluate_waves(
                 }
             }
 
-            let px = get_map_f64(&point_vars, "x", if b_spectrum { sample_val } else { w_x });
-            let py = get_map_f64(&point_vars, "y", if b_spectrum { 0.5 } else { w_y });
+            let px = get_map_f64(&point_vars, "x", 0.5);
+            let py = get_map_f64(&point_vars, "y", 0.5);
             let pr = get_map_f64(&point_vars, "r", f_r);
             let pg = get_map_f64(&point_vars, "g", f_g);
             let pb = get_map_f64(&point_vars, "b", f_b);

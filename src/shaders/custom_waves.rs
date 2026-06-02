@@ -111,8 +111,19 @@ pub fn evaluate_waves(
                 )
             };
 
-            smoothed_val_l = smoothed_val_l * smoothing + raw_audio_l * (1.0 - smoothing);
-            smoothed_val_r = smoothed_val_r * smoothing + raw_audio_r * (1.0 - smoothing);
+            // First-sample warmup: project-m's per-point wave smoothing seeds the
+            // running average with the first raw sample, otherwise smoothing=1.0
+            // (e.g. 245-wave-smooth-100.milk) latches the smoothed value to 0 forever.
+            smoothed_val_l = if i == 0 {
+                raw_audio_l
+            } else {
+                smoothed_val_l * smoothing + raw_audio_l * (1.0 - smoothing)
+            };
+            smoothed_val_r = if i == 0 {
+                raw_audio_r
+            } else {
+                smoothed_val_r * smoothing + raw_audio_r * (1.0 - smoothing)
+            };
 
             point_vars.insert("sample".to_string(), Value::Float(sample_val));
             point_vars.insert("value1".to_string(), Value::Float(smoothed_val_l * scaling));
@@ -179,5 +190,92 @@ pub fn evaluate_waves(
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fft::features::AudioFeatures;
+    use crate::shaders::math_engine::MathEngine;
+    use crate::shaders::equation_parser::parse_equations;
+    use std::collections::HashMap;
+
+    fn features_with_waveform(value: f32) -> AudioFeatures {
+        let mut features = AudioFeatures::default();
+        features.waveform = [value; 512];
+        features.waveform_l = [value; 512];
+        features.waveform_r = [value; 512];
+        features
+    }
+
+    fn make_engine_with_smoothing(smoothing: f32) -> MathEngine {
+        let mut initial = HashMap::new();
+        initial.insert("wavecode_0_enabled".to_string(), 1.0);
+        initial.insert("wavecode_0_smoothing".to_string(), smoothing);
+        initial.insert("wavecode_0_samples".to_string(), 4.0);
+        let empty = [vec![], vec![], vec![], vec![]];
+        MathEngine::new(
+            &[], &[], &[],
+            &empty, &empty,
+            &[vec!["x = value1".to_string()], vec![], vec![], vec![]],
+            &empty, &empty,
+            initial,
+        )
+    }
+
+    #[test]
+    fn test_smoothing_zero_returns_current_value() {
+        let engine = make_engine_with_smoothing(0.0);
+        let features = features_with_waveform(0.7);
+        let mut vertices = Vec::new();
+        let mut draw_calls = Vec::new();
+        let mut states = [HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new()];
+        let mut t_vars = [[0.0; 8]; 4];
+        let per_frame_ast = [vec![], vec![], vec![], vec![]];
+        let per_point_ast = [parse_equations(&["x = value1".to_string()]), vec![], vec![], vec![]];
+
+        evaluate_waves(
+            &engine.context,
+            &features,
+            &per_frame_ast,
+            &per_point_ast,
+            &mut states,
+            &mut t_vars,
+            &mut vertices,
+            &mut draw_calls,
+        );
+        assert!(!vertices.is_empty());
+        // smoothing=0 → smoothed = 0.7, x = 0.7, position = 0.7*2-1 = 0.4
+        assert!((vertices[0].position[0] - 0.4).abs() < 1e-6,
+                "smoothing=0 should pass current value through, got {}", vertices[0].position[0]);
+    }
+
+    #[test]
+    fn test_smoothing_one_seeds_with_first_sample() {
+        // smoothing=1.0 must NOT latch to 0; first raw sample is the warmup seed.
+        let engine = make_engine_with_smoothing(1.0);
+        let features = features_with_waveform(0.5);
+        let mut vertices = Vec::new();
+        let mut draw_calls = Vec::new();
+        let mut states = [HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new()];
+        let mut t_vars = [[0.0; 8]; 4];
+        let per_frame_ast = [vec![], vec![], vec![], vec![]];
+        let per_point_ast = [parse_equations(&["x = value1".to_string()]), vec![], vec![], vec![]];
+
+        evaluate_waves(
+            &engine.context,
+            &features,
+            &per_frame_ast,
+            &per_point_ast,
+            &mut states,
+            &mut t_vars,
+            &mut vertices,
+            &mut draw_calls,
+        );
+        assert!(!vertices.is_empty());
+        // First sample seeded with raw=0.5, x=0.5, position = 0.5*2-1 = 0.0
+        assert!((vertices[0].position[0] - 0.0).abs() < 1e-6,
+                "smoothing=1.0 should warmup with first sample, got position={}", vertices[0].position[0]);
     }
 }

@@ -65,7 +65,13 @@ pub fn evaluate_builtin_wave(
         let sample_val = sample_idx as f64 / (samples.max(2) - 1) as f64;
 
         let raw_audio = features.waveform[sample_idx.min(511)] as f64;
-        smoothed_val = smoothed_val * wave_smoothing + raw_audio * (1.0 - wave_smoothing);
+        // First-sample warmup so fWaveSmoothing=1.0 doesn't lock the built-in
+        // waveform to 0 (see also custom_waves.rs).
+        smoothed_val = if i == 0 {
+            raw_audio
+        } else {
+            smoothed_val * wave_smoothing + raw_audio * (1.0 - wave_smoothing)
+        };
         let audio_val = smoothed_val;
 
         let mut px = wave_x;

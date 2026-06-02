@@ -4,17 +4,23 @@ use crate::shaders::math_engine::WarpVertex;
 
 /// MilkDrop multi-pass rendering pipelines.
 ///
-/// Contains three render pipelines for the Decay, Warp, and Composite passes
-/// used in MilkDrop preset rendering. Bind groups for warp and composite
-/// are managed separately (recreated at runtime via bind_group module).
+/// Contains render pipelines for the Decay, Warp, and Composite passes
+/// used in MilkDrop preset rendering, plus an optional Per-Pixel pass for
+/// presets that declare per_pixel_* equations. Bind groups for warp and
+/// composite are managed separately (recreated at runtime via bind_group
+/// module).
 pub struct MilkDropPipelines {
     pub decay_pipeline: wgpu::RenderPipeline,
     pub warp_pipeline: wgpu::RenderPipeline,
     pub composite_pipeline: wgpu::RenderPipeline,
+    /// D-02: Per-pixel fragment shader pipeline. None for presets that have
+    /// no per_pixel_* equations. When Some, runs as the first pass (writes
+    /// only to q_vars storage buffer; output color is discarded).
+    pub per_pixel_pipeline: Option<wgpu::RenderPipeline>,
 }
 
 impl MilkDropPipelines {
-    /// Creates all three multi-pass render pipelines.
+    /// Creates all multi-pass render pipelines.
     ///
     /// - Decay pipeline: fullscreen triangle with (Zero, Constant) blending,
     ///   uses its own pipeline layout with no bind groups.
@@ -22,10 +28,15 @@ impl MilkDropPipelines {
     ///   uses the shared `pipeline_layout`.
     /// - Composite pipeline: fullscreen triangle (no input vertices),
     ///   uses the shared `pipeline_layout`.
+    /// - Per-pixel pipeline (optional): fullscreen triangle, writes to
+    ///   q_vars storage buffer. Output color is discarded.
     ///
     /// # Parameters
     /// - `warp_wgsl_source`: The dynamically compiled warp fragment shader WGSL.
     /// - `composite_wgsl_source`: The dynamically compiled composite fragment shader WGSL.
+    /// - `per_pixel_wgsl_source`: Optional per-pixel fragment shader WGSL.
+    ///   When None, the per-pixel pass is skipped entirely (presets that
+    ///   don't declare per_pixel_* equations take this branch).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
@@ -33,6 +44,7 @@ impl MilkDropPipelines {
         pipeline_layout: &wgpu::PipelineLayout,
         warp_wgsl_source: &str,
         composite_wgsl_source: &str,
+        per_pixel_wgsl_source: Option<&str>,
     ) -> Self {
         // ── Decay pass pipeline ──────────────────────────────────────────
         let decay_vs_src = r#"
@@ -244,10 +256,62 @@ impl MilkDropPipelines {
             cache: None,
         });
 
+        // ── Per-pixel pass pipeline (D-02, optional) ───────────────────
+        // Fullscreen triangle, no input vertices. Writes to q_vars storage
+        // buffer (binding 25). The output color is discarded — this pass
+        // exists purely to run the per_pixel_main() user code once per
+        // pixel so it can compute per-pixel system vars (dx, dy, cx, cy,
+        // sx, sy, warp, zoom, rot) for the GPU warp pass to read.
+        let per_pixel_pipeline = per_pixel_wgsl_source.map(|wgsl_src| {
+            let pp_vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Per-Pixel VS"),
+                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(comp_vs_src)),
+            });
+            let pp_fs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Per-Pixel FS"),
+                source: wgpu::ShaderSource::Wgsl(Cow::Owned(wgsl_src.to_string())),
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Per-Pixel Pipeline"),
+                layout: Some(pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &pp_vs,
+                    entry_point: "vs_main",
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &pp_fs,
+                    entry_point: "fs_main",
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: texture_format,
+                        // REPLACE blend: per_pixel output is discarded anyway,
+                        // and the next pass (warp) overwrites the feedback
+                        // texture with its own output. We just need the
+                        // fragment shader to actually execute per pixel.
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        });
+
         Self {
             decay_pipeline,
             warp_pipeline,
             composite_pipeline,
+            per_pixel_pipeline,
         }
     }
 }

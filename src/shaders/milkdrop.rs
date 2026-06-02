@@ -707,6 +707,24 @@ pub fn generate_milkdrop_functions(tex_wrap: bool) -> String {
     funcs.push_str("vec3 hlsl_pow(vec3 x, float y) { return pow(x, vec3(y)); }\n");
     funcs.push_str("vec4 hlsl_pow(vec4 x, float y) { return pow(x, vec4(y)); }\n\n");
 
+    // Custom MilkDrop math functions
+    funcs.push_str("float sqr(float x) { return x * x; }\n");
+    funcs.push_str("float equal(float a, float b) { return abs(a - b) < 1e-9 ? 1.0 : 0.0; }\n");
+    funcs.push_str("float above(float a, float b) { return a > b ? 1.0 : 0.0; }\n");
+    funcs.push_str("float below(float a, float b) { return a < b ? 1.0 : 0.0; }\n");
+    funcs.push_str("float sigmoid(float x, float y) { return 1.0 / (1.0 + exp(-x * y)); }\n");
+    funcs.push_str("float bnot(float x) { return float(~(int(round(x)))); }\n");
+    funcs.push_str("float bor(float a, float b) { return float(int(round(a)) | int(round(b))); }\n");
+    funcs.push_str("float band(float a, float b) { return float(int(round(a)) & int(round(b))); }\n");
+    funcs.push_str("float shr(float x, float n) { return float(int(round(x)) >> max(int(round(n)), 0)); }\n");
+    funcs.push_str("float shl(float x, float n) { return float(int(round(x)) << max(int(round(n)), 0)); }\n");
+    funcs.push_str("float b2n(float x) { return x > 0.0 ? 1.0 : 0.0; }\n");
+    funcs.push_str("float inv(float x) { return abs(x) < 1e-12 ? 0.0 : 1.0 / x; }\n");
+    funcs.push_str("float hlsl_if(float cond, float true_val, float false_val) { return cond > 0.0 ? true_val : false_val; }\n");
+    funcs.push_str("float hlsl_int(float x) { return trunc(x); }\n");
+    funcs.push_str("float rand(float x) { return fract(sin(time * 12.9898) * 43758.5453) * x; }\n");
+    funcs.push_str("float atan2(float y, float x) { return atan(y, x); }\n\n");
+
     funcs
 }
 
@@ -796,6 +814,248 @@ pub fn transpile_milkdrop(source: &str, tex_wrap: bool) -> Result<String, String
     let wgsl = postprocess_wgsl(&wgsl);
 
     Ok(wgsl)
+}
+
+/// D-02: Transpile a MilkDrop preset's per_pixel_* equations into a complete
+/// WGSL fragment shader. The resulting shader runs once per pixel, with the
+/// per_pixel_main() function body computed by joining the user's
+/// per_pixel_1, per_pixel_2, ... lines (skipping blank lines and GLSL-style
+/// comments starting with `//`).
+///
+/// The per_pixel fragment shader is a *write-only* side-effect pass: it
+/// reads the per_pixel system variables (dx, dy, cx, cy, sx, sy, warp, zoom,
+/// rot) from the `q_vars` storage buffer, runs the user's math against
+/// per-pixel locals (thresh, dx_r, dy_r, rx, ry, bass_thresh, rot_residual,
+/// du, dv, dist, ang2, mult, zm, foo, x, y, rad, ang), then writes the
+/// per_pixel system variables back to `q_vars`. The output color is
+/// discarded (composite of `(0,0,0,0)`); the GPU warp pass downstream reads
+/// the updated q_vars.
+///
+/// This is the true fragment-shader implementation of project-m's per_pixel
+/// pass — the previous architecture baked per_vertex_*-style math into a
+/// 32x24 CPU grid, which didn't actually run per-pixel math (per_vertex_*
+/// declarations shadowed it in the AST). See D-02 plan for full rationale.
+pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
+    // 1. Build the per-pixel equations from the user's equations.
+    //    Skip blank lines and GLSL-style comment lines (those starting with
+    //    `//` after optional whitespace). The user code is plain arithmetic
+    //    with no HLSL-specific syntax in the 8 shipped presets, so we don't
+    //    need the HLSL→GLSL translation pipeline that warp/composite use.
+    static RE_IF_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bif\s*\(").unwrap());
+    static RE_INT_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bint\s*\(").unwrap());
+
+    fn split_hlsl_if_args(s: &str) -> Vec<String> {
+        let mut args = Vec::new();
+        let mut current = String::new();
+        let mut depth = 0;
+        for c in s.chars() {
+            if c == '(' {
+                depth += 1;
+                current.push(c);
+            } else if c == ')' {
+                depth -= 1;
+                current.push(c);
+            } else if c == ',' && depth == 0 {
+                args.push(current.trim().to_string());
+                current = String::new();
+            } else {
+                current.push(c);
+            }
+        }
+        args.push(current.trim().to_string());
+        args
+    }
+
+    fn rewrite_hlsl_if_calls(s: &str) -> String {
+        let mut result = String::new();
+        let mut i = 0;
+        let chars: Vec<char> = s.chars().collect();
+        while i < chars.len() {
+            if i + 8 <= chars.len() && chars[i..i+8].iter().collect::<String>() == "hlsl_if(" {
+                let start_content = i + 8;
+                let mut depth = 1;
+                let mut end_content = start_content;
+                while end_content < chars.len() {
+                    if chars[end_content] == '(' {
+                        depth += 1;
+                    } else if chars[end_content] == ')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    end_content += 1;
+                }
+                if end_content < chars.len() {
+                    let content: String = chars[start_content..end_content].iter().collect();
+                    let args = split_hlsl_if_args(&content);
+                    if args.len() == 3 {
+                        let arg0 = rewrite_hlsl_if_calls(&args[0]);
+                        let arg1 = rewrite_hlsl_if_calls(&args[1]).replace(';', ",");
+                        let arg2 = rewrite_hlsl_if_calls(&args[2]).replace(';', ",");
+                        result.push_str(&format!("hlsl_if({}, ({}), ({}))", arg0, arg1, arg2));
+                    } else {
+                        result.push_str("hlsl_if(");
+                        result.push_str(&rewrite_hlsl_if_calls(&content));
+                        result.push(')');
+                    }
+                    i = end_content + 1;
+                } else {
+                    result.push_str("hlsl_if(");
+                    i += 8;
+                }
+            } else {
+                result.push(chars[i]);
+                i += 1;
+            }
+        }
+        result
+    }
+
+    let mut body_lines: Vec<String> = Vec::with_capacity(per_pixel_eqs.len());
+    for line in per_pixel_eqs {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        let line_rewritten = RE_IF_FN.replace_all(trimmed, "hlsl_if(").to_string();
+        let line_rewritten = RE_INT_FN.replace_all(&line_rewritten, "hlsl_int(").to_string();
+        let line_rewritten = rewrite_hlsl_if_calls(&line_rewritten);
+        body_lines.push(format!("    {};", line_rewritten));
+    }
+    let body = body_lines.join("\n");
+    if body.is_empty() {
+        return Err("per_pixel_eqs is empty (no per_pixel_* lines found)".to_string());
+    }
+
+    // Build the set of excluded words (keywords, builtins, and already declared locals/globals)
+    let mut excluded = std::collections::HashSet::new();
+    for name in &[
+        // Keywords / types
+        "void", "float", "int", "bool", "vec2", "vec3", "vec4", "main", "discard", "return", "struct", "true", "false", "const", "uniform", "buffer", "in", "out",
+        // Functions
+        "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqr", "sqrt", "pow", "exp", "log", "log10", "abs", "sign", "min", "max", "trunc", "fract", "round", "clamp", "mix",
+        "above", "below", "sigmoid", "bnot", "bor", "band", "shr", "shl", "b2n", "inv", "hlsl_if", "hlsl_int", "rand", "GetBlur1", "GetBlur2", "GetBlur3", "GetPixel", "texture", "sampler2D", "dot", "length", "normalize", "pow",
+        // Pre-declared variables in main()
+        "dx", "dy", "cx", "cy", "sx", "sy", "warp", "zoom", "rot",
+        "thresh", "dx_r", "dy_r", "rx", "ry", "bass_thresh", "rot_residual", "du", "dv", "dist", "ang2", "mult", "zm", "foo",
+        "x", "y", "rad", "ang", "uv_in", "fragColor",
+        // AudioBlock / Globals
+        "time", "bass", "mid", "treble", "treb", "vol", "bass_att", "mid_att", "treble_att", "treb_att", "total_energy", "total_energy_att", "vol_att", "spectral_flux", "beat", "delta_time", "resolution", "q_vars", "fps", "frame", "progress", "aspect", "texsize",
+    ] {
+        excluded.insert(name.to_string());
+    }
+    for idx in 1..=32 {
+        excluded.insert(format!("q{}", idx));
+    }
+
+    let mut declared_locals = std::collections::HashSet::new();
+    static RE_IDENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b").unwrap());
+    
+    for cap in RE_IDENT.captures_iter(&body) {
+        let name = cap.get(0).unwrap().as_str();
+        if excluded.contains(name) {
+            continue;
+        }
+        
+        let match_start = cap.get(0).unwrap().start();
+        let preceding = &body[..match_start];
+        if preceding.trim_end().ends_with('.') {
+            continue;
+        }
+        
+        declared_locals.insert(name.to_string());
+    }
+    
+    let mut declarations = String::new();
+    for var in &declared_locals {
+        declarations.push_str(&format!("    float {} = 0.0;\n", var));
+    }
+
+    // 2. Build the GLSL source for the per_pixel fragment shader.
+    //
+    //    Layout (after preamble injection by transpile_milkdrop):
+    //      - AudioBlock uniforms (binding 0) — bass, mid, treble, time, ...
+    //      - q_vars storage buffer (binding 25) — q1..q32 + dx/dy/cx/cy/sx/sy/warp/zoom/rot
+    //      - main() — read q_vars, declare locals, compute x/y/rad/ang,
+    //                 run user equations inline, write back to q_vars, return
+    //                 vec4(0,0,0,0)
+    //
+    //    We inline the user equations directly inside main so that all the local
+    //    and system variables are in scope.
+    let glsl = format!(
+        r#"// D-02: per_pixel fragment shader for MilkDrop preset.
+// Reads q_vars per_pixel system vars, runs user's per_pixel_* math against
+// per-pixel locals, writes q_vars back. Output color is discarded.
+
+void main() {{
+    // Per-pixel system variables — read from q_vars (CPU per_frame sets them).
+    float dx = q_vars.dx;
+    float dy = q_vars.dy;
+    float cx = q_vars.cx;
+    float cy = q_vars.cy;
+    float sx = q_vars.sx;
+    float sy = q_vars.sy;
+    float warp = q_vars.warp;
+    float zoom = q_vars.zoom;
+    float rot = q_vars.rot;
+
+    // Per-pixel locals — start at 0 (presets treat uninitialized state as 0).
+    float thresh = 0.0;
+    float dx_r = 0.0;
+    float dy_r = 0.0;
+    float rx = 0.0;
+    float ry = 0.0;
+    float bass_thresh = 0.0;
+    float rot_residual = 0.0;
+    float du = 0.0;
+    float dv = 0.0;
+    float dist = 0.0;
+    float ang2 = 0.0;
+    float mult = 0.0;
+    float zm = 0.0;
+    float foo = 0.0;
+
+    // Automatically declared custom local variables
+{declarations}
+    // Standard pixel coordinates (project-m convention: x, y in [0,1] from uv,
+    // rad = distance from center, ang = angle from center).
+    float x = uv_in.x;
+    float y = uv_in.y;
+    float rad = sqrt((x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5));
+    float ang = atan(y - 0.5, x - 0.5);
+
+    // Run the user's per_pixel_* equations inline.
+{body}
+
+    // Write the (potentially modified) per_pixel system vars back to q_vars.
+    // The GPU warp pass downstream reads them to displace the UV.
+    q_vars.dx = dx;
+    q_vars.dy = dy;
+    q_vars.cx = cx;
+    q_vars.cy = cy;
+    q_vars.sx = sx;
+    q_vars.sy = sy;
+    q_vars.warp = warp;
+    q_vars.zoom = zoom;
+    q_vars.rot = rot;
+
+    // Output color is unused (per_pixel is a side-effect pass).
+    fragColor = vec4(0.0, 0.0, 0.0, 0.0);
+}}
+"#,
+        declarations = declarations,
+        body = body
+    );
+
+    // 3. Transpile via the same pipeline as warp/composite: q-var rewriter
+    //    routes q1..q32 through `q_vars` (already in our GLSL — no-op for
+    //    those references — but the rewriter is idempotent). The preamble
+    //    is injected, then Naga converts GLSL → WGSL, then postprocess_wgsl
+    //    cleans up. tex_wrap=true: per_pixel doesn't sample textures, so
+    //    the flag has no effect on the per_pixel pass itself, but the
+    //    shared preamble is the same regardless of tex_wrap.
+    transpile_milkdrop(&glsl, true)
 }
 
 pub fn translate_milkdrop_hlsl_to_glsl(

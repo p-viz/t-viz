@@ -209,6 +209,7 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         cached_wgsl: None,
         cached_warp_wgsl: None,
         cached_comp_wgsl: None,
+        cached_per_pixel_wgsl: None,
     })
 }
 
@@ -226,6 +227,7 @@ pub fn load_shader_as_effect(
     let mut math_engine = None;
     let mut warp_wgsl = None;
     let mut comp_wgsl = None;
+    let mut per_pixel_wgsl = None;
     let mut isf_metadata = shader_source.isf_metadata.clone();
     let mut shadertoy_metadata = shader_source.shadertoy_metadata.clone();
     if isf_metadata.is_some() {
@@ -236,6 +238,7 @@ pub fn load_shader_as_effect(
         if shader_source.format == ShaderFormat::MilkDrop {
             warp_wgsl = shader_source.cached_warp_wgsl.clone();
             comp_wgsl = shader_source.cached_comp_wgsl.clone();
+            per_pixel_wgsl = shader_source.cached_per_pixel_wgsl.clone();
 
             let preset = super::milkdrop::parse_milk_file(&shader_source.path)
                 .map_err(|e| format!("Failed to parse .milk file: {}", e))?;
@@ -375,6 +378,16 @@ pub fn load_shader_as_effect(
                 comp_wgsl = Some(c_wgsl.clone());
                 shader_source.cached_comp_wgsl = Some(c_wgsl);
 
+                let pp_wgsl = if !preset.per_pixel_eqs.is_empty() {
+                    let w = super::milkdrop::transpile_per_pixel(&preset.per_pixel_eqs)
+                        .map_err(|e| format!("Per-pixel GLSL to WGSL error in {}: {}", shader_source.path.display(), e))?;
+                    Some(w)
+                } else {
+                    None
+                };
+                per_pixel_wgsl = pp_wgsl.clone();
+                shader_source.cached_per_pixel_wgsl = pp_wgsl;
+
                 String::new()
             }
             ShaderFormat::Unknown => {
@@ -396,6 +409,7 @@ pub fn load_shader_as_effect(
         math_engine,
         warp_wgsl,
         comp_wgsl,
+        per_pixel_wgsl,
     );
     let init_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         use crate::vis::effect_trait::VisualEffect;
@@ -614,6 +628,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 "#.to_string()),
             cached_warp_wgsl: None,
             cached_comp_wgsl: None,
+            cached_per_pixel_wgsl: None,
         };
 
         let effect_res = load_shader_as_effect(&mut source, dev, &render_config);

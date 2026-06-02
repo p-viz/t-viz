@@ -77,4 +77,5 @@ pub struct ShaderSource {
     pub cached_wgsl: Option<String>,
     pub cached_warp_wgsl: Option<String>,
     pub cached_comp_wgsl: Option<String>,
+    pub cached_per_pixel_wgsl: Option<String>,
 }

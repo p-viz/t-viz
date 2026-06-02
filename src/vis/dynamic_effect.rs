@@ -118,6 +118,9 @@ pub struct DynamicEffect {
     // Warp & Composite shader sources (multi-pass)
     warp_wgsl_source: Option<String>,
     composite_wgsl_source: Option<String>,
+    /// D-02: per_pixel fragment shader source (WGSL). None for presets
+    /// that don't declare per_pixel_* equations.
+    per_pixel_wgsl_source: Option<String>,
 
     // Shared state for MilkDrop RenderGraph nodes
     milkdrop_decay_factor: Arc<std::sync::atomic::AtomicU32>,
@@ -134,6 +137,7 @@ impl DynamicEffect {
         math_engine: Option<MathEngine>,
         warp_wgsl_source: Option<String>,
         composite_wgsl_source: Option<String>,
+        per_pixel_wgsl_source: Option<String>,
     ) -> Self {
         Self {
             name: name.into(),
@@ -164,6 +168,7 @@ impl DynamicEffect {
             composite_bind_group: None,
             warp_wgsl_source,
             composite_wgsl_source,
+            per_pixel_wgsl_source,
             milkdrop_decay_factor: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
             milkdrop_geom_draw_calls: Arc::new(Mutex::new(Vec::new())),
             milkdrop_warp_vertex_count: Arc::new(std::sync::atomic::AtomicU32::new(0)),
@@ -415,6 +420,7 @@ impl VisualEffect for DynamicEffect {
                 &pipeline_layout,
                 self.warp_wgsl_source.as_ref().expect("warp_wgsl_source: set in init() for MilkDrop"),
                 self.composite_wgsl_source.as_ref().expect("composite_wgsl_source: set in init() for MilkDrop"),
+                self.per_pixel_wgsl_source.as_deref(),
             ));
         } else {
             let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
@@ -726,6 +732,25 @@ impl VisualEffect for DynamicEffect {
             let _ = graph.compile(device, config);
         } else {
             if let Some(mp) = self.milkdrop_pipelines.take() {
+                // D-02: Per-Pixel Pass Node (optional). Runs FIRST so the
+                // GPU warp pass can read the per_pixel system vars (dx, dy,
+                // cx, cy, sx, sy, warp, zoom, rot) from q_vars. Output color
+                // is discarded — this is a write-only side-effect pass.
+                // Renders to the same feedback texture the warp pass will
+                // immediately overwrite.
+                if let Some(per_pixel_pipeline) = mp.per_pixel_pipeline {
+                    let per_pixel_node = RenderGraphNode {
+                        name: "Per-Pixel Pass".to_string(),
+                        pipeline: Some(per_pixel_pipeline),
+                        bind_group: None,
+                        output: Some("feedback".to_string()),
+                        inputs: vec![],
+                        load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                        draw_call: Box::new(FullscreenQuadDraw),
+                    };
+                    graph.add_node(per_pixel_node);
+                }
+
                 // Warp Pass Node
                 let warp_node = RenderGraphNode {
                     name: "Warp Pass".to_string(),
@@ -752,7 +777,7 @@ impl VisualEffect for DynamicEffect {
                         decay_factor: Arc::clone(&self.milkdrop_decay_factor),
                     }),
                 };
-                
+
                 // Geometry Pass Node
                 let geom_node = RenderGraphNode {
                     name: "Geometry Pass".to_string(),
@@ -767,7 +792,7 @@ impl VisualEffect for DynamicEffect {
                         geom_vertex_buffer: self.geom_vertex_buffer.as_ref().unwrap().clone(),
                     }),
                 };
-                
+
                 // Composite Pass Node
                 let comp_node = RenderGraphNode {
                     name: "Composite Pass".to_string(),
@@ -778,7 +803,7 @@ impl VisualEffect for DynamicEffect {
                     load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
                     draw_call: Box::new(FullscreenQuadDraw),
                 };
-                
+
                 graph.add_node(warp_node);
                 graph.add_node(decay_node);
                 graph.add_node(geom_node);

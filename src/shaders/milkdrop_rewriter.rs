@@ -23,6 +23,20 @@ static RE_SAMPLER_WORMS_DECL: LazyLock<regex::Regex> = LazyLock::new(|| {
         .expect("RE_SAMPLER_WORMS_DECL: matches local sampler_worms declaration line")
 });
 
+// Matches q1..q32 as whole words — used by the q-var refactor (D-03) to route
+// reads/writes in the warp shader through the existing `var<uniform> q_vars`
+// binding instead of stack-local variables. The word boundaries prevent
+// matching inside identifiers (e.g. `q1_uni`, `q123`) so the preamble's
+// `float q1_uni;` declarations are not touched.
+//
+// IMPORTANT: every alternative in the alternation is anchored with the `q`
+// prefix; otherwise `[12][0-9]` and `3[0-2]` would also match bare decimal
+// numbers like `24` and `25` (see test `does_not_match_bare_decimal_numbers`).
+static RE_Q_VAR: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"\b(q[1-9]|q[12][0-9]|q3[0-2])\b")
+        .expect("RE_Q_VAR: matches q1..q32 as whole word")
+});
+
 pub fn get_gmegabuf() -> &'static Mutex<HashMap<usize, f64>> {
     G_MEGABUF.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -268,4 +282,98 @@ pub fn rewrite_buffer_expressions(eq: &str) -> String {
 /// valid after stripping the declaration.
 pub fn strip_sampler_worms_declarations(input: &str) -> String {
     RE_SAMPLER_WORMS_DECL.replace_all(input, "").to_string()
+}
+
+/// Rewrite q1..q32 identifiers in the warp shader GLSL to `q_vars.qN`, routing
+/// reads and writes through the existing `var<uniform> q_vars` binding (see
+/// `milkdrop_template.wgsl.in:10-16`) instead of stack-local variables. This
+/// eliminates the per-frame `float q1 = q1_uni;` / `q1_uni = q1;` boilerplate
+/// in `milkdrop.rs` and gives the CPU math engine and the GPU shader one
+/// source of truth for q-var state.
+///
+/// The rewriter uses word boundaries (`\b`) so it does NOT match inside
+/// identifiers (e.g. `q1_uni`, `q123`); this is what prevents the preamble's
+/// `float q1_uni;` field declarations and the macros `_qa`..`_qh` (which
+/// reference `q1`..`q32` as bare identifiers) from being double-rewritten.
+///
+/// The rewriter must be applied to user shader code AFTER preamble injection
+/// is done by the caller — the preamble fields are intentionally NOT
+/// rewritten; only user references to `q1`..`q32` become `q_vars.q1`..`q_vars.q32`.
+pub fn rewrite_q_vars_in_warp(input: &str) -> String {
+    RE_Q_VAR
+        .replace_all(input, |caps: &regex::Captures| {
+            let q = &caps[1];
+            format!("q_vars.{}", q)
+        })
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrites_q_var_assignment() {
+        let result = rewrite_q_vars_in_warp("q1 = 0.5;");
+        assert_eq!(result, "q_vars.q1 = 0.5;");
+    }
+
+    #[test]
+    fn rewrites_q_var_reads() {
+        let result = rewrite_q_vars_in_warp("x = q1 + q2;");
+        assert_eq!(result, "x = q_vars.q1 + q_vars.q2;");
+    }
+
+    #[test]
+    fn does_not_rewrite_q123_as_q1() {
+        // q123 must NOT be split into "q1" + "23"; word boundary requires
+        // the match to end at a non-word character.
+        let result = rewrite_q_vars_in_warp("q123 = 1.0;");
+        assert_eq!(result, "q123 = 1.0;");
+    }
+
+    #[test]
+    fn rewrites_chained_q_vars() {
+        let result = rewrite_q_vars_in_warp("q32 = q1;");
+        assert_eq!(result, "q_vars.q32 = q_vars.q1;");
+    }
+
+    #[test]
+    fn does_not_rewrite_q_uni_field_declarations() {
+        // The preamble has `float q1_uni;` — the underscore is a word char,
+        // so `\b` does NOT match between `1` and `_`. The field name must
+        // remain untouched.
+        let preamble_snippet = "layout(binding = 25) uniform MilkDropUniforms {\n    float q1_uni;\n    float q32_uni;\n};\n";
+        let result = rewrite_q_vars_in_warp(preamble_snippet);
+        assert_eq!(result, preamble_snippet);
+    }
+
+    #[test]
+    fn rewrites_mixed_preset_0009_warp_snippet() {
+        // Real-world lines from MilkDrop2077.0009.milk warp shader:
+        //   warp_10: `float z = q10*24*length(((uv1.x)*(uv1.y)));`
+        //   warp_26: `q25 = 1;`
+        //   warp_27: `ret = q25*(ret1*.99-.025) + (1-q25)* GetPixel(uv_orig);`
+        let input = "float z = q10*24*length(((uv1.x)*(uv1.y)));\n\
+                     q25 = 1;\n\
+                     ret = q25*(ret1*.99-.025) + (1-q25)* GetPixel(uv_orig);\n";
+        let expected = "float z = q_vars.q10*24*length(((uv1.x)*(uv1.y)));\n\
+                        q_vars.q25 = 1;\n\
+                        ret = q_vars.q25*(ret1*.99-.025) + (1-q_vars.q25)* GetPixel(uv_orig);\n";
+        let result = rewrite_q_vars_in_warp(input);
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn does_not_match_bare_decimal_numbers() {
+        // Regression test: the previous regex used `[12][0-9]|3[0-2]` as
+        // alternatives WITHOUT the `q` prefix, so it would match the bare
+        // decimal `25` in `q10*25*...` and rewrite it to `q_vars.25` —
+        // corrupting the GLSL. The corrected pattern anchors every
+        // alternative with `q` so only `q1`..`q32` match.
+        let input = "float z = q10*25*length(((uv1.x)*(uv1.y)));";
+        let expected = "float z = q_vars.q10*25*length(((uv1.x)*(uv1.y)));";
+        let result = rewrite_q_vars_in_warp(input);
+        assert_eq!(result, expected);
+    }
 }

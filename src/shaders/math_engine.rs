@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::shaders::equation_parser::parse_equations;
-use crate::shaders::math_context::{create_math_context, get_context_f64, get_args, val_to_f64};
+use crate::shaders::math_context::{create_math_context, eval_node_with_loop, get_context_f64, get_args, val_to_f64};
 use crate::shaders::milkdrop_rewriter::{rewrite_buffer_expressions, get_gmegabuf};
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::builtin_waves;
@@ -197,7 +197,11 @@ impl MathEngine {
 
         let per_frame_init_ast = parse_equations(eq.per_frame_init);
         for node in &per_frame_init_ast {
-            let _ = node.eval_with_context_mut(&mut context);
+            // D-04: use the AST walker so per_frame_init can include
+            // loop()/while() with the 32-iteration cap. The walker is
+            // transparent for non-loop/while statements (falls through to
+            // the standard eval).
+            let _ = eval_node_with_loop(node, &mut context);
         }
 
         let mut custom_wave_t_vars = [[0.0; 8]; 4];
@@ -216,7 +220,9 @@ impl MathEngine {
             };
             let wave_init_ast = parse_equations(&eq.custom_wave_init[w_idx]);
             for node in &wave_init_ast {
-                let _ = node.eval_with_context_mut(&mut wave_ctx);
+                // D-04: AST walker handles loop()/while() inside custom_wave
+                // init expressions; transparent otherwise.
+                let _ = eval_node_with_loop(node, &mut wave_ctx);
             }
             for i in 1..=8 {
                 let t_name = format!("t{}", i);
@@ -234,7 +240,9 @@ impl MathEngine {
             };
             let shape_init_ast = parse_equations(&eq.custom_shape_init[s_idx]);
             for node in &shape_init_ast {
-                let _ = node.eval_with_context_mut(&mut shape_ctx);
+                // D-04: AST walker handles loop()/while() inside custom_shape
+                // init expressions; transparent otherwise.
+                let _ = eval_node_with_loop(node, &mut shape_ctx);
             }
         }
 
@@ -447,7 +455,9 @@ impl MathEngine {
 
         // Run per_frame equations
         for node in &self.per_frame_ast {
-            let _res: Result<Value, EvalexprError> = node.eval_with_context_mut(&mut self.context);
+            // D-04: AST walker re-enters loop()/while() bodies against the
+            // shared mutable context. Cap is enforced inside the walker.
+            let _ = eval_node_with_loop(node, &mut self.context);
         }
     }
 

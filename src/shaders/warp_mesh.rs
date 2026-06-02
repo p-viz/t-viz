@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use evalexpr::*;
 
-use crate::shaders::math_context::get_context_f64;
+use crate::shaders::math_context::{eval_node_with_loop, get_context_f64};
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::vertex_types::WarpVertex;
 
@@ -78,7 +78,12 @@ pub fn generate_warp_mesh(
                     };
 
                     for node in per_vertex_ast {
-                        let _res: Result<Value, EvalexprError> = node.eval_with_context_mut(&mut v_context);
+                        // D-04: AST walker enables loop()/while() in
+                        // per_vertex expressions. Transparent for other
+                        // statements. The cap is enforced per-call inside
+                        // the walker, so a per_vertex that happens to be
+                        // expensive is still bounded.
+                        let _ = eval_node_with_loop(node, &mut v_context);
                     }
 
                     // Read back modified parameters

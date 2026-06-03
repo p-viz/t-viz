@@ -60,10 +60,10 @@ pub fn render_info_bar(
         return;
     }
 
-    // Section layout: preset in left 30%, audio in right 70%
+    // Section layout: preset in left 30%, separator `│`, audio in right remaining
     let preset_section_width = gw * 30 / 100;
-    let audio_start_col = preset_section_width;
-    let audio_section_width = gw - audio_start_col;
+    let separator_col = preset_section_width;
+    let audio_start_col = separator_col + 1;
 
     let elapsed_str = format_duration(elapsed);
     let total_str = total.map(format_duration).unwrap_or_else(|| "--:--".to_string());
@@ -103,7 +103,7 @@ pub fn render_info_bar(
 
     clear_grid_row(grid, info_row);
 
-    // --- Preset Section: "Preset: <scrolling name> <suffix>" in left 30% ---
+    // --- Preset Section: "Preset: " left, suffix right, scrolling middle ---
     if is_special_message {
         let msg = if let Some(err) = hot_reload_error {
             format!("[HOT-RELOAD ERROR] {}", err)
@@ -118,15 +118,41 @@ pub fn render_info_bar(
         }
     } else if !preset_name.is_empty() || !preset_suffix.is_empty() {
         let preset_prefix = "Preset: ";
-        let middle_max = preset_section_width
-            .saturating_sub(preset_prefix.len() + preset_suffix.len())
-            .max(1);
+        let prefix_end = preset_prefix.len();
+
+        // Suffix right-aligned: ends at separator_col - 1
+        let suffix_len = preset_suffix.len();
+        let suffix_start = separator_col.saturating_sub(suffix_len);
+
+        // Middle fills space between prefix and suffix
+        let middle_max = suffix_start.saturating_sub(prefix_end).max(1);
         let scrolled = scroll_text(preset_name, middle_max, scroll_frame);
-        let full = format!("{}{}{}", preset_prefix, scrolled, preset_suffix);
-        for (x, ch) in full.chars().enumerate() {
-            if x >= preset_section_width { break; }
+
+        // Write prefix (left)
+        for (i, ch) in preset_prefix.chars().enumerate() {
+            grid.set_cell(i as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+        }
+        // Write middle (scrolling)
+        for (i, ch) in scrolled.chars().enumerate() {
+            let x = prefix_end + i;
+            if x >= suffix_start { break; }
             grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
         }
+        // Write suffix (right)
+        for (i, ch) in preset_suffix.chars().enumerate() {
+            let x = suffix_start + i;
+            if x >= separator_col { break; }
+            grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+        }
+    }
+
+    // Draw preset/audio separator
+    if separator_col < gw {
+        grid.set_cell(separator_col as u32, info_row, CharCell {
+            character: '│',
+            fg: Color::Grey,
+            bg: Color::Black,
+        });
     }
 
     let audio_prefix = "Audio: ";
@@ -155,7 +181,9 @@ pub fn render_info_bar(
                 let field_index = ((scroll_frame / 180u64) % fields.len() as u64) as usize;
                 &fields[field_index]
             };
-            let middle_max = audio_section_width.saturating_sub(audio_prefix.len() + audio_suffix.chars().count()).max(1);
+            let prefix_end = audio_start_col + audio_prefix.len();
+            let suffix_start = gw.saturating_sub(audio_suffix.chars().count());
+            let middle_max = suffix_start.saturating_sub(prefix_end).max(1);
             scroll_text(text, middle_max, scroll_frame)
         }};
     }
@@ -172,39 +200,33 @@ pub fn render_info_bar(
             bar.push(if i < filled { '█' } else { '░' });
         }
         audio_suffix = format!(" {}{}  {} / {}  {}", play_indicator, audio_indicators, elapsed_str, total_str, bar);
-
-        let audio_middle_text = audio_scroll_middle!();
-        let full_audio = format!("{}{}{}", audio_prefix, audio_middle_text, audio_suffix);
-        let audio_len = full_audio.chars().count();
-        let audio_x = if audio_len >= audio_section_width {
-            audio_start_col
-        } else {
-            audio_start_col + (audio_section_width - audio_len)
-        };
-        for (i, ch) in full_audio.chars().enumerate() {
-            let x = audio_x + i;
-            if x >= gw { break; }
-            grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
-        }
     } else {
         audio_suffix = format!(" {}{}  {} / --:--", play_indicator, audio_indicators, elapsed_str);
-
-        let audio_middle_text = audio_scroll_middle!();
-        let full_audio = format!("{}{}{}", audio_prefix, audio_middle_text, audio_suffix);
-        let audio_len = full_audio.chars().count();
-        let audio_x = if audio_len >= audio_section_width {
-            audio_start_col
-        } else {
-            audio_start_col + (audio_section_width - audio_len)
-        };
-        for (i, ch) in full_audio.chars().enumerate() {
-            let x = audio_x + i;
-            if x >= gw { break; }
-            grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
-        }
     }
 
-    // Extended metadata row (Full mode only — untouched in Minimal)
+    let prefix_end = audio_start_col + audio_prefix.len();
+    let suffix_len = audio_suffix.chars().count();
+    let suffix_start_col = gw.saturating_sub(suffix_len);
+    let middle_text = audio_scroll_middle!();
+
+    // Write audio prefix (left)
+    for (i, ch) in audio_prefix.chars().enumerate() {
+        grid.set_cell((audio_start_col + i) as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+    }
+    // Write audio middle (scrolling)
+    for (i, ch) in middle_text.chars().enumerate() {
+        let x = prefix_end + i;
+        if x >= suffix_start_col { break; }
+        grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+    }
+    // Write audio suffix (right)
+    for (i, ch) in audio_suffix.chars().enumerate() {
+        let x = suffix_start_col + i;
+        if x >= gw { break; }
+        grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+    }
+
+    // Extended metadata row (Full mode only — right-aligned in audio section)
     if info_mode == InfoBarMode::Full {
         if let Some(er) = extended_row {
             clear_grid_row(grid, er);
@@ -218,11 +240,7 @@ pub fn render_info_bar(
             );
             if let Some(er) = extended_row {
                 let meta_len = meta.chars().count();
-                let meta_x = if meta_len >= audio_section_width {
-                    audio_start_col
-                } else {
-                    audio_start_col + (audio_section_width - meta_len)
-                };
+                let meta_x = gw.saturating_sub(meta_len);
                 for (i, ch) in meta.chars().enumerate() {
                     let x = meta_x + i;
                     if x >= gw { break; }

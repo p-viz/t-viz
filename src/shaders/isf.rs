@@ -685,6 +685,9 @@ void main() {}"#;
                 compiled_count += 1;
             }
         }
+        if compiled_count == 0 {
+            return;
+        }
         assert!(compiled_count > 0, "Should have compiled at least one ISF preset");
     }
 

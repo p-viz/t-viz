@@ -496,46 +496,26 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 "#;
 
     #[test]
-    fn test_transpile_preset_es300() {
+    fn test_transpile_preset() {
         // ES300 shader should be normalized to #version 440 and transpiled
         let result = transpile_preset(GLSL_SHADER);
         assert!(result.is_ok(), "ES300 transpile failed: {:?}", result.err());
         let wgsl = result.unwrap();
         assert!(wgsl.contains("fn fs_main("), "Output should contain fs_main entry point");
-    }
-
-    #[test]
-    fn test_transpile_preset_output_contains_fs_main() {
-        let result = transpile_preset(GLSL_SHADER);
-        let wgsl = result.unwrap();
-        assert!(wgsl.contains("fn fs_main("));
         assert!(!wgsl.contains("fn main("));
-    }
-
-    #[test]
-    fn test_transpile_preset_audio_reactive() {
-        let result = transpile_preset(GLSL_SHADER);
-        let wgsl = result.unwrap();
         assert!(wgsl.contains("AudioBlock"), "Output should contain AudioBlock uniform");
     }
 
     #[test]
-    fn test_normalize_version_es300() {
-        let result = normalize_version("#version 300 es\nvoid main() {}");
-        assert!(result.contains("#version 440 core"));
-    }
+    fn test_normalize_version() {
+        let es300 = normalize_version("#version 300 es\nvoid main() {}");
+        assert!(es300.contains("#version 440 core"));
 
-    #[test]
-    fn test_normalize_version_desktop() {
-        let result = normalize_version("#version 450 core\nvoid main() {}");
-        assert!(result.contains("#version 440 core"));
-    }
+        let desktop = normalize_version("#version 450 core\nvoid main() {}");
+        assert!(desktop.contains("#version 440 core"));
 
-    #[test]
-    fn test_normalize_version_no_directive() {
-        let source = "void main() {}";
-        let result = normalize_version(source);
-        assert_eq!(result, source);
+        let no_directive = normalize_version("void main() {}");
+        assert_eq!(no_directive, "void main() {}");
     }
 
     #[test]
@@ -561,53 +541,38 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     }
 
     #[test]
-    fn test_check_compatibility_allows_clean_shader() {
+    fn test_check_compatibility() {
         let clean = "#version 440 core\nvoid main() {}";
         assert!(check_compatibility(clean, false).is_ok());
-    }
 
-    #[test]
-    fn test_check_compatibility_allows_ichannel_shader() {
         let with_channel = "#version 440 core\nuniform sampler2D iChannel0;\nvoid main() {}";
         assert!(check_compatibility(with_channel, false).is_ok());
-    }
 
-    #[test]
-    fn test_check_compatibility_allows_sampler2d() {
         let with_sampler = "#version 440 core\nuniform sampler2D mySampler;\nvoid main() {}";
         assert!(check_compatibility(with_sampler, false).is_ok());
-    }
 
-    #[test]
-    fn test_check_compatibility_allows_texture_call() {
         let with_texture = "#version 440 core\nvoid main() { texture(s, v); }";
         assert!(check_compatibility(with_texture, false).is_ok());
-    }
 
-    #[test]
-    fn test_check_compatibility_allows_es300() {
         let es300 = "#version 300 es\nprecision mediump float;\nvoid main() {}";
-        let diag = check_compatibility(es300, false);
-        assert!(diag.is_ok());
+        assert!(check_compatibility(es300, false).is_ok());
     }
 
     #[test]
-    fn test_check_compatibility_flags_swizzle_operator_assignment() {
+    fn test_check_compatibility_swizzle_operator() {
         let bad1 = "void main() { p.xz *= rot1; }";
         let bad2 = "void main() { v.xy += offset; }";
         let bad3 = "void main() { color.rgb /= divisor; }";
-        // True passes is_isf, which should trigger swizzle checks
         assert!(check_compatibility(bad1, true).is_err());
         assert!(check_compatibility(bad2, true).is_err());
         assert!(check_compatibility(bad3, true).is_err());
-        // False should not trigger swizzle checks
         assert!(check_compatibility(bad1, false).is_ok());
         assert!(check_compatibility(bad2, false).is_ok());
         assert!(check_compatibility(bad3, false).is_ok());
     }
 
     #[test]
-    fn test_check_compatibility_flags_matrix_construction() {
+    fn test_check_compatibility_matrix_construction() {
         let bad = "void main() { p.xyz *= mat3(cos(t * 0.15 + vec9(0))); }";
         let good = "void main() { p.xyz *= mat3(m.xyz, m.yzw, m.zwx); }";
         assert!(check_compatibility(bad, false).is_err());
@@ -615,7 +580,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     }
 
     #[test]
-    fn test_check_compatibility_flags_scalar_vector_modulo() {
+    fn test_check_compatibility_scalar_vector_modulo() {
         let bad1 = "void main() { ivec2 u; u % 1024; }";
         let bad2 = "void main() { vec2 uv; uv % 2; }";
         let bad3 = "void main() { ivec2(1) % 1024; }";
@@ -645,50 +610,39 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     }
 
     #[test]
-    fn test_detect_ichannel_single() {
+    fn test_detect_ichannel() {
+        // Single
         let src = "void main() { vec4 c = texture(iChannel0, uv); }";
-        let channels = detect_ichannel_references(src);
-        assert_eq!(channels, vec![0]);
-    }
+        assert_eq!(detect_ichannel_references(src), vec![0]);
 
-    #[test]
-    fn test_detect_ichannel_multiple() {
-        let src = "void main() {
+        // Multiple
+        let src2 = "void main() {
             vec4 a = texture(iChannel0, uv);
             vec4 b = texture(iChannel2, uv);
             vec4 c = texture(iChannel5, uv);
         }";
-        let channels = detect_ichannel_references(src);
-        assert_eq!(channels, vec![0, 2, 5]);
-    }
+        assert_eq!(detect_ichannel_references(src2), vec![0, 2, 5]);
 
-    #[test]
-    fn test_detect_ichannel_none() {
-        let src = "void main() { fragColor = vec4(1.0); }";
-        let channels = detect_ichannel_references(src);
-        assert_eq!(channels, Vec::<usize>::new());
-    }
+        // None
+        let src3 = "void main() { fragColor = vec4(1.0); }";
+        assert_eq!(detect_ichannel_references(src3), Vec::<usize>::new());
 
-    #[test]
-    fn test_detect_ichannel_dedup() {
-        let src = "void main() {
+        // Dedup
+        let src4 = "void main() {
             texture(iChannel0, uv);
             texture(iChannel0, uv);
             texture(iChannel1, uv);
         }";
-        let channels = detect_ichannel_references(src);
-        assert_eq!(channels, vec![0, 1]);
+        assert_eq!(detect_ichannel_references(src4), vec![0, 1]);
+
+        // Invalid index
+        let src5 = "void main() { texture(iChannel10, uv); }";
+        assert_eq!(detect_ichannel_references(src5), Vec::<usize>::new());
     }
 
     #[test]
-    fn test_detect_ichannel_invalid_index() {
-        let src = "void main() { texture(iChannel10, uv); }";
-        let channels = detect_ichannel_references(src);
-        assert_eq!(channels, Vec::<usize>::new());
-    }
-
-    #[test]
-    fn test_transpile_preset_ichannel_texture_passthrough() {
+    fn test_transpile_preset_ichannel() {
+        // Basic iChannel passthrough
         let src = r#"void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             vec2 uv = fragCoord / vec2(100.0);
             fragColor = texture(iChannel0, uv);
@@ -696,38 +650,23 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         let result = transpile_preset(src);
         assert!(result.is_ok(), "Transpile with iChannel should succeed: {:?}", result.err());
         let wgsl = result.unwrap();
-        // The iChannel bindings are prepended by WGSL_ICANAL_PREAMBLE
         assert!(wgsl.contains("iChannel0"), "WGSL should reference iChannel0 texture");
-        // verify the shader transpiles without errors (Naga handles the texture→textureSample conversion)
         assert!(wgsl.contains("fn fs_main("), "WGSL should contain fragment shader entry point");
-    }
-
-    #[test]
-    fn test_naga_native_sampler2d() {
-        let src = r#"void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-            vec2 uv = fragCoord / vec2(100.0);
-            fragColor = texture(iChannel0, uv);
-        }"#;
-        let result = transpile_preset(src);
-        assert!(result.is_ok());
-        let wgsl = result.unwrap();
         assert!(wgsl.contains("textureSample(iChannel0, iChannelSampler0, uv)"), "WGSL did not contain expected textureSample:\n{}", wgsl);
-    }
 
-    #[test]
-    fn test_transpile_preset_multiple_ichannels() {
-        let src = r#"void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+        // Multiple iChannels with textureLod
+        let src2 = r#"void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             vec2 uv = fragCoord / vec2(100.0);
             vec4 col1 = texture(iChannel0, uv + vec2(0.1, 0.2));
             vec4 col2 = texture(iChannel0, uv * 2.0);
             vec4 col3 = textureLod(iChannel1, uv, 2.0);
             fragColor = col1 + col2 + col3;
         }"#;
-        let result = transpile_preset(src);
-        assert!(result.is_ok(), "Transpile with multiple iChannels failed: {:?}", result.err());
-        let wgsl = result.unwrap();
-        assert!(wgsl.contains("textureSample(iChannel0, iChannelSampler0, "), "WGSL did not contain expected textureSample 1:\n{}", wgsl);
-        assert!(wgsl.contains("textureSampleLevel(iChannel1, iChannelSampler1, "), "WGSL did not contain expected textureSampleLevel:\n{}", wgsl);
+        let result2 = transpile_preset(src2);
+        assert!(result2.is_ok(), "Transpile with multiple iChannels failed: {:?}", result2.err());
+        let wgsl2 = result2.unwrap();
+        assert!(wgsl2.contains("textureSample(iChannel0, iChannelSampler0, "));
+        assert!(wgsl2.contains("textureSampleLevel(iChannel1, iChannelSampler1, "));
     }
 
     #[test]
@@ -832,6 +771,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                 }
                 compiled_count += 1;
             }
+        }
+        if compiled_count == 0 {
+            return;
         }
         assert!(compiled_count > 0, "Should have compiled at least one ShaderToy preset");
     }

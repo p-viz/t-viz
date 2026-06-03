@@ -6,15 +6,14 @@ use std::collections::HashMap;
 ///
 /// This cap is a security/safety control (D-04): a malicious or pathological
 /// preset cannot ask the walker to spin forever. The cap is per-invocation,
-/// so deeply nested loops each get their own 32-iteration budget rather than
-/// sharing one. The value is hard-coded — preset content cannot influence it.
+/// so deeply nested loops each get their own budget rather than sharing one.
+/// The value is hard-coded — preset content cannot influence it.
 ///
-/// R-series presets that use `loop()`/`while()` for beat-detection chains or
-/// accumulators typically iterate 4–8 times; 32 covers all known reasonable
-/// use. If a preset exceeds the cap, the walker falls back to a single
-/// iteration of the body and emits a `tracing::warn!` so the regression is
-/// visible in logs.
-pub const MAX_LOOP_ITERATIONS: usize = 32;
+/// projectM sets this to 1000. MilkDrop2077 presets use up to ~150 iterations
+/// for beat-detection chains. If a preset exceeds the cap, the walker falls
+/// back to a single iteration of the body and emits a `tracing::warn!` so the
+/// regression is visible in logs.
+pub const MAX_LOOP_ITERATIONS: usize = 1000;
 
 /// Evaluate a single AST `Node` against a mutable context, with explicit
 /// handling of `loop(count, body)` and `while(cond, body)`.
@@ -518,19 +517,19 @@ mod tests {
 
     #[test]
     fn test_loop_cap_exceeded_falls_back_to_single_iteration() {
-        // loop(100, counter = counter + 1) exceeds the 32-iteration cap. The
-        // walker must warn and execute the body exactly once. Initial counter
-        // = 0, so after fallback counter = 1 (not 0 and not 100).
+        // loop(10000, counter = counter + 1) exceeds the 1000-iteration cap.
+        // The walker must warn and execute the body exactly once. Initial
+        // counter = 0, so after fallback counter = 1 (not 0 and not 10000).
         let mut ctx = HashMapContext::new();
         let _ = run_walker_stmts(
-            &["counter = 0", "loop(100, counter = counter + 1)"],
+            &["counter = 0", "loop(10000, counter = counter + 1)"],
             &mut ctx,
         )
         .unwrap();
         let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
         assert_eq!(
             counter, 1.0,
-            "loop(100, ...) should fall back to single iteration; expected counter=1, got {}",
+            "loop(10000, ...) should fall back to single iteration; expected counter=1, got {}",
             counter
         );
     }

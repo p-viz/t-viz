@@ -93,6 +93,12 @@ pub struct EngineState {
     /// re-indexed to stay in bounds. Set by the hot-reload watcher thread;
     /// cleared by the main render loop.
     pub effects_dirty: bool,
+    /// When true, the app is running in loopback capture mode.
+    pub is_loopback: bool,
+    /// When true, the app is running in demo mode (time-based visuals).
+    pub is_demo: bool,
+    /// Frame counter for demo mode popup message.
+    pub demo_message_frames_remaining: u32,
 }
 
 impl EngineState {
@@ -128,6 +134,9 @@ impl EngineState {
             last_hot_reload_error: None,
             hot_reload_error_frames_remaining: 0,
             effects_dirty: false,
+            is_loopback: false,
+            is_demo: false,
+            demo_message_frames_remaining: 0,
         }
     }
 
@@ -251,10 +260,10 @@ impl EngineState {
 
     /// Check if the application is in a visualizing state.
     ///
-    /// Returns true if in Playing or Paused state.
+    /// Returns true if in Playing or Paused state, or in demo mode.
     /// Used to determine if FFT data should be rendered.
     pub fn is_visualizing(&self) -> bool {
-        matches!(self.app_state, AppState::Playing | AppState::Paused)
+        matches!(self.app_state, AppState::Playing | AppState::Paused) || self.is_demo
     }
 
     pub fn set_playlist(&mut self, files: Vec<String>) {

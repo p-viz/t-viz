@@ -5,9 +5,9 @@ use std::path::PathBuf;
 #[derive(Parser, Debug)]
 #[command(name = "t-viz", about = "Terminal Audio Visualizer")]
 pub struct Cli {
-    /// Path to an audio file, folder of audio files, or .m3u playlist (default: checks `music/` folder)
-    #[arg(name = "PATH")]
-    pub audio_path: Option<PathBuf>,
+    /// Path to an audio file, folder of audio files, or .m3u playlist
+    #[arg(long)]
+    pub media: Option<PathBuf>,
 
     /// FFT bin gain multiplier
     #[arg(long, default_value = "1.0")]

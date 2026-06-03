@@ -46,6 +46,11 @@ impl Engine {
         self.audio.stop();
     }
 
+    /// Start loopback capture from the default output device.
+    pub fn start_loopback(&mut self) -> Result<(), crate::audio::PlayerError> {
+        self.audio.start_loopback()
+    }
+
     /// Move playback position to the specified absolute time within the loaded audio.
     ///
     /// On success returns the actual position (as `Duration`) that playback was moved to.

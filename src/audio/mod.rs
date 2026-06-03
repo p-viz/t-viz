@@ -97,6 +97,34 @@ impl AudioEngine {
         }
     }
 
+    /// Start loopback capture from the default output device.
+    ///
+    /// Creates an input stream on the default output device (WASAPI loopback on Windows)
+    /// to capture system audio. No audio file needs to be loaded.
+    pub fn start_loopback(&mut self) -> Result<(), PlayerError> {
+        // Clear any existing player
+        self.player = None;
+
+        // Create a minimal AudioPlayer for loopback
+        let sample_rate = 48000;
+        let channels = 2;
+        let capacity = 65536;
+        let ring_buffer = Arc::new(Mutex::new(HeapRb::<f32>::new(capacity)));
+        let fft_buffer = Arc::new(Mutex::new(Vec::new()));
+        let fft_buffer_size = crate::fft::eq_bins::FFT_SIZE * 2;
+
+        let loopback_player = AudioPlayer::new_for_loopback(
+            sample_rate,
+            channels,
+            ring_buffer,
+            fft_buffer,
+            fft_buffer_size,
+        );
+
+        self.player = Some(loopback_player);
+        self.player.as_mut().unwrap().start_loopback()
+    }
+
     /// Seek the active player to the specified playback position.
     ///
     /// Returns the resulting playback position after seeking on success, or a `SeekError` if no

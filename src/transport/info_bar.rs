@@ -33,6 +33,9 @@ pub fn render_info_bar(
     skipped_message_frames: u32,
     hot_reload_error: Option<&str>,
     preset_skipped_reason: Option<&str>,
+    is_loopback: bool,
+    is_demo: bool,
+    demo_message_frames: u32,
 ) {
     let gh = grid.height();
     let gw = grid.width() as usize;
@@ -156,7 +159,13 @@ pub fn render_info_bar(
     }
 
     let audio_prefix = "Audio: ";
-    let audio_suffix;
+    let mut audio_suffix;
+
+    let demo_message = if is_demo && demo_message_frames > 0 {
+        Some("Loopback capture active — no system audio detected, running in demo mode")
+    } else {
+        None
+    };
 
     macro_rules! audio_scroll_middle {
         () => {{
@@ -188,7 +197,9 @@ pub fn render_info_bar(
         }};
     }
 
-    if let Some(total) = total {
+    if is_loopback {
+        audio_suffix = format!(" {}  PASSTHROUGH", play_indicator);
+    } else if let Some(total) = total {
         let progress = if total.as_secs_f64() > 0.0 {
             (elapsed.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0)
         } else {
@@ -204,10 +215,18 @@ pub fn render_info_bar(
         audio_suffix = format!(" {}{}  {} / --:--", play_indicator, audio_indicators, elapsed_str);
     }
 
+    if is_demo && !is_loopback && demo_message_frames <= 0 {
+        audio_suffix = format!(" {}  TIME-BASED", play_indicator);
+    }
+
     let prefix_end = audio_start_col + audio_prefix.len();
     let suffix_len = audio_suffix.chars().count();
     let suffix_start_col = gw.saturating_sub(suffix_len);
-    let middle_text = audio_scroll_middle!();
+    let mut middle_text = audio_scroll_middle!();
+
+    if let Some(msg) = demo_message {
+        middle_text = msg.to_string();
+    }
 
     // Write audio prefix (left)
     for (i, ch) in audio_prefix.chars().enumerate() {
@@ -231,7 +250,37 @@ pub fn render_info_bar(
         if let Some(er) = extended_row {
             clear_grid_row(grid, er);
         }
-        if let Some(fmt) = format_info {
+        if is_loopback {
+            let meta = " Loopback  |  PASSTHROUGH";
+            let meta_len = meta.chars().count();
+            let meta_x = gw.saturating_sub(meta_len);
+            if let Some(er) = extended_row {
+                for (i, ch) in meta.chars().enumerate() {
+                    let x = meta_x + i;
+                    if x >= gw { break; }
+                    grid.set_cell(x as u32, er, CharCell {
+                        character: ch,
+                        fg: Color::White,
+                        bg: Color::Black,
+                    });
+                }
+            }
+        } else if is_demo {
+            let meta = " Demo Mode  |  TIME-BASED";
+            let meta_len = meta.chars().count();
+            let meta_x = gw.saturating_sub(meta_len);
+            if let Some(er) = extended_row {
+                for (i, ch) in meta.chars().enumerate() {
+                    let x = meta_x + i;
+                    if x >= gw { break; }
+                    grid.set_cell(x as u32, er, CharCell {
+                        character: ch,
+                        fg: Color::White,
+                        bg: Color::Black,
+                    });
+                }
+            }
+        } else if let Some(fmt) = format_info {
             let codec = guess_codec(filename);
             let channels_str = format_channels(fmt.channels);
             let meta = format!(

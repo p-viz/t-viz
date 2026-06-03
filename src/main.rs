@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use tracing_subscriber::EnvFilter;
 
-use t_viz::audio::{duration_from_format, load_default_music, parse_m3u, scan_audio_files};
+use t_viz::audio::{duration_from_format, parse_m3u, scan_audio_files};
 use t_viz::config::Cli;
 use t_viz::controls::input::{KeyEvent, KeyboardInput};
 use t_viz::controls::TerminalGuard;
@@ -98,8 +98,8 @@ fn main() {
     let preset_interval = Duration::from_secs(cli.preset_interval);
     state.preset_interval = preset_interval;
 
-    // Load from combined positional argument (file/folder/playlist), default music folder, or run in demo mode
-    if let Some(ref path) = cli.audio_path {
+    // Load from --media flag, start loopback by default, or fall back to demo mode
+    if let Some(ref path) = cli.media {
         if !path.exists() {
             tracing::error!("Error: Specified path does not exist: {}", path.display());
             return;
@@ -130,7 +130,6 @@ fn main() {
                 }
             }
         } else {
-            // It's a file
             let ext = path.extension()
                 .and_then(|s| s.to_str())
                 .map(|s| s.to_lowercase())
@@ -161,7 +160,6 @@ fn main() {
                     }
                 }
             } else {
-                // Treat as single audio file
                 let file_path = path.to_string_lossy().to_string();
                 state.set_playlist(vec![file_path.clone()]);
                 state.current_file = Some(file_path.clone());
@@ -182,10 +180,20 @@ fn main() {
                 }
             }
         }
-    } else if !load_default_music(&mut state, &mut engine) {
-        // Music folder check failed (folder missing or empty) — demo mode
-        state.transition(AppState::Playing);
-        tracing::info!("No audio file specified — running in demo mode with time-based visualization");
+    } else {
+        // Default: loopback capture
+        if let Err(e) = engine.start_loopback() {
+            tracing::error!("Failed to start loopback: {}", e);
+            state.transition(AppState::Playing);
+            state.is_loopback = false;
+            state.is_demo = true;
+            state.demo_message_frames_remaining = 180;
+            tracing::info!("No audio device available — running in demo mode");
+        } else {
+            state.transition(AppState::Playing);
+            state.is_loopback = true;
+            tracing::info!("Loopback capture started");
+        }
     }
 
     // Initialize FFT processing components
@@ -496,6 +504,11 @@ fn main() {
                 state.skipped_message_frames_remaining = state.skipped_message_frames_remaining.saturating_sub(1);
             }
 
+            // Decrement demo message display timer
+            if state.demo_message_frames_remaining > 0 {
+                state.demo_message_frames_remaining = state.demo_message_frames_remaining.saturating_sub(1);
+            }
+
             // Decrement hot-reload error display timer (from shared state)
             // Only display error in info bar when dev_mode is enabled.
             // In non-dev mode, still consume the error state to prevent stale data accumulation.
@@ -584,7 +597,12 @@ fn main() {
             if let Some(key_event) = key_event {
                 match key_event {
                     KeyEvent::PlayPause => {
-                        if state.app_state == AppState::Playing {
+                        if state.is_loopback {
+                            // Loopback: clear FFT buffer (no true pause concept)
+                            if let Ok(mut fft_buf) = engine.player_fft_buffer().lock() {
+                                fft_buf.clear();
+                            }
+                        } else if state.app_state == AppState::Playing {
                             engine.pause();
                             state.transition(AppState::Paused);
                         } else if state.app_state == AppState::Paused {
@@ -601,41 +619,59 @@ fn main() {
                         }
                     }
                     KeyEvent::Stop => {
-                        engine.stop();
-                        state.transition(AppState::Loading);
+                        if state.is_loopback {
+                            engine.stop();
+                            state.is_loopback = false;
+                            state.is_demo = true;
+                            state.demo_message_frames_remaining = 60;
+                            tracing::info!("Loopback stopped — switching to demo mode");
+                        } else {
+                            engine.stop();
+                            state.transition(AppState::Loading);
+                        }
                     }
                     KeyEvent::Quit => {
                         state.transition(AppState::Quitting);
                         break 'running;
                     }
                     KeyEvent::SeekForward => {
-                        let seek_delta = Duration::from_secs(5);
-                        let new_pos = state.elapsed.saturating_add(seek_delta);
-                        match engine.seek(new_pos) {
-                            Err(e) => {
-                                tracing::error!("Seek forward failed: {}", e);
-                            }
-                            Ok(actual_pos) => {
-                                state.elapsed = actual_pos;
-                                tracing::info!("Seek forward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                        if state.is_loopback {
+                            // No-Op: cannot seek a live stream
+                        } else {
+                            let seek_delta = Duration::from_secs(5);
+                            let new_pos = state.elapsed.saturating_add(seek_delta);
+                            match engine.seek(new_pos) {
+                                Err(e) => {
+                                    tracing::error!("Seek forward failed: {}", e);
+                                }
+                                Ok(actual_pos) => {
+                                    state.elapsed = actual_pos;
+                                    tracing::info!("Seek forward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                                }
                             }
                         }
                     }
                     KeyEvent::SeekBackward => {
-                        let seek_delta = Duration::from_secs(5);
-                        let new_pos = state.elapsed.saturating_sub(seek_delta);
-                        match engine.seek(new_pos) {
-                            Err(e) => {
-                                tracing::error!("Seek backward failed: {}", e);
-                            }
-                            Ok(actual_pos) => {
-                                state.elapsed = actual_pos;
-                                tracing::info!("Seek backward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                        if state.is_loopback {
+                            // No-Op: cannot seek a live stream
+                        } else {
+                            let seek_delta = Duration::from_secs(5);
+                            let new_pos = state.elapsed.saturating_sub(seek_delta);
+                            match engine.seek(new_pos) {
+                                Err(e) => {
+                                    tracing::error!("Seek backward failed: {}", e);
+                                }
+                                Ok(actual_pos) => {
+                                    state.elapsed = actual_pos;
+                                    tracing::info!("Seek backward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                                }
                             }
                         }
                     }
                     KeyEvent::NextTrack => {
-                        if state.has_playlist() {
+                        if state.is_loopback {
+                            // No-Op: cannot navigate a live stream
+                        } else if state.has_playlist() {
                             if let Some(next_path) = state.next_track() {
                                 tracing::info!("Next track: {}", next_path);
                                 engine.stop();
@@ -660,7 +696,9 @@ fn main() {
                         }
                     }
                     KeyEvent::PreviousTrack => {
-                        if state.has_playlist() {
+                        if state.is_loopback {
+                            // No-Op: cannot navigate a live stream
+                        } else if state.has_playlist() {
                             if let Some(track_path) = state.previous_track() {
                                 tracing::info!("Previous track: {}", track_path);
                                 engine.stop();
@@ -1092,11 +1130,19 @@ fn main() {
                                 &transport.capabilities,
                                 &transport.glyph_renderer,
                             );
-                            let filename = state.current_file.as_deref().unwrap_or("Demo Mode");
-                            let play_state = match state.app_state {
-                                AppState::Playing => ">",
-                                AppState::Paused => "||",
-                                _ => ">>",
+                            let filename = if state.is_loopback {
+                                "Loopback Audio"
+                            } else if state.is_demo {
+                                "Demo Mode"
+                            } else {
+                                state.current_file.as_deref().unwrap_or("Demo Mode")
+                            };
+                            let play_state = if state.is_loopback { ">" } else {
+                                match state.app_state {
+                                    AppState::Playing => ">",
+                                    AppState::Paused => "||",
+                                    _ => ">>",
+                                }
                             };
                             // Build preset section for info bar (right-aligned)
                             let preset_cycling = match state.preset_repeat_mode {
@@ -1149,6 +1195,9 @@ fn main() {
                                 state.skipped_message_frames_remaining,
                                 hot_reload_error.as_deref(),
                                 preset_skipped_reason.as_deref(),
+                                state.is_loopback,
+                                state.is_demo,
+                                state.demo_message_frames_remaining,
                             );
                             let _ = output::write_grid(
                                 &transport.grid,

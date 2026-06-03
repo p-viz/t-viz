@@ -63,6 +63,33 @@ pub struct AudioPlayer {
 }
 
 impl AudioPlayer {
+    /// Create a new AudioPlayer for loopback capture (no loaded audio needed).
+    pub fn new_for_loopback(
+        sample_rate: u32,
+        channels: u16,
+        ring_buffer: Arc<Mutex<HeapRb<f32>>>,
+        fft_buffer: Arc<Mutex<Vec<f32>>>,
+        fft_buffer_size: usize,
+    ) -> Self {
+        Self {
+            stream: None,
+            ring_buffer,
+            fft_buffer,
+            loaded_audio: None,
+            sample_rate,
+            channels,
+            is_playing: false,
+            is_paused: false,
+            stop_flag: Arc::new(AtomicBool::new(false)),
+            pause_flag: Arc::new(AtomicBool::new(false)),
+            paused_ack: Arc::new(AtomicBool::new(false)),
+            decode_handle: None,
+            fft_buffer_size,
+            track_meta: None,
+            track_ended: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
     /// Create a new AudioPlayer from loaded audio data.
     ///
     /// Creates a ring buffer (32768 frames) for cpal playback and a
@@ -99,6 +126,63 @@ impl AudioPlayer {
             track_meta,
             track_ended: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Start loopback capture from the default output device.
+    ///
+    /// On Windows this uses WASAPI loopback (cpal input stream on the output device)
+    /// to capture what the user is hearing. No decode thread or ring buffer needed —
+    /// the input stream callback writes directly to the FFT snapshot buffer.
+    pub fn start_loopback(&mut self) -> Result<(), PlayerError> {
+        let host = cpal::default_host();
+        let device = host
+            .default_output_device()
+            .ok_or(PlayerError::NoDevice)?;
+
+        tracing::info!("Starting loopback capture from default output device");
+
+        let config = device
+            .default_output_config()
+            .map(|c| {
+                let cfg: cpal::StreamConfig = c.into();
+                cfg
+            })
+            .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+        tracing::info!("Loopback config: {}ch, {}Hz", config.channels, config.sample_rate.0);
+
+        fn on_error(err: cpal::StreamError) {
+            tracing::error!("cpal loopback stream error: {}", err);
+        }
+
+        let sample_rate = config.sample_rate.0;
+        let channels = config.channels;
+        let fft_buf_cb = self.fft_buffer.clone();
+        let fft_buf_size_cb = self.fft_buffer_size;
+
+        let stream = device
+            .build_input_stream::<f32, _, _>(&config, move |input: &[f32], _: &cpal::InputCallbackInfo| {
+                if let Ok(mut fb) = fft_buf_cb.lock() {
+                    fb.extend_from_slice(input);
+                    if fb.len() > fft_buf_size_cb {
+                        let drain_len = fb.len() - fft_buf_size_cb;
+                        fb.drain(..drain_len);
+                    }
+                }
+            }, on_error, None)
+            .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+        stream
+            .play()
+            .map_err(|e| PlayerError::PlayStream(e.to_string()))?;
+
+        self.stream = Some(stream);
+        self.is_playing = true;
+        self.is_paused = false;
+        self.sample_rate = sample_rate;
+        self.channels = channels;
+
+        Ok(())
     }
 
     /// Start playback.
@@ -557,9 +641,9 @@ impl AudioPlayer {
         self.sample_rate
     }
 
-    /// Get the number of channels (always 2 — mono is upmixed to stereo).
+    /// Get the number of channels.
     pub fn channels(&self) -> u16 {
-        2
+        self.channels
     }
 
     /// Get the track metadata.

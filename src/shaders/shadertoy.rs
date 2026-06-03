@@ -1,24 +1,7 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-use super::isf;
-use super::transpile::{preprocess_for_naga, postprocess_wgsl, WGSL_ICANAL_PREAMBLE};
-
-#[derive(Debug, Clone)]
-pub struct Diagnostic {
-    pub feature: String,
-    pub description: String,
-    pub span: Option<(usize, usize)>,
-}
-
-impl Diagnostic {
-    pub fn human_readable(&self) -> String {
-        let span_hint = self.span.map(|(s, e)| {
-            format!(" (around byte {}–{})", s, e)
-        }).unwrap_or_default();
-        format!("Unsupported: {} — {}{}", self.feature, self.description, span_hint)
-    }
-}
+use super::transpile::{preprocess_for_naga, postprocess_wgsl, normalize_version, find_uniform_block_span, WGSL_ICANAL_PREAMBLE};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ShaderToyInput {
@@ -47,245 +30,12 @@ pub struct ShaderToyMetadata {
     pub passes: Vec<ShaderToyPass>,
 }
 
-// ── Static regexes (compiled once per process lifetime) ──
-
-static RE_MAT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b(mat[34])\s*\("#)
-        .expect("RE_MAT: valid matrix constructor pattern")
-});
-
-static RE_DECL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b(ivec[234]|vec[234]|uvec[234])\s+(\w+)\b"#)
-        .expect("RE_DECL: valid vector type declaration pattern")
-});
-
-static RE_SWIZZLE_OP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b\w+\.(xy|xz|yz|xyz|rgb|xyzw|xz)\s*(\*=|\+=|-=|/=)"#)
-        .expect("RE_SWIZZLE_OP: valid swizzle operator assignment pattern")
-});
-
-static RE_VERSION_SHADERTOY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^\s*#\s*version\s+\d+\s*(core|es|compatibility)\s*$")
-        .expect("RE_VERSION_SHADERTOY: valid GLSL version directive pattern")
-});
-
-static RE_UNIFORM_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"uniform\s+(std140|std430|packed|buffer)?\s*(\w+)\s*\{"#)
-        .expect("RE_UNIFORM_BLOCK: valid uniform block declaration pattern")
-});
+// ── ShaderToy-specific static regexes ──
 
 static RE_MAIN_IMAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bmainImage\b")
         .expect("RE_MAIN_IMAGE: valid mainImage function pattern")
 });
-
-static RE_ICHANNEL_DIGIT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\biChannel(\d)\b")
-        .expect("RE_ICHANNEL_DIGIT: valid iChannel reference pattern")
-});
-
-fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
-    for mat in RE_MAT.find_iter(glsl) {
-        let start = mat.end();
-        let mut depth = 0;
-        let mut comma_found = false;
-        let mut end_index = None;
-        for (i, c) in glsl[start..].char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => {
-                    if depth == 0 {
-                        end_index = Some(start + i);
-                        break;
-                    } else {
-                        depth -= 1;
-                    }
-                }
-                ',' => {
-                    if depth == 0 {
-                        comma_found = true;
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(end) = end_index {
-            if !comma_found {
-                return Some(Diagnostic {
-                    feature: "Matrix Construction from Single Vector".to_string(),
-                    description: format!(
-                        "Constructing a matrix ({}) from a single vector is not supported. Use explicit components (e.g., mat2(val.xy, val.zw)).",
-                        &glsl[mat.start()..mat.end() - 2]
-                    ),
-                    span: Some((mat.start(), end + 1)),
-                });
-            }
-        }
-    }
-    None
-}
-
-fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
-    let mut vec_vars = std::collections::HashSet::new();
-    vec_vars.insert("gl_FragCoord".to_string());
-    vec_vars.insert("fragCoord".to_string());
-    vec_vars.insert("uv".to_string());
-    vec_vars.insert("pos".to_string());
-    vec_vars.insert("coord".to_string());
-    
-    for cap in RE_DECL.captures_iter(glsl_source) {
-        if let Some(var_name) = cap.get(2) {
-            vec_vars.insert(var_name.as_str().to_string());
-        }
-    }
-
-    for (i, ch) in glsl_source.char_indices() {
-        if ch == '%' {
-            let lhs_slice = &glsl_source[..i];
-            let mut lhs_trimmed = lhs_slice.trim_end();
-            if lhs_trimmed.ends_with(')') {
-                let mut depth = 0;
-                let mut found_open_byte = None;
-                for (byte_idx, ch) in lhs_trimmed.char_indices().rev() {
-                    if ch == ')' {
-                        depth += 1;
-                    } else if ch == '(' {
-                        depth -= 1;
-                        if depth == 0 {
-                            found_open_byte = Some(byte_idx);
-                            break;
-                        }
-                    }
-                }
-                if let Some(open_byte) = found_open_byte {
-                    lhs_trimmed = lhs_trimmed[..open_byte].trim_end();
-                }
-            }
-            let lhs_word = lhs_trimmed
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .last()
-                .unwrap_or("");
-
-            let rhs_slice = &glsl_source[i + 1..];
-            let rhs_trimmed = rhs_slice.trim_start();
-            let rhs_word = rhs_trimmed
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .next()
-                .unwrap_or("");
-
-            let is_lhs_vector = vec_vars.contains(lhs_word) || 
-                matches!(lhs_word, "ivec2" | "vec2" | "ivec3" | "vec3" | "ivec4" | "vec4" | "uvec2" | "uvec3" | "uvec4");
-
-            if is_lhs_vector {
-                let is_rhs_vector = vec_vars.contains(rhs_word) || 
-                    matches!(rhs_word, "ivec2" | "vec2" | "ivec3" | "vec3" | "ivec4" | "vec4" | "uvec2" | "uvec3" | "uvec4");
-
-                if !is_rhs_vector {
-                    let start = i.saturating_sub(lhs_word.len() + (lhs_slice.len() - lhs_trimmed.len()));
-                    let end = i + 1 + (rhs_slice.len() - rhs_trimmed.len()) + rhs_word.len();
-                    return Some(Diagnostic {
-                        feature: "Scalar-Vector Binary Modulo".to_string(),
-                        description: format!(
-                            "Modulo operator on vector variable '{}' (e.g., u % 1024) is not supported. Use explicit vector constructor for the RHS (e.g., u % ivec2(1024)).",
-                            lhs_word
-                        ),
-                        span: Some((start, end)),
-                    });
-                }
-            }
-        }
-    }
-
-    None
-}
-
-pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagnostic> {
-    if let Some(diag) = check_matrix_constructors(glsl_source) {
-        return Err(diag);
-    }
-    if let Some(diag) = check_modulo_compatibility(glsl_source) {
-        return Err(diag);
-    }
-    if is_isf {
-        if let Some(mat) = RE_SWIZZLE_OP.find(glsl_source) {
-            return Err(Diagnostic {
-                feature: "Swizzle Operator Assignment".to_string(),
-                description: "In-place operator assignment to swizzles (e.g., p.xz *= rot) is not supported. Use explicit temporary assignments or scalar arithmetic instead.".to_string(),
-                span: Some((mat.start(), mat.end())),
-            });
-        }
-    }
-    Ok(())
-}
-
-/// Strip or rewrite GLSL version directives so Naga's GLSL-in frontend
-/// can parse the shader. Naga only accepts desktop GLSL (440/450/460);
-/// ES 300 shaders must have their version directive removed or rewritten.
-///
-/// Returns the source with the version directive replaced by `#version 440 core`.
-/// If no version directive exists, returns the source unchanged
-/// (the caller's preamble injection will add one).
-pub fn normalize_version(glsl_source: &str) -> String {
-    RE_VERSION_SHADERTOY.replace(glsl_source, "#version 440 core").to_string()
-}
-
-/// Detect if the shader already has a uniform block declaration.
-/// Returns Some(block_name) if found, None otherwise.
-///
-/// Matches GLSL uniform block syntax including layout qualifiers
-/// (std140, std430, packed, buffer).
-pub fn detect_uniform_block(glsl_source: &str) -> Option<String> {
-    RE_UNIFORM_BLOCK.captures(glsl_source).map(|c| c[2].to_string())
-}
-
-/// Find the end of a uniform block declaration by counting braces.
-/// Returns the index after the closing brace, or None if unbalanced.
-fn find_uniform_block_end(glsl_source: &str, start: usize) -> Option<usize> {
-    let mut chars = glsl_source[start..].char_indices();
-    let mut depth = 0;
-
-    while let Some((i, ch)) = chars.next() {
-        match ch {
-            '{' => depth += 1,
-            '}' if depth == 0 => return Some(start + i + 1),
-            '}' => depth -= 1,
-            _ => {}
-        }
-    }
-
-    None
-}
-
-/// Find the span of a uniform block starting from the "uniform" keyword.
-/// Returns (start_of_uniform, end_after_brace) or None.
-fn find_uniform_block_span(glsl_source: &str) -> Option<(usize, usize)> {
-    if let Some(cap) = RE_UNIFORM_BLOCK.captures(glsl_source) {
-        let start = cap.get(0).expect("uniform_block_span: capture group 0 exists when RE_UNIFORM_BLOCK matches").start();
-        let after_brace = cap.get(0).expect("uniform_block_span: capture group 0 exists when RE_UNIFORM_BLOCK matches").end();
-        let end = find_uniform_block_end(glsl_source, after_brace)?;
-        Some((start, end))
-    } else {
-        None
-    }
-}
-
-/// Inject ISF uniform struct into GLSL source.
-///
-/// Extracts SHADERDATA block, deserializes ISF metadata, generates GLSL struct,
-/// and prepends it to the source. Returns original source unchanged if no
-/// SHADERDATA block is found or if deserialization fails.
-pub fn inject_isf_uniforms(glsl_source: &str) -> String {
-    match isf::extract_isf_block(glsl_source) {
-        None => glsl_source.to_string(),
-        Some(json_str) => match isf::deserialize_isf(&json_str) {
-            Err(_) => glsl_source.to_string(),
-            Ok(metadata) => {
-                let struct_str = isf::generate_uniform_struct(&metadata.inputs);
-                format!("{}\n\n{}", struct_str, glsl_source)
-            }
-        },
-    }
-}
 
 /// Strip circular `#define time iTime` / `#define resolution iResolution` aliases
 /// that would conflict with the preamble's `#define iTime time` / `#define iResolution vec3(...)`.
@@ -675,22 +425,10 @@ pub fn has_shadertoy_entry_point(glsl_source: &str) -> bool {
     glsl_source.contains("mainImage(") && glsl_source.contains("fragCoord")
 }
 
-/// Detect which iChannelN references exist in shader source.
-/// Returns a sorted Vec of unique channel indices (0-9) that are referenced.
-pub fn detect_ichannel_references(glsl_source: &str) -> Vec<usize> {
-    let mut channels: Vec<usize> = RE_ICHANNEL_DIGIT
-        .captures_iter(glsl_source)
-        .filter_map(|cap| cap[1].parse().ok())
-        .filter(|&n| n <= 9)
-        .collect();
-    channels.sort();
-    channels.dedup();
-    channels
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shaders::transpile::{check_compatibility, normalize_version, detect_ichannel_references};
 
     // A complete Shadertoy shader matching the format of real presets (no #version directive)
     // The preamble injected by inject_shadertoy_preamble adds #version 440 core and wraps mainImage

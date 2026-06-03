@@ -147,7 +147,7 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
 
             if passes.is_empty() {
                 let mut inputs = Vec::new();
-                let ichannels = super::shadertoy::detect_ichannel_references(&final_source);
+                let ichannels = super::transpile::detect_ichannel_references(&final_source);
                 for ch in ichannels {
                     let type_ = if ch == 0 { "music".to_string() } else { "texture".to_string() };
                     inputs.push(super::shadertoy::ShaderToyInput {
@@ -276,7 +276,7 @@ pub fn load_shader_as_effect(
             ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
                 let is_isf = isf_metadata.is_some();
                 if is_isf {
-                    if let Err(diag) = super::shadertoy::check_compatibility(&shader_source.source, is_isf) {
+                    if let Err(diag) = super::transpile::check_compatibility(&shader_source.source, is_isf) {
                         return Err(diag.human_readable());
                     }
                     if let Some(ref mut metadata) = isf_metadata {
@@ -313,7 +313,7 @@ pub fn load_shader_as_effect(
                         } else {
                             format!("{}\n{}", common_code, pass.code)
                         };
-                        if let Err(diag) = super::shadertoy::check_compatibility(&combined_code, false) {
+                        if let Err(diag) = super::transpile::check_compatibility(&combined_code, false) {
                             return Err(diag.human_readable());
                         }
                         let source_with_isf = super::isf::inject_isf_uniforms(&combined_code);
@@ -481,7 +481,7 @@ fn discover_recursive_with_check(dir: &Path, results: &mut Vec<(PathBuf, ShaderF
                             let is_isf = super::isf::extract_isf_block(&content).is_some();
                             let diag = match format {
                                 ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
-                                    super::shadertoy::check_compatibility(&content, is_isf).err()
+                                    super::transpile::check_compatibility(&content, is_isf).err()
                                 }
                                 _ => None,
                             };

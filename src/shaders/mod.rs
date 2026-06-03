@@ -33,8 +33,8 @@ pub use milkdrop::{
     generate_milkdrop_functions, MILKDROP_WGSL_MAPPING, transpile_milkdrop,
     translate_milkdrop_hlsl_to_glsl, generate_milkdrop_injection,
 };
-pub use shadertoy::{inject_shadertoy_preamble, check_compatibility, transpile_preset, Diagnostic};
-pub use transpile::glsl_to_wgsl;
+pub use shadertoy::{inject_shadertoy_preamble, transpile_preset, ShaderToyMetadata};
+pub use transpile::{glsl_to_wgsl, Diagnostic, check_compatibility, normalize_version, detect_ichannel_references};
 
 pub fn substitute_milkdrop_template(template: &str, preset: &MilkDropPreset) -> String {
     template
@@ -53,7 +53,7 @@ pub fn substitute_milkdrop_template(template: &str, preset: &MilkDropPreset) -> 
         .replace("MILKDROP_Q8_VAL", &format!("{:.6}", preset.get_q("q8", 0.0)))
 }
 
-pub use shadertoy::ShaderToyMetadata;
+
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShaderFormat {

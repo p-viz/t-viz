@@ -7,7 +7,7 @@ use super::transpile::{
     extract_and_move_global_initializers, ensure_all_paths_return,
     WGSL_ICANAL_PREAMBLE,
 };
-use super::shadertoy::normalize_version;
+use super::transpile::normalize_version;
 
 /// ISF input parameter (uniform)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -654,7 +654,7 @@ void main() {}"#;
                     continue;
                 }
                 
-                if let Err(e) = crate::shaders::shadertoy::check_compatibility(&content, true) {
+                if let Err(e) = crate::shaders::transpile::check_compatibility(&content, true) {
                     errors.push((path.display().to_string(), format!("compat: {}", e.human_readable())));
                     continue;
                 }

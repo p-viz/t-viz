@@ -10,9 +10,9 @@ use std::collections::HashMap;
 /// The value is hard-coded — preset content cannot influence it.
 ///
 /// projectM sets this to 1000. MilkDrop2077 presets use up to ~150 iterations
-/// for beat-detection chains. If a preset exceeds the cap, the walker falls
-/// back to a single iteration of the body and emits a `tracing::warn!` so the
-/// regression is visible in logs.
+/// for beat-detection chains, plus a preset-zeroing loop of 200000. If a
+/// preset exceeds the cap, the walker caps to MAX_LOOP_ITERATIONS and emits
+/// a `tracing::warn!` so the regression is visible in logs.
 pub const MAX_LOOP_ITERATIONS: usize = 1000;
 
 /// Evaluate a single AST `Node` against a mutable context, with explicit
@@ -129,16 +129,19 @@ pub fn eval_node_with_loop<C: ContextWithMutableVariables>(
                     return eval_node_with_loop(&args[1], context);
                 }
                 let count = count_f as usize;
-                if count > MAX_LOOP_ITERATIONS {
+                let actual_count = if count > MAX_LOOP_ITERATIONS {
                     tracing::warn!(
-                        "loop() iteration count {} exceeds cap {}; falling back to single iteration",
+                        "loop() iteration count {} exceeds cap {}; capping to {}",
                         count,
+                        MAX_LOOP_ITERATIONS,
                         MAX_LOOP_ITERATIONS
                     );
-                    return eval_node_with_loop(&args[1], context);
-                }
+                    MAX_LOOP_ITERATIONS
+                } else {
+                    count
+                };
                 let mut last = Value::Empty;
-                for _ in 0..count {
+                for _ in 0..actual_count {
                     last = eval_node_with_loop(&args[1], context)?;
                 }
                 Ok(last)
@@ -518,8 +521,8 @@ mod tests {
     #[test]
     fn test_loop_cap_exceeded_falls_back_to_single_iteration() {
         // loop(10000, counter = counter + 1) exceeds the 1000-iteration cap.
-        // The walker must warn and execute the body exactly once. Initial
-        // counter = 0, so after fallback counter = 1 (not 0 and not 10000).
+        // The walker should cap to 1000 iterations instead of single fallback.
+        // Initial counter = 0, so after cap counter = 1000.
         let mut ctx = HashMapContext::new();
         let _ = run_walker_stmts(
             &["counter = 0", "loop(10000, counter = counter + 1)"],
@@ -528,8 +531,8 @@ mod tests {
         .unwrap();
         let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
         assert_eq!(
-            counter, 1.0,
-            "loop(10000, ...) should fall back to single iteration; expected counter=1, got {}",
+            counter, 1000.0,
+            "loop(10000, ...) should cap to 1000 iterations; expected counter=1000, got {}",
             counter
         );
     }

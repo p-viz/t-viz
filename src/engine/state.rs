@@ -108,7 +108,7 @@ impl EngineState {
             elapsed: Duration::ZERO,
             last_frame_time: Instant::now(),
             track_duration: None,
-            info_mode: InfoBarMode::Full,
+            info_mode: InfoBarMode::Minimal,
            track_format: None,
             track_meta: None,
             playlist: Vec::new(),

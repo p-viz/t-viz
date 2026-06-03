@@ -4,7 +4,7 @@ version = "0.0.8"
 edition = "2024"
 
 [dependencies]
-symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "wav"] }
+symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "wav", "isomp4", "aac"] }
 cpal = "0.16"
 rustfft = "6"
 realfft = "3"

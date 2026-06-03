@@ -79,7 +79,7 @@ impl AudioPlayer {
 
         // FFT snapshot buffer — updated by decode thread each cycle
         let fft_buffer = Arc::new(Mutex::new(Vec::new()));
-        let fft_buffer_size = FFT_SIZE * channels as usize;
+        let fft_buffer_size = FFT_SIZE * 2;
 
 
         Ok(Self {
@@ -130,11 +130,11 @@ impl AudioPlayer {
             self.loaded_audio.as_ref().map(|a| a.lock().unwrap_or_else(|e| e.into_inner()).total_samples).unwrap_or(0));
 
         let config = cpal::StreamConfig {
-            channels: self.channels,
+            channels: 2,
             sample_rate: cpal::SampleRate(self.sample_rate),
             buffer_size: cpal::BufferSize::Default,
         };
-        tracing::info!("cpal requested config: {}ch, {}Hz",
+        tracing::info!("cpal requested config: {}ch (forced stereo), {}Hz",
             config.channels, config.sample_rate.0);
 
         fn on_error(err: cpal::StreamError) {
@@ -218,6 +218,7 @@ impl AudioPlayer {
         let track_ended_flag = self.track_ended.clone();
 
         let num_ch = self.channels;
+        let is_mono = num_ch == 1;
         let file_rate = self.sample_rate;
 
         self.decode_handle = Some(thread::spawn(move || {
@@ -235,8 +236,8 @@ impl AudioPlayer {
                         file_rate as usize,
                         device_rate as usize,
                         chunk_frames,
-                        num_ch as usize,
-                        num_ch as usize,
+                        2,
+                        2,
                         FixedSync::Input,
                     )
                     .expect("FFT resampler init"),
@@ -369,9 +370,17 @@ impl AudioPlayer {
                     continue;
                 }
 
+                // Mono-to-stereo upmix: duplicate each sample so the output is
+                // always stereo interleaved, matching the cpal output config.
+                let samples = if is_mono {
+                    samples.iter().flat_map(|&s| [s, s]).collect::<Vec<_>>()
+                } else {
+                    samples
+                };
+
                // Resample and push to ring buffer
                 if let Some(ref mut resampler) = resampler {
-                    let ch = num_ch as usize;
+                    let ch = 2;
                     accumulated.extend(samples);
                     let mut cycle_output_frames = 0u64;
                     // Process full chunks only. chunk_frames=1024 is format-agnostic,
@@ -433,7 +442,7 @@ impl AudioPlayer {
                             std::thread::sleep(std::time::Duration::from_millis(2));
                         }
                     }
-                    total_output_frames += clamped.len() as u64 / num_ch as u64;
+                    total_output_frames += clamped.len() as u64 / 2;
                 }
 
                // Real-time pacing: sleep so the decode thread runs at audio rate.
@@ -444,7 +453,7 @@ impl AudioPlayer {
                 // the input audio duration. Using file_rate would under-sleep,
                 // causing ring buffer underruns (clicking).
                 let output_audio_secs = total_output_frames as f64
-                    / (device_rate as f64 * num_ch as f64);
+                    / (device_rate as f64 * 2.0);
                 let wall_secs = pacing_start.elapsed().as_secs_f64();
                 if wall_secs < output_audio_secs {
                     thread::sleep(Duration::from_secs_f64(output_audio_secs - wall_secs));
@@ -548,9 +557,9 @@ impl AudioPlayer {
         self.sample_rate
     }
 
-    /// Get the number of channels.
+    /// Get the number of channels (always 2 — mono is upmixed to stereo).
     pub fn channels(&self) -> u16 {
-        self.channels
+        2
     }
 
     /// Get the track metadata.

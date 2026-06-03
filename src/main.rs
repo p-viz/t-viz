@@ -318,8 +318,8 @@ fn main() {
                 .and_then(|s| s.to_str())
                 .unwrap_or("unknown")
                 .to_string();
-            if preset_path.extension().and_then(|e| e.to_str()) == Some("json") {
-                name = format!("{} (JSON)", name);
+            if let Some(json_name) = t_viz::shaders::loader::try_extract_json_name(&preset_path) {
+                name = json_name;
             }
             
             if format == ShaderFormat::Incompatible {
@@ -343,8 +343,8 @@ fn main() {
         }
         for (path, format, diagnostic) in &discovered {
             let mut name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown").to_string();
-            if path.extension().and_then(|e| e.to_str()) == Some("json") {
-                name = format!("{} (JSON)", name);
+            if let Some(json_name) = t_viz::shaders::loader::try_extract_json_name(path) {
+                name = json_name;
             }
             if *format == ShaderFormat::Incompatible {
                 if let Some(diag) = diagnostic {

@@ -126,15 +126,16 @@ impl EffectRegistry {
             return Err("No presets registered".to_string());
         }
         let idx = index % self.presets.len();
-        let name = self.presets[idx].name.clone();
 
         // Check cache
-        if let Some(pos) = self.cache.iter().position(|(n, _)| n == &name) {
+        if let Some(pos) = self.cache.iter().position(|(n, _)| n == &self.presets[idx].name) {
             // Move to end (MRU)
             let item = self.cache.remove(pos);
             self.cache.push(item);
             return Ok(&mut self.cache.last_mut().expect("cache: non-empty — just inserted").1);
         }
+
+        let name = self.presets[idx].name.clone();
 
         // Compile on-demand
         let source = self.presets[idx].source.clone();
@@ -150,26 +151,36 @@ impl EffectRegistry {
                 Box::new(spec)
             }
             PresetSource::File(path, _format) => {
-                let shader_source = match self.presets[idx].shader_source.as_mut() {
-                    Some(src) => src,
-                    None => {
-                        let src = read_shader_source(path)
-                            .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
-                        self.presets[idx].shader_source = Some(src);
-                        self.presets[idx].shader_source.as_mut().expect(&format!("shader_source present for preset {} after read of {}", idx, path.display()))
+                // Ensure shader_source is loaded and update name from it
+                if self.presets[idx].shader_source.is_none() {
+                    let src = read_shader_source(path)
+                        .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
+                    self.presets[idx].shader_source = Some(src);
+                }
+                if let Some(ref src) = self.presets[idx].shader_source {
+                    if !src.name.is_empty() && src.name != name {
+                        self.presets[idx].name = src.name.clone();
                     }
-                };
-                Box::new(load_shader_as_effect(shader_source, device, config)
-                    .map_err(|e| {
-                        // D-05: Report preset skip reason for dev-mode info bar surfacing
-                        self.report_preset_skipped(format!("{}: {}", name, e));
-                        format!("Failed to compile dynamic effect '{}': {}", name, e)
-                    })?)
+                }
+                let effect_name = self.presets[idx].name.clone();
+                // Drop the shared borrow to self.presets[idx].shader_source
+                let shader_source = self.presets[idx].shader_source.as_mut()
+                    .expect("shader_source present after ensuring it");
+                match load_shader_as_effect(shader_source, device, config) {
+                    Ok(effect) => Box::new(effect),
+                    Err(e) => {
+                        let msg = format!("Failed to compile dynamic effect '{}': {}", effect_name, e);
+                        self.report_preset_skipped(format!("{}: {}", effect_name, e));
+                        return Err(msg);
+                    }
+                }
             }
         };
 
+        let final_name = self.presets[idx].name.clone();
+
         // Insert into cache
-        self.cache.push((name.clone(), effect));
+        self.cache.push((final_name.clone(), effect));
         if self.cache.len() > self.cache_capacity() {
             self.cache.remove(0); // Eject oldest
         }
@@ -258,18 +269,26 @@ impl EffectRegistry {
                                     Some(ref old_src) => old_src.hash == new_src.hash,
                                 };
                                 if should_update {
+                                    // Update preset name from shader source (JSON name field may differ from file stem)
+                                    if !new_src.name.is_empty() && new_src.name != name {
+                                        let old_name = registry.presets[idx].name.clone();
+                                        registry.presets[idx].name = new_src.name.clone();
+                                        tracing::info!("Prefetch: renamed preset from '{}' to '{}'", old_name, new_src.name);
+                                    }
                                     registry.presets[idx].shader_source = updated_src;
                                 }
                             }
-                        }
 
-                        // Ensure it wasn't compiled by another thread/path in the meantime
-                        if !registry.cache.iter().any(|(n, _)| n == &name) {
-                            registry.cache.push((name.clone(), effect));
-                            if registry.cache.len() > registry.cache_capacity() {
-                                registry.cache.remove(0);
+                            let cache_name = registry.presets[idx].name.clone();
+
+                            // Ensure it wasn't compiled by another thread/path in the meantime
+                            if !registry.cache.iter().any(|(n, _)| n == &cache_name) {
+                                registry.cache.push((cache_name.clone(), effect));
+                                if registry.cache.len() > registry.cache_capacity() {
+                                    registry.cache.remove(0);
+                                }
+                                tracing::info!("Prefetched and cached preset: {}", cache_name);
                             }
-                            tracing::info!("Prefetched and cached preset: {}", name);
                         }
                     } else if let Err(e) = effect_res {
                         tracing::debug!("Prefetch compilation failed for '{}': {}", name, e);

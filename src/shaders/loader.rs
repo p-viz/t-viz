@@ -29,7 +29,7 @@ pub fn detect_format(path: &Path, content: &str) -> ShaderFormat {
 
 pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
     let extension = path.extension().and_then(|e| e.to_str());
-    let name = path
+    let mut name = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("unknown")
@@ -46,11 +46,19 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
     if extension == Some("json") {
         #[derive(serde::Deserialize)]
         struct ShaderToyJson {
+            #[serde(default)]
+            name: Option<String>,
             renderpass: Vec<super::shadertoy::ShaderToyPass>,
         }
 
         let json_data: ShaderToyJson = serde_json::from_str(&raw_content)
             .map_err(|e| format!("Failed to parse ShaderToy JSON in {}: {}", path.display(), e))?;
+
+        if let Some(json_name) = &json_data.name {
+            if !json_name.is_empty() {
+                name = json_name.clone();
+            }
+        }
 
         let image_pass = json_data.renderpass.iter()
             .find(|p| p.type_ == "image")
@@ -423,6 +431,23 @@ pub fn load_shader_as_effect(
 }
 
 
+
+/// Try to extract the `name` field from a ShaderToy JSON file.
+/// Returns `Some(name)` if the file is valid JSON with a non-empty name field, `None` otherwise.
+pub fn try_extract_json_name(path: &Path) -> Option<String> {
+    let extension = path.extension().and_then(|e| e.to_str())?;
+    if extension != "json" {
+        return None;
+    }
+    let content = fs::read_to_string(path).ok()?;
+    #[derive(serde::Deserialize)]
+    struct JsonName {
+        #[serde(default)]
+        name: Option<String>,
+    }
+    let parsed: JsonName = serde_json::from_str(&content).ok()?;
+    parsed.name.filter(|n| !n.is_empty())
+}
 
 pub fn discover_shaders_with_check(preset_dir: &Path) -> Vec<(PathBuf, ShaderFormat, Option<Diagnostic>)> {
     if !preset_dir.exists() {

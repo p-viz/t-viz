@@ -1578,14 +1578,17 @@ void main() {
 
         let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
         let mut compiled_count = 0;
+        let mut errors: Vec<(String, String)> = Vec::new();
         for entry in paths {
             let entry = entry.expect("Failed to read directory entry");
             let path = entry.path();
             let ext = path.extension().and_then(|s| s.to_str());
             
             if ext == Some("milk") {
-                let mut shader_source = crate::shaders::loader::read_shader_source(&path)
-                    .unwrap_or_else(|e| panic!("Failed to read source from {}: {}", path.display(), e));
+                let mut shader_source = match crate::shaders::loader::read_shader_source(&path) {
+                    Ok(s) => s,
+                    Err(e) => { errors.push((path.display().to_string(), format!("read: {}", e))); continue; }
+                };
                 
                 let render_config = crate::renderer::RenderConfig {
                     width: 800,
@@ -1596,10 +1599,10 @@ void main() {
                     transition_speed: crate::renderer::TransitionSpeed::Standard,
                     grid_refresh_rate: 60,
                 };
-                let mut effect = crate::shaders::loader::load_shader_as_effect(&mut shader_source, dev, &render_config)
-                    .unwrap_or_else(|e| {
-                        panic!("Failed to compile MilkDrop preset {}: {}", path.display(), e);
-                    });
+                let mut effect = match crate::shaders::loader::load_shader_as_effect(&mut shader_source, dev, &render_config) {
+                    Ok(e) => e,
+                    Err(e) => { errors.push((path.display().to_string(), format!("compile: {}", e))); continue; }
+                };
                 
                 let mut features = crate::fft::features::AudioFeatures::default();
                 features.bins = [0.5; 512];
@@ -1619,10 +1622,13 @@ void main() {
                 compiled_count += 1;
             }
         }
-        if compiled_count == 0 {
+        if compiled_count == 0 && errors.is_empty() {
             return;
         }
-        assert!(compiled_count > 0, "Should have compiled at least one MilkDrop preset");
+        for (name, reason) in &errors {
+            eprintln!("MilkDrop preset FAIL: {} -> {}", name, reason);
+        }
+        assert!(errors.is_empty(), "{} MilkDrop preset(s) failed compilation", errors.len());
     }
 
     // ── D-05: GLSL helper overload tests ──

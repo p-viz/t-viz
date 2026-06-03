@@ -696,14 +696,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
         let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
         let mut compiled_count = 0;
+        let mut errors: Vec<(String, String)> = Vec::new();
         for entry in paths {
             let entry = entry.expect("Failed to read directory entry");
             let path = entry.path();
             let ext = path.extension().and_then(|s| s.to_str());
             
             if ext == Some("glsl") || ext == Some("json") {
-                let mut shader_source = super::super::loader::read_shader_source(&path)
-                    .unwrap_or_else(|e| panic!("Failed to read source from {}: {}", path.display(), e));
+                let mut shader_source = match super::super::loader::read_shader_source(&path) {
+                    Ok(s) => s,
+                    Err(e) => { errors.push((path.display().to_string(), format!("read: {}", e))); continue; }
+                };
                 
                 if has_gpu {
                     if let (Some(dev), Some(q)) = (device.as_ref(), queue.as_ref()) {
@@ -716,66 +719,72 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                             transition_speed: crate::renderer::TransitionSpeed::Standard,
                             grid_refresh_rate: 60,
                         };
-                        let mut effect = super::super::loader::load_shader_as_effect(&mut shader_source, dev, &render_config)
-                            .unwrap_or_else(|e| panic!("Failed to compile dynamic effect {}: {}", path.display(), e));
-                        println!("Preset: {:?} -> metadata: {:?}", path.file_name().unwrap(), shader_source.shadertoy_metadata);
+                        match super::super::loader::load_shader_as_effect(&mut shader_source, dev, &render_config) {
+                            Ok(mut effect) => {
+                                println!("Preset: {:?} -> metadata: {:?}", path.file_name().unwrap(), shader_source.shadertoy_metadata);
 
-                        let mut features = crate::fft::features::AudioFeatures::default();
-                        features.bass = 1.0;
-                        features.mid = 1.0;
-                        features.treble = 1.0;
-                        features.total_energy = 1.0;
-                        features.bins = [0.5; 512];
-                        features.waveform = [0.5; 512];
+                                let mut features = crate::fft::features::AudioFeatures::default();
+                                features.bass = 1.0;
+                                features.mid = 1.0;
+                                features.treble = 1.0;
+                                features.total_energy = 1.0;
+                                features.bins = [0.5; 512];
+                                features.waveform = [0.5; 512];
 
-                        let audio_texture = crate::renderer::texture::create_audio_texture(dev);
-                        audio_texture.write_combined_data(q, &features.bins, &features.bins, &features.waveform);
+                                let audio_texture = crate::renderer::texture::create_audio_texture(dev);
+                                audio_texture.write_combined_data(q, &features.bins, &features.bins, &features.waveform);
 
-                        effect.update(q, &features, 1.0, 0.016, (800, 600));
-                        effect.bind_audio_texture(dev, &audio_texture.view, &audio_texture.view, &audio_texture.view);
+                                effect.update(q, &features, 1.0, 0.016, (800, 600));
+                                effect.bind_audio_texture(dev, &audio_texture.view, &audio_texture.view, &audio_texture.view);
 
-                        let render_target = crate::renderer::texture::create_render_texture(dev, &render_config);
-                        let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-                        effect.render(&mut encoder, &render_target.view, None, None);
+                                let render_target = crate::renderer::texture::create_render_texture(dev, &render_config);
+                                let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+                                effect.render(&mut encoder, &render_target.view, None, None);
 
-                        let (readback_buffer, padded_bytes_per_row) = crate::renderer::texture::create_readback_buffer(dev, 800, 600);
-                        crate::renderer::texture::copy_texture_to_readback_buffer(
-                            &mut encoder,
-                            &render_target.texture,
-                            &readback_buffer,
-                            800,
-                            600,
-                            padded_bytes_per_row,
-                        );
+                                let (readback_buffer, padded_bytes_per_row) = crate::renderer::texture::create_readback_buffer(dev, 800, 600);
+                                crate::renderer::texture::copy_texture_to_readback_buffer(
+                                    &mut encoder,
+                                    &render_target.texture,
+                                    &readback_buffer,
+                                    800,
+                                    600,
+                                    padded_bytes_per_row,
+                                );
 
-                        q.submit(std::iter::once(encoder.finish()));
+                                q.submit(std::iter::once(encoder.finish()));
 
-                        let buffer_slice = readback_buffer.slice(..);
-                        let (tx, rx) = std::sync::mpsc::channel();
-                        buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
-                            let _ = tx.send(result);
-                        });
-                        dev.poll(wgpu::Maintain::Wait);
-                        rx.recv().unwrap().unwrap();
+                                let buffer_slice = readback_buffer.slice(..);
+                                let (tx, rx) = std::sync::mpsc::channel();
+                                buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
+                                    let _ = tx.send(result);
+                                });
+                                dev.poll(wgpu::Maintain::Wait);
+                                rx.recv().unwrap().unwrap();
 
-                        let data = buffer_slice.get_mapped_range();
-                        let mut all_black = true;
-                        for &byte in data.iter() {
-                            if byte != 0 {
-                                all_black = false;
-                                break;
+                                let data = buffer_slice.get_mapped_range();
+                                let mut all_black = true;
+                                for &byte in data.iter() {
+                                    if byte != 0 {
+                                        all_black = false;
+                                        break;
+                                    }
+                                }
+                                println!("Testing compilation and render of: {:?} -> all_black: {}", path.file_name().unwrap(), all_black);
                             }
+                            Err(e) => { errors.push((path.display().to_string(), format!("compile: {}", e))); }
                         }
-                        println!("Testing compilation and render of: {:?} -> all_black: {}", path.file_name().unwrap(), all_black);
                     }
                 }
                 compiled_count += 1;
             }
         }
-        if compiled_count == 0 {
+        if compiled_count == 0 && errors.is_empty() {
             return;
         }
-        assert!(compiled_count > 0, "Should have compiled at least one ShaderToy preset");
+        for (name, reason) in &errors {
+            eprintln!("ShaderToy preset FAIL: {} -> {}", name, reason);
+        }
+        assert!(errors.is_empty(), "{} ShaderToy preset(s) failed compilation", errors.len());
     }
 
 }

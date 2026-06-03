@@ -636,19 +636,28 @@ void main() {}"#;
 
         let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
         let mut compiled_count = 0;
+        let mut errors: Vec<(String, String)> = Vec::new();
         for entry in paths {
             let entry = entry.expect("Failed to read directory entry");
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("fs") {
-                let content = std::fs::read_to_string(&path)
-                    .unwrap_or_else(|_| panic!("Failed to read {}", path.display()));
-                let metadata_str = extract_isf_block(&content)
-                    .unwrap_or_else(|| panic!("Failed to extract ISF block from {}", path.display()));
-                let _metadata = deserialize_isf(&metadata_str)
-                    .unwrap_or_else(|e| panic!("Failed to deserialize ISF metadata from {}: {}", path.display(), e));
+                let content = match std::fs::read_to_string(&path) {
+                    Ok(c) => c,
+                    Err(e) => { errors.push((path.display().to_string(), format!("read: {}", e))); continue; }
+                };
+                let metadata_str = match extract_isf_block(&content) {
+                    Some(m) => m,
+                    None => { errors.push((path.display().to_string(), "no ISF block found".into())); continue; }
+                };
+                if let Err(e) = deserialize_isf(&metadata_str) {
+                    errors.push((path.display().to_string(), format!("metadata: {}", e)));
+                    continue;
+                }
                 
-                crate::shaders::shadertoy::check_compatibility(&content, true)
-                    .unwrap_or_else(|e| panic!("Preset {} failed compatibility check: {}", path.display(), e.human_readable()));
+                if let Err(e) = crate::shaders::shadertoy::check_compatibility(&content, true) {
+                    errors.push((path.display().to_string(), format!("compat: {}", e.human_readable())));
+                    continue;
+                }
                 
                 if has_gpu {
                     if let (Some(dev), Some(q)) = (device.as_ref(), queue.as_ref()) {
@@ -661,34 +670,41 @@ void main() {}"#;
                             transition_speed: crate::renderer::TransitionSpeed::Standard,
                             grid_refresh_rate: 60,
                         };
-                        let mut shader_source = crate::shaders::loader::read_shader_source(&path)
-                            .unwrap_or_else(|e| panic!("Failed to read source from {}: {}", path.display(), e));
-                        let mut effect = crate::shaders::loader::load_shader_as_effect(&mut shader_source, dev, &render_config)
-                            .unwrap_or_else(|e| panic!("Failed to compile dynamic effect {}: {}", path.display(), e));
-                        
-                        let mut features = crate::fft::features::AudioFeatures::default();
-                        features.bins = [0.5; 512];
-                        features.waveform = [0.5; 512];
+                        let mut shader_source = match crate::shaders::loader::read_shader_source(&path) {
+                            Ok(s) => s,
+                            Err(e) => { errors.push((path.display().to_string(), format!("shader_source: {}", e))); continue; }
+                        };
+                        match crate::shaders::loader::load_shader_as_effect(&mut shader_source, dev, &render_config) {
+                            Ok(mut effect) => {
+                                let mut features = crate::fft::features::AudioFeatures::default();
+                                features.bins = [0.5; 512];
+                                features.waveform = [0.5; 512];
 
-                        effect.update(q, &features, 1.0, 0.016, (800, 600));
+                                effect.update(q, &features, 1.0, 0.016, (800, 600));
 
-                        let render_target = crate::renderer::texture::create_render_texture(dev, &render_config);
-                        let intermediate_target = crate::renderer::texture::create_render_texture(dev, &render_config);
-                        let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-                        
-                        let audio_texture = crate::renderer::texture::create_audio_texture(dev);
-                        let feedback_target = crate::renderer::texture::create_render_texture(dev, &render_config);
-                        effect.bind_textures(dev, &audio_texture.view, &audio_texture.view, &audio_texture.view, &feedback_target.view, &intermediate_target.view);
-                        effect.render(&mut encoder, &render_target.view, Some(&intermediate_target.view), Some(&feedback_target.view));
+                                let render_target = crate::renderer::texture::create_render_texture(dev, &render_config);
+                                let intermediate_target = crate::renderer::texture::create_render_texture(dev, &render_config);
+                                let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+                                
+                                let audio_texture = crate::renderer::texture::create_audio_texture(dev);
+                                let feedback_target = crate::renderer::texture::create_render_texture(dev, &render_config);
+                                effect.bind_textures(dev, &audio_texture.view, &audio_texture.view, &audio_texture.view, &feedback_target.view, &intermediate_target.view);
+                                effect.render(&mut encoder, &render_target.view, Some(&intermediate_target.view), Some(&feedback_target.view));
+                            }
+                            Err(e) => { errors.push((path.display().to_string(), format!("compile: {}", e))); }
+                        }
                     }
                 }
                 compiled_count += 1;
             }
         }
-        if compiled_count == 0 {
+        if compiled_count == 0 && errors.is_empty() {
             return;
         }
-        assert!(compiled_count > 0, "Should have compiled at least one ISF preset");
+        for (name, reason) in &errors {
+            eprintln!("ISF preset FAIL: {} -> {}", name, reason);
+        }
+        assert!(errors.is_empty(), "{} ISF preset(s) failed compilation", errors.len());
     }
 
     #[test]

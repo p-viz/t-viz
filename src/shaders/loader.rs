@@ -478,7 +478,6 @@ fn discover_recursive_with_check(dir: &Path, results: &mut Vec<(PathBuf, ShaderF
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn test_shader_cache_bypasses_transpilation() {

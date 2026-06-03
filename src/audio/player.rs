@@ -716,7 +716,9 @@ mod tests {
 
     /// Create a LoadedAudio from a synthetic WAV file for testing.
     fn create_loaded_audio() -> LoadedAudio {
-        let dir = std::env::temp_dir().join(format!("t_viz_test_player_{}", std::process::id()));
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("t_viz_test_player_{}", TEST_COUNTER.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("test_player.wav");
 

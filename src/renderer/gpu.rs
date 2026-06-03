@@ -737,7 +737,7 @@ impl GpuRenderer {
         
         let mut attempts = 0;
         while self.mapped_flags[read_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING && attempts < 100 {
-            self.device.poll(wgpu::Maintain::Poll);
+            self.device.poll(wgpu::Maintain::Wait);
             std::thread::yield_now();
             attempts += 1;
         }

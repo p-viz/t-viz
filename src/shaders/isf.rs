@@ -611,7 +611,7 @@ void main() {}"#;
 
     #[test]
     fn test_isf_presets_compilation() {
-        let dir = std::path::Path::new("presets/isf");
+        let dir = std::path::Path::new("presets/isf/testing");
         if !dir.exists() {
             return;
         }

@@ -733,7 +733,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     #[test]
     fn test_shadertoy_presets_compilation() {
         use crate::vis::VisualEffect;
-        let dir = std::path::Path::new("presets/st");
+        let dir = std::path::Path::new("presets/st/testing");
         if !dir.exists() {
             return;
         }

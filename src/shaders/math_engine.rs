@@ -878,7 +878,7 @@ mod tests {
 
     #[test]
     fn test_milk_2077_crash() {
-        let path = std::path::Path::new("presets/milk/MilkDrop2077.0009.milk");
+        let path = std::path::Path::new("presets/milk/investigate/MilkDrop2077.0009.milk");
         let preset = crate::shaders::milkdrop::parse_milk_file(path).unwrap();
         let mut params = preset.params.clone();
         for (k, v) in &preset.q_vars {

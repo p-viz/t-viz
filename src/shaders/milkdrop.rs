@@ -1512,7 +1512,7 @@ mod tests {
         // per_vertex_* keys. This test parses a known preset that uses
         // per_pixel_* and verifies the new routing captures them, while
         // per_vertex_eqs (now containing only per_vertex_*) is empty.
-        let path = Path::new("presets/milk/MilkDrop2077.0001.milk");
+        let path = Path::new("presets/milk/testing/MilkDrop2077.0001.milk");
         if !path.exists() {
             return;
         }
@@ -1536,7 +1536,7 @@ mod tests {
         // D-02: presets that don't use per_pixel_* must have an empty
         // per_pixel_eqs field (verifying the new routing does NOT collect
         // from per_vertex_* into the per_pixel slot).
-        let path = Path::new("presets/milk/MilkDrop2077.0005.milk");
+        let path = Path::new("presets/milk/testing/MilkDrop2077.0005.milk");
         if !path.exists() {
             return;
         }
@@ -1565,7 +1565,7 @@ void main() {
 
     #[test]
     fn test_milk_presets_compilation() {
-        let dir = Path::new("presets/milk");
+        let dir = Path::new("presets/milk/testing");
         if !dir.exists() {
             return;
         }

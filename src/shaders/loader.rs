@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn test_milk_presets_compilation() {
-        let dir = Path::new("presets/milk");
+        let dir = Path::new("presets/milk/testing");
         if !dir.exists() {
             return;
         }

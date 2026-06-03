@@ -10,7 +10,7 @@ use t_viz::shaders::milkdrop::{
 };
 
 fn presets_dir() -> PathBuf {
-    PathBuf::from("presets/milk")
+    PathBuf::from("presets/milk/testing")
 }
 
 fn load_preset(name: &str) -> t_viz::shaders::milkdrop::MilkDropPreset {
@@ -135,7 +135,7 @@ fn milkdrop_2077_0009_parses_and_runs() {
 fn all_milk_presets_in_directory_parse() {
     let dir = presets_dir();
     let mut milk_files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("read presets/milk")
+        .expect("read presets/milk/testing")
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("milk"))

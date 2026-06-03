@@ -228,16 +228,70 @@ pub fn rewrite_amod_swizzle(glsl: &str) -> String {
     RE_AMOD_SWIZZLE.replace_all(glsl, "${1}float _tmp_amod = ${6}.${7};\n${1}${2} = amod(${3},${4},${5}, _tmp_amod);\n${1}${6}.${7} = _tmp_amod;").to_string()
 }
 
+/// Find the matching closing paren for an opening paren at `open_idx`.
+fn find_matching_paren(chars: &[char], open_idx: usize) -> Option<usize> {
+    let mut depth = 1;
+    let mut i = open_idx + 1;
+    while i < chars.len() {
+        match chars[i] {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Split a function-call argument string (the contents between outermost parens) into
+/// individual argument substrings, respecting nested parens.
+fn split_args_balanced(args_str: &str) -> Vec<String> {
+    let chars: Vec<char> = args_str.chars().collect();
+    let mut result = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for i in 0..chars.len() {
+        match chars[i] {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                result.push(args_str[start..i].trim().to_string());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < chars.len() {
+        result.push(args_str[start..].trim().to_string());
+    }
+    result
+}
+
 pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
     let mut result = glsl.to_string();
     
     loop {
         let mut found = false;
         let glsl_clone = result.clone();
+        let chars: Vec<char> = glsl_clone.chars().collect();
         
         for cap in RE_FUNC_DEF_SAMPLER2D.captures_iter(&glsl_clone) {
+            let full_match = cap.get(0).unwrap();
+            let match_str = full_match.as_str();
             let full_args_span = cap.get(1).unwrap();
             let args_str = full_args_span.as_str();
+            
+            // Skip forward declarations (match ends with `)` followed by whitespace and `;`)
+            let _after_paren = &match_str[match_str.len()..];
+            let after_trimmed = glsl_clone[full_match.end()..].trim_start();
+            if after_trimmed.starts_with(';') {
+                continue;
+            }
             
             let mut param_index = None;
             let mut param_name = None;
@@ -263,43 +317,73 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
                     continue;
                 }
                 
-                let call_re = Regex::new(&format!(r"\b{}\b\s*\(([^)]*)\)", func_name)).unwrap();
+                // Find all calls to func_name using balanced-paren scanning
                 let mut channel_name = "iChannel0".to_string();
+                let mut call_positions: Vec<(usize, usize)> = Vec::new(); // (start, end+1)
                 
-                for call_cap in call_re.captures_iter(&glsl_clone) {
-                    let call_args_str = call_cap.get(1).unwrap().as_str();
-                    let call_args: Vec<&str> = call_args_str.split(',').collect();
-                    if let Some(arg) = call_args.get(idx) {
-                        let arg_trimmed = arg.trim();
-                        if arg_trimmed.starts_with("iChannel") {
-                            channel_name = arg_trimmed.to_string();
-                            break;
+                let mut scan = 0;
+                while scan < chars.len() {
+                    // Look for func_name followed by optional whitespace and '('
+                    let name_chars: Vec<char> = func_name.chars().collect();
+                    if scan + name_chars.len() <= chars.len()
+                        && chars[scan..scan + name_chars.len()] == name_chars[..]
+                        && (scan == 0 || !chars[scan - 1].is_alphanumeric() && chars[scan - 1] != '_')
+                        && (scan + name_chars.len() >= chars.len()
+                            || !chars[scan + name_chars.len()].is_alphanumeric()
+                                && chars[scan + name_chars.len()] != '_')
+                    {
+                        let mut j = scan + name_chars.len();
+                        while j < chars.len() && chars[j].is_whitespace() {
+                            j += 1;
+                        }
+                        if j < chars.len() && chars[j] == '(' {
+                            if let Some(close) = find_matching_paren(&chars, j) {
+                                let call_args_str: String = chars[j + 1..close].iter().collect();
+                                let call_args = split_args_balanced(&call_args_str);
+                                if let Some(arg) = call_args.get(idx) {
+                                    if arg.starts_with("iChannel") {
+                                        channel_name = arg.clone();
+                                    }
+                                }
+                                call_positions.push((scan, close + 1));
+                                scan = close + 1;
+                                continue;
+                            }
                         }
                     }
+                    scan += 1;
                 }
                 
-                let mut new_parts = parts.clone();
+                let mut new_parts: Vec<String> = parts.iter().map(|s| s.to_string()).collect();
                 new_parts.remove(idx);
                 let new_args_str = new_parts.join(",");
                 
-                let signature_match = cap.get(0).unwrap().as_str();
-                let new_signature = signature_match.replace(args_str, &new_args_str);
+                let new_signature = match_str.replace(args_str, &new_args_str);
                 
-                let mut temp_result = glsl_clone.replace(signature_match, &new_signature);
+                let mut temp_result = glsl_clone.replace(match_str, &new_signature);
                 
-                for call_cap in call_re.captures_iter(&glsl_clone) {
-                    let full_call_match = call_cap.get(0).unwrap().as_str();
-                    let call_args_str = call_cap.get(1).unwrap().as_str();
-                    let mut call_args: Vec<&str> = call_args_str.split(',').collect();
-                    if call_args.len() > idx {
-                        call_args.remove(idx);
-                        let new_call_args_str = call_args.join(",");
-                        let new_call_match = full_call_match.replace(call_args_str, &new_call_args_str);
-                        temp_result = temp_result.replace(full_call_match, &new_call_match);
+                // Replace calls (process in reverse order to preserve indices)
+                call_positions.reverse();
+                for (call_start, call_end) in &call_positions {
+                    let full_call = &glsl_clone[*call_start..*call_end];
+                    let inner_args: String = {
+                        let mut j = *call_start + func_name.len();
+                        while j < *call_end && chars[j].is_whitespace() {
+                            j += 1;
+                        }
+                        chars[j + 1..*call_end - 1].iter().collect()
+                    };
+                    let old_args = split_args_balanced(&inner_args);
+                    let mut new_call_args: Vec<String> = old_args.clone();
+                    if old_args.len() > idx {
+                        new_call_args.remove(idx);
                     }
+                    let new_inner = new_call_args.join(", ");
+                    let new_call = format!("{}({})", func_name, new_inner);
+                    temp_result = temp_result.replacen(full_call, &new_call, 1);
                 }
                 
-                let param_ref_re = Regex::new(&format!(r"\b{}\b", p_name)).unwrap();
+                let param_ref_re = Regex::new(&format!(r"\b{}\b", regex::escape(&p_name))).unwrap();
                 temp_result = param_ref_re.replace_all(&temp_result, &channel_name).to_string();
                 
                 result = temp_result;
@@ -342,7 +426,7 @@ pub fn preprocess_for_naga(glsl: &str) -> String {
     result = RE_UNIFORM_SAMPLER_ICHANNEL.replace_all(&result, "").to_string();
     result = RE_SAMPLER2D_DECL.replace_all(&result, "").to_string();
 
-    // Strip uniform block containing sampler2D (iChannelBlock)
+// Strip uniform block containing sampler2D (iChannelBlock)
     result = RE_ICHANNEL_BLOCK.replace_all(&result, "").to_string();
 
     // Parse and replace texture/textureLod calls

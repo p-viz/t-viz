@@ -465,7 +465,7 @@ impl VisualEffect for DynamicEffect {
         if self.math_engine.is_none() {
             if let Some(ref st_meta) = self.shadertoy_metadata {
                 for pass in &st_meta.passes {
-                    if pass.type_ == "common" {
+                    if pass.type_ == "common" || pass.type_ == "sound" {
                         continue;
                     }
                     let is_image = pass.type_ == "image";

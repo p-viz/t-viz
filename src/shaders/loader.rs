@@ -305,7 +305,7 @@ pub fn load_shader_as_effect(
                         .unwrap_or_default();
 
                     for pass in &mut st_meta.passes {
-                        if pass.type_ == "common" {
+                        if pass.type_ == "common" || pass.type_ == "sound" {
                             continue;
                         }
                         let combined_code = if common_code.is_empty() {

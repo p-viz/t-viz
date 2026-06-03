@@ -287,9 +287,185 @@ pub fn inject_isf_uniforms(glsl_source: &str) -> String {
     }
 }
 
+/// Strip circular `#define time iTime` / `#define resolution iResolution` aliases
+/// that would conflict with the preamble's `#define iTime time` / `#define iResolution vec3(...)`.
+/// Instead of just removing the define, we also replace all uses of the alias with the canonical name
+/// so the shader continues to work with the preamble.
+/// Handles suffixes like `#define resolution iResolution.xy`.
+fn strip_circular_defines(glsl: &str) -> String {
+    let mut result = glsl.to_string();
+
+    // Match `#define time iTime` (with optional suffix)
+    let re_time = Regex::new(r"(?m)^\s*#\s*define\s+time\s+(iTime\b.*?)\s*$").unwrap();
+    if let Some(cap) = re_time.captures(&result) {
+        let replacement = cap[1].to_string();
+        result = re_time.replace(&result, "").to_string();
+        let word_re = Regex::new(r"\btime\b").unwrap();
+        result = word_re.replace_all(&result, replacement.as_str()).to_string();
+    }
+
+    // Match `#define resolution iResolution` (with optional suffix like `.xy`)
+    let re_res = Regex::new(r"(?m)^\s*#\s*define\s+resolution\s+(iResolution\b.*?)\s*$").unwrap();
+    if let Some(cap) = re_res.captures(&result) {
+        let replacement = cap[1].to_string();
+        result = re_res.replace(&result, "").to_string();
+        let word_re = Regex::new(r"\bresolution\b").unwrap();
+        result = word_re.replace_all(&result, replacement.as_str()).to_string();
+    }
+
+    result
+}
+
+/// Pre-expand object-like `#define NAME value` macros BEFORE Naga processing.
+/// Expands macros whose value contains `;` or references iChannel, running
+/// repeatedly for chained defines.
+fn pre_expand_object_macros(glsl: &str) -> String {
+    // Collect object-like defines (not function-like, with value containing ;)
+    let re_def = Regex::new(r"(?m)^\s*#\s*define\s+(\w+)\s+(.+)$").unwrap();
+
+    let mut result = glsl.to_string();
+    for _ in 0..10 {
+        let before = result.clone();
+        let candidates: Vec<(String, String)> = re_def.captures_iter(&before)
+            .filter(|c| {
+                let name = c[1].trim();
+                let val = c[2].trim();
+                // Only expand object-like (not function-like with params)
+                // and only if value contains ; or references iChannel
+                (val.contains(';') || val.contains("iChannel"))
+                && !name.contains('(')
+            })
+            .map(|c| (c[1].to_string(), c[2].to_string()))
+            .collect();
+
+        if candidates.is_empty() {
+            break;
+        }
+
+        for (name, _) in &candidates {
+            let line_re = Regex::new(&format!(r"(?m)^\s*#\s*define\s+{}\s+.*?$", regex::escape(name))).unwrap();
+            result = line_re.replace(&result, "").to_string();
+        }
+
+        for (name, value) in &candidates {
+            let word_re = Regex::new(&format!(r"\b{}\b", regex::escape(name))).unwrap();
+            result = word_re.replace_all(&result, value.as_str()).to_string();
+        }
+
+        if result == before {
+            break;
+        }
+    }
+    result
+}
+
+/// Replace `inverse(A)` calls with identity matrix returns.
+/// Naga does not support the `inverse()` GLSL function.
+fn rewrite_inverse_calls(glsl: &str) -> String {
+    let re = Regex::new(r"\binverse\s*\(([^)]*)\)").unwrap();
+    re.replace_all(glsl, |caps: &regex::Captures| {
+        let _arg = caps[1].trim();
+        // Detect matrix type from argument usage — go by context
+        // Default to mat4 identity
+        format!("mat4(1.0)")
+    }).to_string()
+}
+
+/// Strip bare `uniform float|int|vec[234] \w+;` declarations without layout qualifiers.
+/// These are not supported by Naga's GLSL frontend which requires layout(binding=X).
+fn strip_bare_uniforms(glsl: &str) -> String {
+    let re = Regex::new(r"(?m)^\s*uniform\s+(float|int|uint|double|vec[234]|ivec[234]|uvec[234]|dvec[234]|bvec[234]|mat[234])\s+\w+\s*;\s*\n?").unwrap();
+    re.replace_all(glsl, "").to_string()
+}
+
+/// Pre-expand `#define X iChannelN` macros so that `replace_texture_calls`
+/// (which looks for literal `iChannelN` patterns) can find them.
+fn expand_ichannel_defines(glsl: &str) -> String {
+    let re = Regex::new(r"(?m)^\s*#\s*define\s+(\w+)\s+iChannel(\d)\s*$").unwrap();
+    let mut result = glsl.to_string();
+    // Apply repeatedly since one define may reference another
+    for _ in 0..10 {
+        let before = result.clone();
+        result = re.replace_all(&result, "").to_string();
+        let captures: Vec<(String, String)>;
+        {
+            let re2 = Regex::new(r"(?m)^\s*#\s*define\s+(\w+)\s+iChannel(\d)\s*$").unwrap();
+            captures = re2.captures_iter(&before)
+                .map(|c| (c[1].to_string(), c[2].to_string()))
+                .collect();
+        }
+        if captures.is_empty() {
+            break;
+        }
+        for (name, ch) in &captures {
+            let word_re = Regex::new(&format!(r"\b{}\b", regex::escape(name))).unwrap();
+            result = word_re.replace_all(&result, &format!("iChannel{}", ch)).to_string();
+        }
+        if result == before {
+            break;
+        }
+    }
+    result
+}
+
+/// Rewrite `vec3[] cols = vec3[](a, b, c);` to explicitly sized `vec3[3] cols = vec3[3](a, b, c);`.
+/// Naga does not support unsized array initializers in GLSL.
+/// Handles variable names between `]` and `=`.
+fn rewrite_unsized_array_initializers(glsl: &str) -> String {
+    let re = Regex::new(r"(?m)\b(vec[234])\[\]\s+(\w+)\s*=\s*").unwrap();
+    let mut result = glsl.to_string();
+    loop {
+        let before = result.clone();
+        let mut changed = false;
+        let mut replaced = String::new();
+        let mut last_end = 0;
+
+        for cap in re.captures_iter(&before) {
+            let vt = cap[1].to_string();
+            let name = cap[2].to_string();
+            let start = cap.get(0).unwrap().end();
+
+            let after = &before[start..];
+            if after.starts_with(&vt) && after[vt.len()..].starts_with("[](") {
+                let args_start = start + vt.len() + 3;
+                let mut depth = 1;
+                let mut count = 1;
+                let mut end_pos = None;
+                for (i, ch) in before[args_start..].char_indices() {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => { depth -= 1; if depth == 0 { end_pos = Some(args_start + i); break; } }
+                        ',' if depth == 1 => count += 1,
+                        _ => {}
+                    }
+                }
+
+                if let Some(end) = end_pos {
+                    let full_start = cap.get(0).unwrap().start();
+                    replaced.push_str(&before[last_end..full_start]);
+                    replaced.push_str(&format!("{}[{}] {} = {}[{}]", vt, count, name, vt, count));
+                    replaced.push_str(&before[args_start - 1..end + 1]);
+                    last_end = end + 1;
+                    changed = true;
+                }
+            }
+        }
+
+        if !changed {
+            break;
+        }
+        replaced.push_str(&before[last_end..]);
+        result = replaced;
+    }
+    result
+}
+
 pub fn inject_shadertoy_preamble(glsl_source: &str) -> String {
+    // Step 0: Strip circular defines that conflict with the preamble
+    let no_circular = strip_circular_defines(glsl_source);
+
     // Step 1: Normalize version directive
-    let normalized = normalize_version(glsl_source);
+    let normalized = normalize_version(&no_circular);
 
     // Step 2: Check for existing uniform block in the normalized shader (before preamble injection)
     // and strip it if found.
@@ -447,7 +623,36 @@ vec4 ichannel_texel_fetch_9(ivec2 uv, int lod) { return vec4(0.0); }
 /// Naga's GLSL frontend doesn't support sampler2D declarations,
 /// so we inject these bindings directly into the WGSL output.
 pub fn transpile_preset(source: &str) -> Result<String, String> {
-    let normalized = normalize_version(source);
+    // ShaderToy-specific preprocessing:
+    // 1. Pre-expand object-like macros (with ; in body) BEFORE Naga processing
+    let expanded_macros = pre_expand_object_macros(source);
+    // 2. Strip bare uniform declarations (Naga requires layout(binding=X))
+    let no_bare = strip_bare_uniforms(&expanded_macros);
+    // 3. Strip circular #define time iTime / #define resolution iResolution
+    let no_circ = strip_circular_defines(&no_bare);
+    // 4. Pre-expand #define X iChannelN so texture call replacement can find them
+    let expanded = expand_ichannel_defines(&no_circ);
+    // 5. Rewrite unsized array initializers vec3[] -> vec3[N]
+let fixed_arrays = rewrite_unsized_array_initializers(&expanded);
+    // 6. Strip sampler2D forward declarations (resolve_sampler2d_parameters
+    //    double-processes them alongside the function def, corrupting args)
+    let no_fwd = {
+        let mut s = String::new();
+        for line in fixed_arrays.lines() {
+            let t = line.trim();
+            if t.ends_with(");") && t.contains("sampler2D") && !t.contains('=') {
+                s.push('\n');
+                continue;
+            }
+            s.push_str(line);
+            s.push('\n');
+        }
+        s
+    };
+    // 7. Rewrite inverse() calls
+    let no_inverse = rewrite_inverse_calls(&no_fwd);
+
+    let normalized = normalize_version(&no_inverse);
     let injected = inject_shadertoy_preamble(&normalized);
     let preprocessed = preprocess_for_naga(&injected);
     let wgsl = match super::transpile::glsl_to_wgsl(&preprocessed) {

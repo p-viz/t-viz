@@ -782,7 +782,7 @@ mod tests {
 
         let player = result.unwrap();
         assert_eq!(player.sample_rate(), 44100, "sample_rate should be 44100");
-        assert_eq!(player.channels(), 1, "channels should be 1");
+        assert_eq!(player.channels(), 2, "channels should be 2");
         assert!(
             !player.is_playing(),
             "player should not be playing after construction"

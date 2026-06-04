@@ -557,6 +557,7 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("#define texsize_noise_mq vec4(256.0, 256.0, 1.0/256.0, 1.0/256.0)\n");
     preamble.push_str("#define texsize_noise_hq vec4(256.0, 256.0, 1.0/256.0, 1.0/256.0)\n");
     preamble.push_str("#define texsize_noisevol_hq vec4(32.0, 32.0, 32.0, 1.0/32.0)\n");
+    preamble.push_str("#define texsize_noisevol_lq vec4(16.0, 16.0, 16.0, 1.0/16.0)\n");
     
     // Rotation matrices
     let rot_prefixes = [
@@ -621,7 +622,14 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("#define sampler_noisevol_hq sampler2D(noisevol_hq_texture, noisevol_hq_sampler)\n");
     preamble.push_str("#define sampler_fw_noisevol_hq sampler_noisevol_hq\n");
     preamble.push_str("#define sampler_bw_noisevol_hq sampler_noisevol_hq\n");
-    preamble.push_str("#define tex3D(s, uv) vec4(0.0)\n\n");
+    // Alias noisevol_lq to noisevol_hq (same texture, same bindings 12-13)
+    preamble.push_str("#define sampler_noisevol_lq sampler_noisevol_hq\n");
+    preamble.push_str("#define sampler_fw_noisevol_lq sampler_noisevol_hq\n");
+    preamble.push_str("#define sampler_bw_noisevol_lq sampler_noisevol_hq\n");
+    // tex3D: sampled noise volume lookup. Uses the .xy of the 3D coordinate,
+    // ignoring the z (slice) component since the noise volume is stored as a
+    // 2D texture atlas (32x32 tile for noisevol_hq, aliased for noisevol_lq).
+    preamble.push_str("#define tex3D(s, uv) texture(s, ((uv).xy))\n\n");
 
     // D-05: Inject GLSL helper overloads (max/min with vec2+scalar, vec3+scalar)
     inject_glsl_helpers(&mut preamble);

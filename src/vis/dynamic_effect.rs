@@ -12,6 +12,14 @@ use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
+/// Holds MilkDrop noise texture resources.
+struct NoiseTextures {
+    lq: (wgpu::Texture, wgpu::TextureView),
+    mq: (wgpu::Texture, wgpu::TextureView),
+    hq: (wgpu::Texture, wgpu::TextureView),
+    vol_hq: (wgpu::Texture, wgpu::TextureView),
+}
+
 pub struct MilkDropDecayDraw {
     pub decay_factor: Arc<std::sync::atomic::AtomicU32>,
 }
@@ -126,6 +134,10 @@ pub struct DynamicEffect {
     milkdrop_decay_factor: Arc<std::sync::atomic::AtomicU32>,
     milkdrop_geom_draw_calls: Arc<Mutex<Vec<DynamicDrawCall>>>,
     milkdrop_warp_vertex_count: Arc<std::sync::atomic::AtomicU32>,
+
+    // Noise textures for MilkDrop presets (noise_lq, noise_mq, noise_hq, noisevol_hq)
+    noise_textures: Option<NoiseTextures>,
+    noise_initialized: bool,
 }
 
 impl DynamicEffect {
@@ -172,6 +184,8 @@ impl DynamicEffect {
             milkdrop_decay_factor: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
             milkdrop_geom_draw_calls: Arc::new(Mutex::new(Vec::new())),
             milkdrop_warp_vertex_count: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            noise_textures: None,
+            noise_initialized: false,
         }
     }
 }
@@ -311,6 +325,58 @@ impl VisualEffect for DynamicEffect {
 
             // Create geometry pipelines (shape_fill, line, point with standard + additive blend)
             self.geom_pipelines = Some(Arc::new(GeometryPipelines::new(device, config.texture_format)));
+
+            // Create noise textures for MilkDrop presets
+            let lq_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Noise LQ Texture"),
+                size: wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let mq_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Noise MQ Texture"),
+                size: wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let hq_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Noise HQ Texture"),
+                size: wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let vol_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Noise Vol HQ Texture"),
+                size: wgpu::Extent3d { width: 32, height: 32, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let lq_view = lq_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let mq_view = mq_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let hq_view = hq_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let vol_view = vol_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.noise_textures = Some(NoiseTextures {
+                lq: (lq_tex, lq_view),
+                mq: (mq_tex, mq_view),
+                hq: (hq_tex, hq_view),
+                vol_hq: (vol_tex, vol_view),
+            });
         }
 
         // iChannel bindings: textures at 4+2N, samplers at 5+2N for N=0..9
@@ -828,6 +894,42 @@ impl VisualEffect for DynamicEffect {
             *swapped = !*swapped;
         }
 
+        // Initialize noise textures and dummy texture on first update call
+        if !self.noise_initialized {
+            self.noise_initialized = true;
+            // Initialize the dummy texture to black (zeros)
+            let zero_data = vec![0u8; 4 * 2]; // Rgba16Float = 8 bytes per pixel
+            let dummy_tex = self.dummy_texture.as_ref();
+            if let Some(ref tex) = dummy_tex {
+                queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        texture: tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &zero_data,
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(8),
+                        rows_per_image: Some(1),
+                    },
+                    wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                );
+            }
+            // Write noise data to noise textures
+            if let Some(ref nt) = self.noise_textures {
+                // noise_lq: 256x256 Rgba8Unorm
+                Self::write_noise_texture(queue, &nt.lq.0, 256, 256, 1);
+                // noise_mq: 256x256 Rgba8Unorm
+                Self::write_noise_texture(queue, &nt.mq.0, 256, 256, 1);
+                // noise_hq: 256x256 Rgba8Unorm
+                Self::write_noise_texture(queue, &nt.hq.0, 256, 256, 1);
+                // noisevol_hq: 32x32 Rgba8Unorm (2D, per MilkDrop GLSL preamble)
+                Self::write_noise_texture(queue, &nt.vol_hq.0, 32, 32, 1);
+            }
+        }
+
         // Run MathEngine per-frame equations
         if let Some(ref mut engine) = self.math_engine {
             engine.run_per_frame(features, time, dt, resolution);
@@ -1062,6 +1164,42 @@ impl DynamicEffect {
         isf_uniform::create_isf_uniform_data(&metadata.inputs)
     }
 
+    /// Write random noise data into a texture.
+    fn write_noise_texture(
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        width: u32,
+        height: u32,
+        depth: u32,
+    ) {
+        let pixel_count = (width * height * depth) as usize;
+        let mut data = vec![0u8; pixel_count * 4];
+        for chunk in data.chunks_exact_mut(4) {
+            let r = rand::random::<u8>();
+            let g = rand::random::<u8>();
+            let b = rand::random::<u8>();
+            chunk[0] = r;
+            chunk[1] = g;
+            chunk[2] = b;
+            chunk[3] = 255;
+        }
+        queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: depth },
+        );
+    }
+
     fn recreate_render_graph_bind_groups(
         &mut self,
         device: &wgpu::Device,
@@ -1144,9 +1282,16 @@ impl DynamicEffect {
                 });
 
                 for n in 1..10 {
+                    let view = match (n, self.noise_textures.as_ref()) {
+                        (1, Some(nt)) => &nt.lq.1,
+                        (2, Some(nt)) => &nt.mq.1,
+                        (3, Some(nt)) => &nt.hq.1,
+                        (4, Some(nt)) => &nt.vol_hq.1,
+                        _ => &dummy_view,
+                    };
                     entries.push(wgpu::BindGroupEntry {
                         binding: (4 + n * 2) as u32,
-                        resource: wgpu::BindingResource::TextureView(&dummy_view),
+                        resource: wgpu::BindingResource::TextureView(view),
                     });
                     entries.push(wgpu::BindGroupEntry {
                         binding: (4 + n * 2 + 1) as u32,

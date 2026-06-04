@@ -598,10 +598,7 @@ fn main() {
                 match key_event {
                     KeyEvent::PlayPause => {
                         if state.is_loopback {
-                            // Loopback: clear FFT buffer (no true pause concept)
-                            if let Ok(mut fft_buf) = engine.player_fft_buffer().lock() {
-                                fft_buf.clear();
-                            }
+                            // No-Op: cannot pause a live stream
                         } else if state.app_state == AppState::Playing {
                             engine.pause();
                             state.transition(AppState::Paused);

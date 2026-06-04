@@ -626,10 +626,15 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("#define sampler_noisevol_lq sampler_noisevol_hq\n");
     preamble.push_str("#define sampler_fw_noisevol_lq sampler_noisevol_hq\n");
     preamble.push_str("#define sampler_bw_noisevol_lq sampler_noisevol_hq\n");
-    // tex3D: sampled noise volume lookup. Uses the .xy of the 3D coordinate,
-    // ignoring the z (slice) component since the noise volume is stored as a
-    // 2D texture atlas (32x32 tile for noisevol_hq, aliased for noisevol_lq).
-    preamble.push_str("#define tex3D(s, uv) texture(s, ((uv).xy))\n\n");
+    // tex3D: noise volume lookup into a 2D atlas.
+    // The volume is stored as 32 tiles of 32x32 in a single row (1024x32 atlas).
+    // uv.z selects which slice; floor(uv.z * 32) gives the tile index.
+    // uv.x and uv.y map within the selected tile.
+    // noisevol_lq is aliased to the same atlas (first 16 slices usable).
+    preamble.push_str("#define NOISEVOL_ATLAS_SLICE_COUNT 32.0\n");
+    preamble.push_str("#define NOISEVOL_ATLAS_TILE_SIZE 32.0\n");
+    preamble.push_str("#define NOISEVOL_ATLAS_WIDTH 1024.0\n");
+    preamble.push_str("#define tex3D(s, uv) texture(s, vec2(((uv).x * NOISEVOL_ATLAS_TILE_SIZE + floor((uv).z * NOISEVOL_ATLAS_SLICE_COUNT) * NOISEVOL_ATLAS_TILE_SIZE) / NOISEVOL_ATLAS_WIDTH, (uv).y))\n\n");
 
     // D-05: Inject GLSL helper overloads (max/min with vec2+scalar, vec3+scalar)
     inject_glsl_helpers(&mut preamble);

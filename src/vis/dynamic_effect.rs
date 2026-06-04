@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
 /// Holds MilkDrop noise texture resources.
+/// vol_hq is a 2D atlas (1024x32) with 32 tiles of 32x32 in a single row,
+/// each tile representing one z-slice of the 3D noise volume.
 struct NoiseTextures {
     lq: (wgpu::Texture, wgpu::TextureView),
     mq: (wgpu::Texture, wgpu::TextureView),
@@ -135,7 +137,7 @@ pub struct DynamicEffect {
     milkdrop_geom_draw_calls: Arc<Mutex<Vec<DynamicDrawCall>>>,
     milkdrop_warp_vertex_count: Arc<std::sync::atomic::AtomicU32>,
 
-    // Noise textures for MilkDrop presets (noise_lq, noise_mq, noise_hq, noisevol_hq)
+    // Noise textures for MilkDrop presets (spectrum-driven, updated per-frame)
     noise_textures: Option<NoiseTextures>,
     noise_initialized: bool,
 }
@@ -358,8 +360,10 @@ impl VisualEffect for DynamicEffect {
                 view_formats: &[],
             });
             let vol_tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("Noise Vol HQ Texture"),
-                size: wgpu::Extent3d { width: 32, height: 32, depth_or_array_layers: 1 },
+                label: Some("Noise Vol Atlas Texture"),
+                // 1024x32 atlas: 32 tiles of 32x32 in a single row,
+                // each tile is one z-slice of the 3D noise volume.
+                size: wgpu::Extent3d { width: 1024, height: 32, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -917,16 +921,23 @@ impl VisualEffect for DynamicEffect {
                     wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
                 );
             }
-            // Write noise data to noise textures
+            // Initialize noise textures with spectrum-driven noise on first frame
             if let Some(ref nt) = self.noise_textures {
-                // noise_lq: 256x256 Rgba8Unorm
-                Self::write_noise_texture(queue, &nt.lq.0, 256, 256, 1);
-                // noise_mq: 256x256 Rgba8Unorm
-                Self::write_noise_texture(queue, &nt.mq.0, 256, 256, 1);
-                // noise_hq: 256x256 Rgba8Unorm
-                Self::write_noise_texture(queue, &nt.hq.0, 256, 256, 1);
-                // noisevol_hq: 32x32 Rgba8Unorm (2D, per MilkDrop GLSL preamble)
-                Self::write_noise_texture(queue, &nt.vol_hq.0, 32, 32, 1);
+                Self::write_spectrum_noise_2d(queue, &nt.lq.0, 256, 256, &features.bins);
+                Self::write_spectrum_noise_2d(queue, &nt.mq.0, 256, 256, &features.bins);
+                Self::write_spectrum_noise_2d(queue, &nt.hq.0, 256, 256, &features.bins);
+                // noisevol_hq: 1024x32 atlas (32 tiles of 32x32)
+                Self::write_spectrum_noise_volume_atlas(queue, &nt.vol_hq.0, 32, 32, &features.bins);
+            }
+        }
+
+        // Per-frame spectrum-driven noise update for MilkDrop presets
+        if self.math_engine.is_some() {
+            if let Some(ref nt) = self.noise_textures {
+                Self::write_spectrum_noise_2d(queue, &nt.lq.0, 256, 256, &features.bins);
+                Self::write_spectrum_noise_2d(queue, &nt.mq.0, 256, 256, &features.bins);
+                Self::write_spectrum_noise_2d(queue, &nt.hq.0, 256, 256, &features.bins);
+                Self::write_spectrum_noise_volume_atlas(queue, &nt.vol_hq.0, 32, 32, &features.bins);
             }
         }
 
@@ -1164,24 +1175,33 @@ impl DynamicEffect {
         isf_uniform::create_isf_uniform_data(&metadata.inputs)
     }
 
-    /// Write random noise data into a texture.
-    fn write_noise_texture(
+    /// Write spectrum-driven noise into a 2D texture.
+    /// Each column's noise amplitude is modulated by the corresponding FFT bin.
+    fn write_spectrum_noise_2d(
         queue: &wgpu::Queue,
         tex: &wgpu::Texture,
         width: u32,
         height: u32,
-        depth: u32,
+        bins: &[f32; 512],
     ) {
-        let pixel_count = (width * height * depth) as usize;
+        let pixel_count = (width * height) as usize;
         let mut data = vec![0u8; pixel_count * 4];
-        for chunk in data.chunks_exact_mut(4) {
-            let r = rand::random::<u8>();
-            let g = rand::random::<u8>();
-            let b = rand::random::<u8>();
-            chunk[0] = r;
-            chunk[1] = g;
-            chunk[2] = b;
-            chunk[3] = 255;
+        let bins_per_col = 512.0 / width as f32;
+        for y in 0..height {
+            for x in 0..width {
+                let bin_idx = ((x as f32) * bins_per_col) as usize;
+                let bin_val = bins[bin_idx.min(511)];
+                let h = ((x as u64) | ((y as u64) << 16))
+                    .wrapping_mul(0x9E3779B97F4A7C15);
+                let noise_base = ((h >> 32) as u32) as f32 / 4294967296.0;
+                let noise = noise_base * (0.3 + bin_val * 0.7);
+                let pixel = (noise * 255.0).clamp(0.0, 255.0) as u8;
+                let idx = ((y * width + x) * 4) as usize;
+                data[idx] = pixel;
+                data[idx + 1] = pixel;
+                data[idx + 2] = pixel;
+                data[idx + 3] = 255;
+            }
         }
         queue.write_texture(
             wgpu::ImageCopyTexture {
@@ -1196,7 +1216,59 @@ impl DynamicEffect {
                 bytes_per_row: Some(width * 4),
                 rows_per_image: Some(height),
             },
-            wgpu::Extent3d { width, height, depth_or_array_layers: depth },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+    }
+
+    /// Write spectrum-driven 3D noise volume into a 2D atlas texture.
+    /// The atlas stores `num_slices` tiles of `tile_size × tile_size` in a
+    /// single horizontal row (atlas width = tile_size * num_slices).
+    /// Each z-slice is modulated by a frequency bin group.
+    fn write_spectrum_noise_volume_atlas(
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        tile_size: u32,
+        num_slices: u32,
+        bins: &[f32; 512],
+    ) {
+        let atlas_width = tile_size * num_slices;
+        let atlas_height = tile_size;
+        let pixel_count = (atlas_width * atlas_height) as usize;
+        let mut data = vec![0u8; pixel_count * 4];
+        let bins_per_slice = 512.0 / num_slices as f32;
+        for z in 0..num_slices {
+            let bin_idx = (z as f32 * bins_per_slice) as usize;
+            let bin_val = bins[bin_idx.min(511)];
+            for y in 0..tile_size {
+                for x in 0..tile_size {
+                    let h = ((x as u64) | ((y as u64) << 16) | ((z as u64) << 32))
+                        .wrapping_mul(0x9E3779B97F4A7C15);
+                    let noise_base = ((h >> 32) as u32) as f32 / 4294967296.0;
+                    let noise = noise_base * (0.3 + bin_val * 0.7);
+                    let pixel = (noise * 255.0).clamp(0.0, 255.0) as u8;
+                    let atlas_x = x + z * tile_size;
+                    let idx = ((y * atlas_width + atlas_x) * 4) as usize;
+                    data[idx] = pixel;
+                    data[idx + 1] = pixel;
+                    data[idx + 2] = pixel;
+                    data[idx + 3] = 255;
+                }
+            }
+        }
+        queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(atlas_width * 4),
+                rows_per_image: Some(atlas_height),
+            },
+            wgpu::Extent3d { width: atlas_width, height: atlas_height, depth_or_array_layers: 1 },
         );
     }
 

@@ -63,10 +63,10 @@ pub fn render_info_bar(
         return;
     }
 
-    // Section layout: preset in left 30%, separator `│`, audio in right remaining
+    // Section layout: preset in left 30%, ` │ ` separator, audio in right remaining
     let preset_section_width = gw * 30 / 100;
     let separator_col = preset_section_width;
-    let audio_start_col = separator_col + 1;
+    let audio_start_col = separator_col + 2;
 
     let elapsed_str = format_duration(elapsed);
     let total_str = total.map(format_duration).unwrap_or_else(|| "--:--".to_string());
@@ -123,9 +123,9 @@ pub fn render_info_bar(
         let preset_prefix = "Preset: ";
         let prefix_end = preset_prefix.len();
 
-        // Suffix right-aligned: ends at separator_col - 1
+        // Suffix right-aligned: ends at separator_col - 2 (leaving 1 blank before separator)
         let suffix_len = preset_suffix.len();
-        let suffix_start = separator_col.saturating_sub(suffix_len);
+        let suffix_start = separator_col.saturating_sub(1 + suffix_len);
 
         // Middle fills space between prefix and suffix
         let middle_max = suffix_start.saturating_sub(prefix_end).max(1);
@@ -149,10 +149,27 @@ pub fn render_info_bar(
         }
     }
 
-    // Draw preset/audio separator
+    // Draw preset/audio separator with 1 blank space padding on each side
     if separator_col < gw {
         grid.set_cell(separator_col as u32, info_row, CharCell {
             character: '│',
+            fg: Color::Grey,
+            bg: Color::Black,
+        });
+    }
+    // Blank space before separator
+    if separator_col > 0 {
+        grid.set_cell((separator_col - 1) as u32, info_row, CharCell {
+            character: ' ',
+            fg: Color::Grey,
+            bg: Color::Black,
+        });
+    }
+    // Blank space after separator
+    let space_after = separator_col + 1;
+    if space_after < gw {
+        grid.set_cell(space_after as u32, info_row, CharCell {
+            character: ' ',
             fg: Color::Grey,
             bg: Color::Black,
         });

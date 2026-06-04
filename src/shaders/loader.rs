@@ -45,16 +45,22 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
 
     if extension == Some("json") {
         #[derive(serde::Deserialize)]
-        struct ShaderToyJson {
+        struct Info {
             #[serde(default)]
             name: Option<String>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct ShaderToyJson {
+            #[serde(default)]
+            info: Option<Info>,
             renderpass: Vec<super::shadertoy::ShaderToyPass>,
         }
 
         let json_data: ShaderToyJson = serde_json::from_str(&raw_content)
             .map_err(|e| format!("Failed to parse ShaderToy JSON in {}: {}", path.display(), e))?;
 
-        if let Some(json_name) = &json_data.name {
+        if let Some(json_name) = json_data.info.as_ref().and_then(|i| i.name.as_ref()) {
             if !json_name.is_empty() {
                 name = json_name.clone();
             }
@@ -440,13 +446,9 @@ pub fn try_extract_json_name(path: &Path) -> Option<String> {
         return None;
     }
     let content = fs::read_to_string(path).ok()?;
-    #[derive(serde::Deserialize)]
-    struct JsonName {
-        #[serde(default)]
-        name: Option<String>,
-    }
-    let parsed: JsonName = serde_json::from_str(&content).ok()?;
-    parsed.name.filter(|n| !n.is_empty())
+    let value: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let name = value.get("info")?.get("name")?.as_str()?.to_string();
+    if name.is_empty() { None } else { Some(name) }
 }
 
 pub fn discover_shaders_with_check(preset_dir: &Path) -> Vec<(PathBuf, ShaderFormat, Option<Diagnostic>)> {

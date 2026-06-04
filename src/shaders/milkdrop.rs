@@ -598,19 +598,29 @@ pub fn generate_milkdrop_preamble() -> String {
     // project-m precedent: alias sampler_worms to sampler_noise_lq so presets
     // that declare `sampler sampler_worms;` (e.g. MilkDrop2077 R-series .0003/.0008/.0009)
     // resolve through the existing noise_lq binding.
-    preamble.push_str("#define sampler_worms sampler_noise_lq\n\n");
+    preamble.push_str("#define sampler_worms sampler_noise_lq\n");
+    // fw/bw feedback aliases for noise textures (project-m: sampler_fw_* and
+    // sampler_bw_* resolve to the same underlying texture/sampler pair).
+    preamble.push_str("#define sampler_fw_noise_lq sampler_noise_lq\n");
+    preamble.push_str("#define sampler_bw_noise_lq sampler_noise_lq\n\n");
 
     preamble.push_str("layout(binding = 8) uniform texture2D noise_mq_texture;\n");
     preamble.push_str("layout(binding = 9) uniform sampler noise_mq_sampler;\n");
-    preamble.push_str("#define sampler_noise_mq sampler2D(noise_mq_texture, noise_mq_sampler)\n\n");
+    preamble.push_str("#define sampler_noise_mq sampler2D(noise_mq_texture, noise_mq_sampler)\n");
+    preamble.push_str("#define sampler_fw_noise_mq sampler_noise_mq\n");
+    preamble.push_str("#define sampler_bw_noise_mq sampler_noise_mq\n\n");
 
     preamble.push_str("layout(binding = 10) uniform texture2D noise_hq_texture;\n");
     preamble.push_str("layout(binding = 11) uniform sampler noise_hq_sampler;\n");
-    preamble.push_str("#define sampler_noise_hq sampler2D(noise_hq_texture, noise_hq_sampler)\n\n");
+    preamble.push_str("#define sampler_noise_hq sampler2D(noise_hq_texture, noise_hq_sampler)\n");
+    preamble.push_str("#define sampler_fw_noise_hq sampler_noise_hq\n");
+    preamble.push_str("#define sampler_bw_noise_hq sampler_noise_hq\n\n");
 
     preamble.push_str("layout(binding = 12) uniform texture2D noisevol_hq_texture;\n");
     preamble.push_str("layout(binding = 13) uniform sampler noisevol_hq_sampler;\n");
     preamble.push_str("#define sampler_noisevol_hq sampler2D(noisevol_hq_texture, noisevol_hq_sampler)\n");
+    preamble.push_str("#define sampler_fw_noisevol_hq sampler_noisevol_hq\n");
+    preamble.push_str("#define sampler_bw_noisevol_hq sampler_noisevol_hq\n");
     preamble.push_str("#define tex3D(s, uv) vec4(0.0)\n\n");
 
     // D-05: Inject GLSL helper overloads (max/min with vec2+scalar, vec3+scalar)

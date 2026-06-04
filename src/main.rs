@@ -1095,6 +1095,14 @@ fn main() {
                 let is_beat = beat_detector.detect(&features);
                 features = features.with_beat(is_beat);
 
+                // Drain FFT buffer after processing — prevents stale sample feedback loop
+                // when loopback stream stops (e.g. external app closed). The stream callback
+                // refills the buffer each frame while active; when it stops the buffer
+                // drains to empty and visualizers correctly show silence.
+                if let Ok(mut fb) = fft_buf.lock() {
+                    fb.clear();
+                }
+
                 // GPU visualization rendering (always runs at 60fps)
                 let elapsed_secs = state.elapsed.as_secs_f32();
                 let dt_secs = delta.as_secs_f32();

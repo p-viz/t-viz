@@ -51,6 +51,7 @@ pub struct AudioPlayer {
     loaded_audio: Option<Arc<Mutex<LoadedAudio>>>,
     sample_rate: u32,
     channels: u16,
+    source_channels: u16,
     is_playing: bool,
     is_paused: bool,
     stop_flag: Arc<AtomicBool>,
@@ -78,6 +79,7 @@ impl AudioPlayer {
             loaded_audio: None,
             sample_rate,
             channels,
+            source_channels: channels,
             is_playing: false,
             is_paused: false,
             stop_flag: Arc::new(AtomicBool::new(false)),
@@ -94,9 +96,13 @@ impl AudioPlayer {
     ///
     /// Creates a ring buffer (32768 frames) for cpal playback and a
     /// dedicated FFT snapshot buffer for main loop access.
+    ///
+    /// Output is always stereo (2 channels). Mono sources are upmixed
+    /// in the decode thread. Source channel count is tracked internally
+    /// for the upmix decision.
     pub fn new(loaded: LoadedAudio, track_meta: Option<TrackMeta>) -> Result<Self, PlayerError> {
+        let source_channels = loaded.format.channels;
         let sample_rate = loaded.format.sample_rate;
-        let channels = loaded.format.channels;
 
         // Ring buffer sized to 65536 frames (~1.37s at 48000Hz stereo).
         // Larger buffer prevents underruns when resampling causes variable
@@ -115,7 +121,8 @@ impl AudioPlayer {
             fft_buffer,
             loaded_audio: Some(Arc::new(Mutex::new(loaded))),
             sample_rate,
-            channels,
+            channels: 2,
+            source_channels,
             is_playing: false,
             is_paused: false,
             stop_flag: Arc::new(AtomicBool::new(false)),
@@ -301,7 +308,7 @@ impl AudioPlayer {
         let paused_ack = self.paused_ack.clone();
         let track_ended_flag = self.track_ended.clone();
 
-        let num_ch = self.channels;
+        let num_ch = self.source_channels;
         let is_mono = num_ch == 1;
         let file_rate = self.sample_rate;
 
@@ -641,7 +648,9 @@ impl AudioPlayer {
         self.sample_rate
     }
 
-    /// Get the number of channels.
+    /// Get the number of output channels (always 2 — stereo).
+    /// Use this for FFT buffer de-interleaving and visualization logic.
+    /// Source channel count (mono vs stereo) is handled internally during decode.
     pub fn channels(&self) -> u16 {
         self.channels
     }

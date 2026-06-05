@@ -664,8 +664,8 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("layout(binding = 21) uniform sampler rand_atlas_sampler;\n");
     // Each sampler_randNN samples from a 64x64 tile in the 256x256 atlas (4x4 grid)
     for n in 0..16 {
-        let tx = (n % 4) as f32 * 0.25;
-        let ty = (n / 4) as f32 * 0.25;
+        let _tx = (n % 4) as f32 * 0.25;
+        let _ty = (n / 4) as f32 * 0.25;
         preamble.push_str(&format!(
             "#define sampler_rand{:02} sampler2D(rand_atlas_texture, rand_atlas_sampler)\n", n));
         preamble.push_str(&format!("#define texsize_rand{:02} vec4(64.0, 64.0, 1.0, 1.0/64.0)\n", n));

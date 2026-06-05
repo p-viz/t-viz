@@ -218,10 +218,6 @@ impl MilkDropPipelines {
                 );
             }
         "#;
-        let fullscreen_vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Fullscreen VS"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(fullscreen_vs_src)),
-        });
         // Grid-based vertex shader for composite pass with rad/ang attributes.
         let comp_vs_src = r#"
             struct VertexInput {

@@ -1575,7 +1575,7 @@ fn render_blurs(&self, encoder: &mut wgpu::CommandEncoder) {
     }
 
     fn init_rand_textures(&mut self, device: &wgpu::Device) {
-        let base_seed: u64 = rand::random();
+        let _base_seed: u64 = rand::random();
         for n in 0..16 {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(&format!("Rand{:02} Texture", n)),

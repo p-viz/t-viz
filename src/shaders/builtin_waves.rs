@@ -124,7 +124,7 @@ pub fn evaluate_builtin_wave(
                 };
             }
             6 => {
-                px = wave_x;
+                px = wave_x + audio_val * 0.3 * wave_scale;
                 py = sample_val;
             }
             7 => {

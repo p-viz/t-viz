@@ -1012,6 +1012,11 @@ impl VisualEffect for DynamicEffect {
             // 1 = instant black. Our blend does output = dst * constant, so
             // the correct mapping is constant = 1.0 - fDecay.
             self.decay_factor = engine.get_param_float("fdecay", 0.98) as f32;
+            // MilkDrop convention: fDecay=0 often means "use default" (0.98)
+            // when no decimal is specified, matching projectM behavior.
+            if self.decay_factor < 0.01 {
+                self.decay_factor = 0.98;
+            }
             let decay_blend = 1.0 - self.decay_factor;
             self.milkdrop_decay_factor.store(decay_blend.to_bits(), std::sync::atomic::Ordering::Relaxed);
 

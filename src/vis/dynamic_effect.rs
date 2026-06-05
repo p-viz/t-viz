@@ -1385,7 +1385,7 @@ impl DynamicEffect {
         if x > 0.5 {
             (x * 2.0 - 1.0).powf(exponent) * 0.5 + 0.5
         } else {
-            1.0 - (1.0 - x * 2.0).powf(exponent) * 0.5
+            (1.0 - (1.0 - x * 2.0).powf(exponent)) * 0.5
         }
     }
 

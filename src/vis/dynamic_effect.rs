@@ -213,7 +213,9 @@ impl VisualEffect for DynamicEffect {
                 binding: 1,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    // read_write so naga's GLSL `buffer` → WGSL
+                    // `var<storage, read_write>` matches the layout.
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
@@ -946,8 +948,12 @@ impl VisualEffect for DynamicEffect {
             engine.run_per_frame(features, time, dt, resolution);
 
             // Read fDecay from engine context after per_frame equations
+            // fDecay: MilkDrop spec says 0 = no decay (retain everything),
+            // 1 = instant black. Our blend does output = dst * constant, so
+            // the correct mapping is constant = 1.0 - fDecay.
             self.decay_factor = engine.get_param_float("fdecay", 0.98) as f32;
-            self.milkdrop_decay_factor.store(self.decay_factor.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            let decay_blend = 1.0 - self.decay_factor;
+            self.milkdrop_decay_factor.store(decay_blend.to_bits(), std::sync::atomic::Ordering::Relaxed);
 
             // Upload the full MilkDropUniforms struct (q1..q32 + dx/dy/cx/cy/
             // sx/sy/warp/zoom/rot) to the GPU storage buffer in a single

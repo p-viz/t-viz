@@ -495,6 +495,12 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("    vec4 rand_frame;\n");
     preamble.push_str("};\n\n");
 
+    // FFT bin storage buffer (binding = 1) — 512 float frequency bins updated
+    // per frame. Used by the default warp spectral ring shader.
+    preamble.push_str("layout(binding = 1) buffer FFTBuffer {\n");
+    preamble.push_str("    float bins[512];\n");
+    preamble.push_str("};\n\n");
+
     // MilkDrop audio-related macros/aliases
     preamble.push_str("#define treb treble\n");
     preamble.push_str("#define vol total_energy\n");

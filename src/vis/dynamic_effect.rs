@@ -1109,12 +1109,6 @@ impl VisualEffect for DynamicEffect {
             let external_textures = std::collections::HashMap::new();
             let dummy_features = AudioFeatures::default();
             self.render_graph.execute(encoder, target_view, &external_textures, &dummy_features);
-
-            // Compute blur1/blur2/blur3 from the feedback texture after the
-            // render graph finishes (one-frame delay — matches projectM).
-            if self.math_engine.is_some() {
-                self.render_blurs(encoder);
-            }
             return;
         }
 
@@ -1503,8 +1497,8 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
                     0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
                     0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
                 );
-                let tex_size = vec2<f32>(textureDimensions(blur_src));
-                var color: vec4<f32> = vec4<f32>(0.0);
+                let tex_size = vec2<f32>(f32(textureDimensions(blur_src).x), f32(textureDimensions(blur_src).y));
+                var color: vec4<f32> = vec4<f32>(0.0, 0.0, 0.0, 0.0);
                 for (var i: u32 = 0u; i < 25u; i = i + 1u) {
                     let offset = offsets[i] / tex_size;
                     color = color + textureSampleLevel(blur_src, blur_smp, uv + offset, 0.0) * weights[i];
@@ -1548,35 +1542,97 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
         }));
     }
 
-    /// Render blur1 from the feedback texture using the warp bind group
-    /// (reads sampler_main at binding 3, sampler at binding 24).
-fn render_blurs(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// Render blur chain: blur1 from feedback, blur2 from blur1, blur3 from blur2.
+    /// Each pass uses a bind group with the appropriate source texture at binding 3.
+fn render_blurs(&self, encoder: &mut wgpu::CommandEncoder, device: &wgpu::Device) {
         let pipeline = match self.blur_pipeline.as_ref() {
             Some(p) => p,
             None => return,
         };
-        let dst = &self.blur_textures[0].as_ref().expect("blur1 tex").1;
-        let bg = match self.warp_bind_group.as_ref() {
-            Some(b) => b,
+        let sampler = match self.sampler.as_ref() {
+            Some(s) => s,
+            None => return,
+        };
+        let bind_group_layout = match self.bind_group_layout.as_ref() {
+            Some(bgl) => bgl,
             None => return,
         };
 
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Blur1 Pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: dst,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            ..Default::default()
-        });
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, bg, &[]);
-        pass.draw(0..3, 0..1);
+        // Helper to create a bind group with a specific source texture at binding 3
+        let make_blur_bg = |src_view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Blur Bind Group"),
+                layout: bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: self.storage_buffer.as_ref().unwrap().as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(src_view) },
+                    wgpu::BindGroupEntry { binding: 24, resource: wgpu::BindingResource::Sampler(sampler) },
+                    wgpu::BindGroupEntry { binding: 25, resource: self.milkdrop_uniform_buffer.as_ref().unwrap().as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.dummy_texture.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default())) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(sampler) },
+                ],
+            })
+        };
+
+        // --- Blur1: feedback -> blur1 (1/2 resolution) ---
+        if let Some((_, blur1_view)) = self.blur_textures[0].as_ref() {
+            // Need feedback texture view from render graph
+            let feedback_view = match self.render_graph.feedback_texture_views.get("feedback") {
+                Some((v0, _)) => v0,
+                None => return,
+            };
+            let blur1_bg = make_blur_bg(feedback_view);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Blur1 Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: blur1_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &blur1_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        // --- Blur2: blur1 -> blur2 (1/4 resolution) ---
+        if let (Some((_, blur1_view)), Some((_, blur2_view))) = (&self.blur_textures[0], &self.blur_textures[1]) {
+            let blur2_bg = make_blur_bg(blur1_view);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Blur2 Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: blur2_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &blur2_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        // --- Blur3: blur2 -> blur3 (1/8 resolution) ---
+        if let (Some((_, blur2_view)), Some((_, blur3_view))) = (&self.blur_textures[1], &self.blur_textures[2]) {
+            let blur3_bg = make_blur_bg(blur2_view);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Blur3 Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: blur3_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &blur3_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
     }
 
     fn init_rand_textures(&mut self, device: &wgpu::Device) {

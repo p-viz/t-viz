@@ -65,4 +65,7 @@ pub trait VisualEffect: Send {
     fn render_graph(&self) -> Option<&crate::renderer::RenderGraph> {
         None
     }
+
+    /// Render blur chain for MilkDrop effects (blur1/2/3). Default no-op.
+    fn render_blurs(&self, _encoder: &mut wgpu::CommandEncoder, _device: &wgpu::Device) {}
 }

@@ -417,7 +417,7 @@ impl MathEngine {
             ("zoom", 1.0), ("zoomexp", 1.0), ("rot", 0.0), ("warp", 0.0),
             ("cx", 0.5), ("cy", 0.5), ("dx", 0.0), ("dy", 0.0),
             ("sx", 1.0), ("sy", 1.0),
-            ("wave_r", 1.0), ("wave_g", 0.0), ("wave_b", 0.0), ("wave_a", 1.0),
+            ("wave_r", 1.0), ("wave_g", 1.0), ("wave_b", 1.0), ("wave_a", 1.0),
             ("wave_x", 0.5), ("wave_y", 0.5),
             ("nwavemode", 0.0), ("fwavescale", 1.0), ("fwavealpha", 1.0),
             ("fwavesmoothing", 0.0), ("fwavenwaveparam", 0.0),

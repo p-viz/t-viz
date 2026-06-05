@@ -23,8 +23,8 @@ pub fn evaluate_builtin_wave(
 
     let wave_mode = get_context_f64(context, "nwavemode", 0.0) as usize;
     let mut wave_r = get_context_f64(context, "wave_r", 1.0);
-    let mut wave_g = get_context_f64(context, "wave_g", 0.0);
-    let mut wave_b = get_context_f64(context, "wave_b", 0.0);
+    let mut wave_g = get_context_f64(context, "wave_g", 1.0);
+    let mut wave_b = get_context_f64(context, "wave_b", 1.0);
     let wave_x = get_context_f64(context, "wave_x", 0.5);
     let wave_y = get_context_f64(context, "wave_y", 0.5);
     let wave_scale = get_context_f64(context, "fwavescale", 1.0);

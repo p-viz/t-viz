@@ -388,6 +388,9 @@ impl GpuRenderer {
                         let mut external_textures = HashMap::new();
                         external_textures.insert("audio".to_string(), at_view);
                         graph.execute(&mut encoder, &old_view, &external_textures, features);
+                        if old_effect.is_milkdrop() {
+                            old_effect.render_blurs(&mut encoder, &self.device);
+                        }
                     } else {
                         old_effect.render(&mut encoder, &old_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
                     }
@@ -415,6 +418,9 @@ impl GpuRenderer {
                         let mut external_textures = HashMap::new();
                         external_textures.insert("audio".to_string(), at_view);
                         graph.execute(&mut encoder, &new_view, &external_textures, features);
+                        if new_effect.is_milkdrop() {
+                            new_effect.render_blurs(&mut encoder, &self.device);
+                        }
                     } else {
                         new_effect.render(&mut encoder, &new_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
                     }
@@ -460,6 +466,9 @@ impl GpuRenderer {
                             let mut external_textures = HashMap::new();
                             external_textures.insert("audio".to_string(), at_view);
                             graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                            if new_effect.is_milkdrop() {
+                                new_effect.render_blurs(&mut encoder, &self.device);
+                            }
                         } else {
                             new_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
                         }
@@ -491,6 +500,9 @@ impl GpuRenderer {
                             let mut external_textures = HashMap::new();
                             external_textures.insert("audio".to_string(), at_view);
                             graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                            if old_effect.is_milkdrop() {
+                                old_effect.render_blurs(&mut encoder, &self.device);
+                            }
                         } else {
                             old_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
                         }
@@ -531,6 +543,9 @@ impl GpuRenderer {
                         let mut external_textures = HashMap::new();
                         external_textures.insert("audio".to_string(), at_view);
                         graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                        if active_effect.is_milkdrop() {
+                            active_effect.render_blurs(&mut encoder, &self.device);
+                        }
                     } else {
                         active_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
                     }
@@ -567,6 +582,9 @@ impl GpuRenderer {
                                     let mut external_textures = HashMap::new();
                                     external_textures.insert("audio".to_string(), at_view);
                                     graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                                    if prev_effect.is_milkdrop() {
+                                        prev_effect.render_blurs(&mut encoder, &self.device);
+                                    }
                                 } else {
                                     prev_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
                                 }

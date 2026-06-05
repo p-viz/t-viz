@@ -77,9 +77,11 @@ The next session should focus on systematically comparing all built-in wave mode
 (0-7), custom wave/shape equations, and wave color processing against projectM.
 Recommended approach:
 
-1. Run through test presets 200-252 in both players side by side.
-2. Document each mode's visual output vs expected.
+1. Verify current builtin_waves.rs and custom_waves.rs and their handling against https://github.com/projectM-visualizer/projectm/tree/master/src/libprojectM/MilkdropPreset/Waveforms/
+2. Edit/amend any incorrect or create any missing waveforms.
 3. Check `builtin_waves.rs` coordinate space (0..1 vs -1..1), initial wave_x/y
    handling, smoothing, alpha modulation, and color maximization.
 4. Investigate the red-wave issue: verify default wave_r/g/b handling and any
    hue_shader interaction.
+5. Run through test presets 200-252 in both players side by side.
+6. Document each mode's visual output vs expected.

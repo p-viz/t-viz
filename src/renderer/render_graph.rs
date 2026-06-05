@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::RenderConfig;
 
@@ -25,6 +26,21 @@ pub struct FullscreenQuadDraw;
 impl RenderGraphDraw for FullscreenQuadDraw {
     fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
         pass.draw(0..3, 0..1);
+    }
+}
+
+/// Draws the 32x24 composite grid mesh used by MilkDrop presets.
+/// Each vertex has position, UV, and rad/ang polar coordinates.
+pub struct CompositeGridDraw {
+    pub vertex_buffer: Arc<wgpu::Buffer>,
+    pub index_buffer: Arc<wgpu::Buffer>,
+    pub index_count: u32,
+}
+impl RenderGraphDraw for CompositeGridDraw {
+    fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
+        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.index_count, 0, 0..1);
     }
 }
 

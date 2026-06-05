@@ -364,14 +364,12 @@ pub fn load_shader_as_effect(
 
                 let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
 
-                                let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
-
                 let warp_glsl = if let Some(ref custom_warp) = preset.warp_shader {
                     super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_warp, true, tex_wrap, Some(&preset))
                 } else {
                     super::milkdrop::translate_milkdrop_hlsl_to_glsl(&format!("void main() {{\n    ret = GetPixel(uv);\n}}"), true, tex_wrap, Some(&preset))
                 };
-                let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap)
+                let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap, false)
                     .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
                 warp_wgsl = Some(w_wgsl.clone());
                 shader_source.cached_warp_wgsl = Some(w_wgsl);
@@ -389,7 +387,7 @@ pub fn load_shader_as_effect(
                         gamma
                     ), false, tex_wrap, Some(&preset))
                 };
-                let c_wgsl = super::milkdrop::transpile_milkdrop(&comp_glsl, tex_wrap)
+                let c_wgsl = super::milkdrop::transpile_milkdrop(&comp_glsl, tex_wrap, true)
                     .map_err(|e| format!("Composite GLSL to WGSL error: {}", e))?;
                 comp_wgsl = Some(c_wgsl.clone());
                 shader_source.cached_comp_wgsl = Some(c_wgsl);

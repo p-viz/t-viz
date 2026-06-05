@@ -198,7 +198,9 @@ impl MilkDropPipelines {
         });
 
         // ── Composite pass pipeline ─────────────────────────────────────
-        let comp_vs_src = r#"
+        // Fullscreen triangle vertex shader for passes without vertex buffers
+        // (warp and per-pixel use builtin vertex_index to generate coords).
+        let fullscreen_vs_src = r#"
             struct VertexOutput {
                 @builtin(position) position: vec4<f32>,
                 @location(0) uv: vec2<f32>,
@@ -213,6 +215,33 @@ impl MilkDropPipelines {
                     vec4<f32>(x, y, 0.0, 1.0),
                     uv,
                     uv,
+                );
+            }
+        "#;
+        let fullscreen_vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Fullscreen VS"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(fullscreen_vs_src)),
+        });
+        // Grid-based vertex shader for composite pass with rad/ang attributes.
+        let comp_vs_src = r#"
+            struct VertexInput {
+                @location(0) position: vec2<f32>,
+                @location(1) uv: vec2<f32>,
+                @location(2) rad_ang: vec2<f32>,
+            };
+            struct VertexOutput {
+                @builtin(position) position: vec4<f32>,
+                @location(0) uv: vec2<f32>,
+                @location(1) uv_orig: vec2<f32>,
+                @location(2) rad_ang: vec2<f32>,
+            };
+            @vertex
+            fn vs_main(in: VertexInput) -> VertexOutput {
+                return VertexOutput(
+                    vec4<f32>(in.position, 0.0, 1.0),
+                    in.uv,
+                    in.uv,
+                    in.rad_ang,
                 );
             }
         "#;
@@ -231,7 +260,27 @@ impl MilkDropPipelines {
             vertex: wgpu::VertexState {
                 module: &comp_vs,
                 entry_point: "vs_main",
-                buffers: &[],
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: 24, // pos(8) + uv(8) + rad_ang(8)
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x2,
+                            offset: 0,
+                            shader_location: 0,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x2,
+                            offset: 8,
+                            shader_location: 1,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x2,
+                            offset: 16,
+                            shader_location: 2,
+                        },
+                    ],
+                }],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -265,7 +314,7 @@ impl MilkDropPipelines {
         let per_pixel_pipeline = per_pixel_wgsl_source.map(|wgsl_src| {
             let pp_vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Per-Pixel VS"),
-                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(comp_vs_src)),
+                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(fullscreen_vs_src)),
             });
             let pp_fs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Per-Pixel FS"),

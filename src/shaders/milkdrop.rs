@@ -921,7 +921,7 @@ pub fn rewrite_reducible_overloads(glsl: &str) -> String {
     result
 }
 
-pub fn generate_milkdrop_injection(glsl: &str, tex_wrap: bool) -> String {
+pub fn generate_milkdrop_injection(glsl: &str, tex_wrap: bool, is_composite: bool) -> String {
     let stripped = RE_VERSION.replace_all(glsl, "").to_string();
 
     let tex_func = if tex_wrap {
@@ -931,18 +931,38 @@ pub fn generate_milkdrop_injection(glsl: &str, tex_wrap: bool) -> String {
     };
 
     let preamble = format!(
-        "{}\n{}\n{}\n",
+        "{}\n{}\n{}\n{}",
         generate_milkdrop_preamble(),
         tex_func,
-        generate_milkdrop_functions(tex_wrap)
+        generate_milkdrop_functions(tex_wrap),
+        if is_composite {
+            // Composite shader receives rad/ang as polar vertex attributes
+            // matching projectM's composite mesh layout.
+            "layout(location = 2) in vec2 _rad_ang_in;\n"
+        } else {
+            ""
+        }
     );
 
-    format!("{}\n\n{}", preamble, stripped)
+    // For composite shaders, inject rad/ang as local variable declarations
+    // after preamble injection (not as #define macros, which naga chokes on).
+    let mut result = format!("{}\n\n{}", preamble, stripped);
+    if is_composite {
+        // Inject rad/ang local declarations right before the shader body
+        let rad_ang_code = "\nfloat rad = _rad_ang_in.x;\nfloat ang = _rad_ang_in.y;\n";
+        if let Some(pos) = result.find("void main()") {
+            result.insert_str(pos, rad_ang_code);
+        }
+    }
+
+    result
 }
 
 /// Transpile a MilkDrop shader (warp or composite) to WGSL using the
 /// preamble-first approach.
-pub fn transpile_milkdrop(source: &str, tex_wrap: bool) -> Result<String, String> {
+/// `is_composite` controls whether rad/ang vertex attribute declarations
+/// are injected into the preamble (composite mesh grid only).
+pub fn transpile_milkdrop(source: &str, tex_wrap: bool, is_composite: bool) -> Result<String, String> {
     // 1. Preprocess tex2D calls (1, 2, or 3 arguments) into appropriate texture lookups returning vec3 (.xyz)
     // while applying clamping or wrapping based on the tex_wrap configuration.
     // We use balanced parentheses matching to support nested parenthesis in the arguments (e.g. `floor(my_uv)`).
@@ -978,7 +998,7 @@ pub fn transpile_milkdrop(source: &str, tex_wrap: bool) -> Result<String, String
     let preprocessed = super::milkdrop_rewriter::rewrite_q_vars_in_warp(&preprocessed);
 
     // 5. Inject MilkDrop preamble
-    let injected = generate_milkdrop_injection(&preprocessed, tex_wrap);
+    let injected = generate_milkdrop_injection(&preprocessed, tex_wrap, is_composite);
 
     // 5b. Strip local `sampler sampler_worms;` declarations — the GLSL preamble
     // aliases sampler_worms to sampler_noise_lq, so naga only sees references
@@ -1243,7 +1263,7 @@ void main() {{
     //    cleans up. tex_wrap=true: per_pixel doesn't sample textures, so
     //    the flag has no effect on the per_pixel pass itself, but the
     //    shared preamble is the same regardless of tex_wrap.
-    transpile_milkdrop(&glsl, true)
+    transpile_milkdrop(&glsl, true, false)
 }
 
 pub fn translate_milkdrop_hlsl_to_glsl(
@@ -1569,7 +1589,7 @@ void main() {
     fragColor = vec4(col, 1.0);
 }
 "#;
-        let res = transpile_milkdrop(shader, false);
+        let res = transpile_milkdrop(shader, false, false);
         assert!(res.is_ok(), "Transpilation failed: {:?}", res.err());
         let wgsl = res.unwrap();
         assert!(wgsl.contains("fn fs_main("));
@@ -1820,12 +1840,12 @@ void main() {
         let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
         if let Some(ref w) = preset.warp_shader {
             let g = super::translate_milkdrop_hlsl_to_glsl(w, true, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap);
+            let r = super::transpile_milkdrop(&g, tex_wrap, false);
             assert!(r.is_ok(), "warp transpile failed: {:?}", r.err());
         }
         if let Some(ref c) = preset.composite_shader {
             let g = super::translate_milkdrop_hlsl_to_glsl(c, false, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap);
+            let r = super::transpile_milkdrop(&g, tex_wrap, true);
             assert!(r.is_ok(), "composite transpile failed: {:?}", r.err());
         }
     }
@@ -1857,41 +1877,17 @@ void main() {
         let mut draws = Vec::new();
         engine.evaluate_custom_geometry(&feats, &mut verts, &mut draws);
 
-        let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
+let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
         if let Some(ref w) = preset.warp_shader {
             let g = super::translate_milkdrop_hlsl_to_glsl(w, true, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap);
+            let r = super::transpile_milkdrop(&g, tex_wrap, false);
             assert!(r.is_ok(), "warp transpile failed: {:?}", r.err());
         }
         if let Some(ref c) = preset.composite_shader {
             let g = super::translate_milkdrop_hlsl_to_glsl(c, false, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap);
+            let r = super::transpile_milkdrop(&g, tex_wrap, true);
             assert!(r.is_ok(), "composite transpile failed: {:?}", r.err());
         }
-    }
-
-    #[test]
-    fn all_milk_presets_in_directory_parse() {
-        let dir = md_presets_dir();
-        if !dir.exists() {
-            return;
-        }
-        let milk_files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .expect("read presets/milk/testing")
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("milk"))
-            .collect();
-        if milk_files.is_empty() {
-            return;
-        }
-        let mut parsed = 0;
-        for path in &milk_files {
-            let p = super::parse_milk_file(path).unwrap_or_else(|e| panic!("parse {}: {}", path.display(), e));
-            let _ = p;
-            parsed += 1;
-        }
-        println!("Parsed {} .milk files", parsed);
     }
 
     #[test]

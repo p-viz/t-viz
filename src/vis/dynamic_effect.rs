@@ -1,6 +1,6 @@
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline;
-use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, FullscreenQuadDraw, RenderGraphDraw};
+use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, FullscreenQuadDraw, CompositeGridDraw, RenderGraphDraw};
 use crate::shaders::isf::IsfMetadata;
 use crate::shaders::ShaderToyMetadata;
 use crate::shaders::math_engine::{MathEngine, WarpVertex, GeometryVertex, DynamicDrawCall};
@@ -140,6 +140,11 @@ pub struct DynamicEffect {
     // Noise textures for MilkDrop presets (spectrum-driven, updated per-frame)
     noise_textures: Option<NoiseTextures>,
     noise_initialized: bool,
+
+    // Composite pass 32x24 grid mesh
+    composite_vertex_buffer: Option<Arc<wgpu::Buffer>>,
+    composite_index_buffer: Option<Arc<wgpu::Buffer>>,
+    composite_index_count: u32,
 }
 
 impl DynamicEffect {
@@ -188,6 +193,9 @@ impl DynamicEffect {
             milkdrop_warp_vertex_count: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             noise_textures: None,
             noise_initialized: false,
+            composite_vertex_buffer: None,
+            composite_index_buffer: None,
+            composite_index_count: 0,
         }
     }
 }
@@ -494,6 +502,10 @@ impl VisualEffect for DynamicEffect {
                 self.composite_wgsl_source.as_ref().expect("composite_wgsl_source: set in init() for MilkDrop"),
                 self.per_pixel_wgsl_source.as_deref(),
             ));
+
+            // Generate the 32x24 composite grid mesh matching projectM's layout.
+            // Each vertex has position, UV, and polar coords (rad, ang).
+            self.generate_composite_grid_mesh(device, config);
         } else {
             let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
             let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -873,7 +885,11 @@ impl VisualEffect for DynamicEffect {
                     output: None,
                     inputs: vec![NodeInput::Texture("feedback".to_string())],
                     load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
-                    draw_call: Box::new(FullscreenQuadDraw),
+                    draw_call: Box::new(CompositeGridDraw {
+                        vertex_buffer: self.composite_vertex_buffer.as_ref().unwrap().clone(),
+                        index_buffer: self.composite_index_buffer.as_ref().unwrap().clone(),
+                        index_count: self.composite_index_count,
+                    }),
                 };
 
                 graph.add_node(warp_node);
@@ -1276,6 +1292,101 @@ impl DynamicEffect {
             },
             wgpu::Extent3d { width: atlas_width, height: atlas_height, depth_or_array_layers: 1 },
         );
+    }
+
+    /// Generate the 32x24 composite grid mesh matching projectM's layout.
+    /// Each vertex stores position (screen-space), UV, and polar coords (rad, ang).
+    fn generate_composite_grid_mesh(&mut self, device: &wgpu::Device, config: &RenderConfig) {
+        const GRID_W: u32 = 32;
+        const GRID_H: u32 = 24;
+        const INDEX_COUNT: usize = ((GRID_W - 2) * (GRID_H - 2) * 6) as usize;
+
+        let aspect_x = config.width as f32 / config.height as f32;
+        let aspect_y = 1.0;
+        let half_tex_w = 0.5 / config.width as f32;
+        let half_tex_h = 0.5 / config.height as f32;
+        let divided_by_x = 1.0 / (GRID_W - 2) as f32;
+        let divided_by_y = 1.0 / (GRID_H - 2) as f32;
+
+        let mut vertices: Vec<[f32; 6]> = Vec::with_capacity((GRID_W * GRID_H) as usize);
+
+        for gy in 0..GRID_H {
+            let gy2 = gy - gy / (GRID_H / 2);
+            let v = Self::squish_to_center(gy2 as f32 * divided_by_y, 3.0);
+            let sy = -(v * 2.0 - 1.0);
+
+            for gx in 0..GRID_W {
+                let gx2 = gx - gx / (GRID_W / 2);
+                let u = Self::squish_to_center(gx2 as f32 * divided_by_x, 3.0);
+                let sx = u * 2.0 - 1.0;
+
+                let px = (u * 2.0 - 1.0) * aspect_x;
+                let py = (v * 2.0 - 1.0) * aspect_y;
+                let rad = (px * px + py * py).sqrt() / (aspect_x * aspect_x + aspect_y * aspect_y).sqrt();
+                let mut ang = py.atan2(px);
+                if ang < 0.0 {
+                    ang += 6.2831853071796;
+                }
+
+                vertices.push([sx, sy, u + half_tex_w, v + half_tex_h, rad, ang]);
+            }
+        }
+
+        let mut indices: Vec<u32> = Vec::with_capacity(INDEX_COUNT);
+        for gy in 0..GRID_H - 1 {
+            if gy == GRID_H / 2 - 1 {
+                continue;
+            }
+            for gx in 0..GRID_W - 1 {
+                if gx == GRID_W / 2 - 1 {
+                    continue;
+                }
+                let left = gx < GRID_W / 2;
+                let top = gy < GRID_H / 2;
+                let center4 = gx == GRID_W / 2 && gy == GRID_H / 2;
+                let parity = (left as u32 + top as u32 + center4 as u32) % 2;
+                if parity == 1 {
+                    indices.extend_from_slice(&[
+                        gy * GRID_W + gx,
+                        gy * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx,
+                        gy * GRID_W + gx,
+                    ]);
+                } else {
+                    indices.extend_from_slice(&[
+                        (gy + 1) * GRID_W + gx,
+                        gy * GRID_W + gx,
+                        gy * GRID_W + gx + 1,
+                        gy * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx,
+                    ]);
+                }
+            }
+        }
+
+        self.composite_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Composite Grid Vertex Buffer"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        })));
+        self.composite_index_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Composite Grid Index Buffer"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
+        })));
+        self.composite_index_count = indices.len() as u32;
+    }
+
+    /// projectM's SquishToCenter: maps grid coordinates toward the center.
+    fn squish_to_center(x: f32, exponent: f32) -> f32 {
+        if x > 0.5 {
+            (x * 2.0 - 1.0).powf(exponent) * 0.5 + 0.5
+        } else {
+            1.0 - (1.0 - x * 2.0).powf(exponent) * 0.5
+        }
     }
 
     fn recreate_render_graph_bind_groups(

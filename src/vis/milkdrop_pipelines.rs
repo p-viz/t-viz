@@ -356,7 +356,7 @@ impl MilkDropPipelines {
             })
         });
 
-        Self {
+Self {
             decay_pipeline,
             warp_pipeline,
             composite_pipeline,

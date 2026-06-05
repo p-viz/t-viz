@@ -645,6 +645,20 @@ pub fn generate_milkdrop_preamble() -> String {
     // D-05: Inject GLSL helper overloads (max/min with vec2+scalar, vec3+scalar)
     inject_glsl_helpers(&mut preamble);
 
+    // Blur texture declarations at bindings 14-19
+    preamble.push_str("layout(binding = 14) uniform texture2D blur1_texture;\n");
+    preamble.push_str("layout(binding = 15) uniform sampler blur1_sampler;\n");
+    preamble.push_str("layout(binding = 16) uniform texture2D blur2_texture;\n");
+    preamble.push_str("layout(binding = 17) uniform sampler blur2_sampler;\n");
+    preamble.push_str("layout(binding = 18) uniform texture2D blur3_texture;\n");
+    preamble.push_str("layout(binding = 19) uniform sampler blur3_sampler;\n");
+    preamble.push_str("#define sampler_blur1 sampler2D(blur1_texture, blur1_sampler)\n");
+    preamble.push_str("#define sampler_blur2 sampler2D(blur2_texture, blur2_sampler)\n");
+    preamble.push_str("#define sampler_blur3 sampler2D(blur3_texture, blur3_sampler)\n");
+    preamble.push_str("#define texsize_blur1 vec4(1.0, 1.0, 1.0, 1.0)\n");
+    preamble.push_str("#define texsize_blur2 vec4(1.0, 1.0, 1.0, 1.0)\n");
+    preamble.push_str("#define texsize_blur3 vec4(1.0, 1.0, 1.0, 1.0)\n\n");
+
     preamble.push_str("layout(binding = 4) uniform texture2D audio_texture;\n");
     preamble.push_str("layout(binding = 5) uniform sampler audio_sampler;\n\n");
 
@@ -654,36 +668,10 @@ pub fn generate_milkdrop_preamble() -> String {
 pub fn generate_milkdrop_functions(tex_wrap: bool) -> String {
     let mut funcs = String::new();
     
-    // GetBlur helper functions
-    funcs.push_str("vec3 GetBlur1(vec2 uv) {\n");
-    funcs.push_str("    vec2 step_val = (1.0 / resolution) * vec2(1.5);\n");
-    funcs.push_str("    vec3 c = texture(sampler_main, clamp(uv, 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o1 = texture(sampler_main, clamp(uv + vec2(-step_val.x, -step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o2 = texture(sampler_main, clamp(uv + vec2(step_val.x, -step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o3 = texture(sampler_main, clamp(uv + vec2(-step_val.x, step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o4 = texture(sampler_main, clamp(uv + vec2(step_val.x, step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    return (c + o1 + o2 + o3 + o4) * 0.2;\n");
-    funcs.push_str("}\n\n");
-
-    funcs.push_str("vec3 GetBlur2(vec2 uv) {\n");
-    funcs.push_str("    vec2 step_val = (1.0 / resolution) * vec2(6.0);\n");
-    funcs.push_str("    vec3 c = texture(sampler_main, clamp(uv, 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o1 = texture(sampler_main, clamp(uv + vec2(-step_val.x, -step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o2 = texture(sampler_main, clamp(uv + vec2(step_val.x, -step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o3 = texture(sampler_main, clamp(uv + vec2(-step_val.x, step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o4 = texture(sampler_main, clamp(uv + vec2(step_val.x, step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    return (c + o1 + o2 + o3 + o4) * 0.2;\n");
-    funcs.push_str("}\n\n");
-
-    funcs.push_str("vec3 GetBlur3(vec2 uv) {\n");
-    funcs.push_str("    vec2 step_val = (1.0 / resolution) * vec2(24.0);\n");
-    funcs.push_str("    vec3 c = texture(sampler_main, clamp(uv, 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o1 = texture(sampler_main, clamp(uv + vec2(-step_val.x, -step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o2 = texture(sampler_main, clamp(uv + vec2(step_val.x, -step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o3 = texture(sampler_main, clamp(uv + vec2(-step_val.x, step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    vec3 o4 = texture(sampler_main, clamp(uv + vec2(step_val.x, step_val.y), 0.0, 1.0)).rgb;\n");
-    funcs.push_str("    return (c + o1 + o2 + o3 + o4) * 0.2;\n");
-    funcs.push_str("}\n\n");
+// GetBlur helper functions — sample from pre-computed blur textures
+    funcs.push_str("vec3 GetBlur1(vec2 uv) { return texture(sampler_blur1, uv).xyz; }\n");
+    funcs.push_str("vec3 GetBlur2(vec2 uv) { return texture(sampler_blur2, uv).xyz; }\n");
+funcs.push_str("vec3 GetBlur3(vec2 uv) { return texture(sampler_blur3, uv).xyz; }\n\n");
 
     // Implicit sampler_main GetPixel overload
     funcs.push_str("vec3 GetPixel(vec2 uv) {\n");

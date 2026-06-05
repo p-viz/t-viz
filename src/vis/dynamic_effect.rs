@@ -145,6 +145,10 @@ pub struct DynamicEffect {
     composite_vertex_buffer: Option<Arc<wgpu::Buffer>>,
     composite_index_buffer: Option<Arc<wgpu::Buffer>>,
     composite_index_count: u32,
+
+    // Blur textures (blur1/blur2/blur3 at 1/2, 1/4, 1/8 resolution)
+    blur_textures: Vec<Option<(wgpu::Texture, wgpu::TextureView)>>,
+    blur_pipeline: Option<wgpu::RenderPipeline>,
 }
 
 impl DynamicEffect {
@@ -196,6 +200,8 @@ impl DynamicEffect {
             composite_vertex_buffer: None,
             composite_index_buffer: None,
             composite_index_count: 0,
+            blur_textures: vec![None, None, None],
+            blur_pipeline: None,
         }
     }
 }
@@ -464,6 +470,7 @@ impl VisualEffect for DynamicEffect {
                 self.milkdrop_uniform_buffer.as_ref(),
                 self.sampler.as_ref().expect("sampler: set in init()"),
                 &self.dummy_texture,
+                &self.blur_textures,
                 &dummy_view,
                 &dummy_view,
                 &dummy_view,
@@ -506,6 +513,12 @@ impl VisualEffect for DynamicEffect {
             // Generate the 32x24 composite grid mesh matching projectM's layout.
             // Each vertex has position, UV, and polar coords (rad, ang).
             self.generate_composite_grid_mesh(device, config);
+
+            // Create blur pipeline and textures (blur1/blur2/blur3).
+            // Gracefully skip if GPU doesn't support the pipeline.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.init_blur(device, config, &pipeline_layout);
+            }));
         } else {
             let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
             let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1060,6 +1073,12 @@ impl VisualEffect for DynamicEffect {
             let external_textures = std::collections::HashMap::new();
             let dummy_features = AudioFeatures::default();
             self.render_graph.execute(encoder, target_view, &external_textures, &dummy_features);
+
+            // Compute blur1/blur2/blur3 from the feedback texture after the
+            // render graph finishes (one-frame delay — matches projectM).
+            if self.math_engine.is_some() {
+                self.render_blurs(encoder);
+            }
             return;
         }
 
@@ -1387,6 +1406,141 @@ impl DynamicEffect {
         } else {
             (1.0 - (1.0 - x * 2.0).powf(exponent)) * 0.5
         }
+    }
+
+    /// Create blur pipeline, textures, and bind group layout for blur1/2/3.
+fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_layout: &wgpu::PipelineLayout) {
+        // Create blur textures at 1/2, 1/4, 1/8 resolution
+        for level in 0..3 {
+            let w = (config.width >> (level + 1)).max(1);
+            let h = (config.height >> (level + 1)).max(1);
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(&format!("Blur{} Texture", level + 1)),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: config.texture_format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.blur_textures[level] = Some((tex, view));
+        }
+
+        // Create blur pipeline using the shared pipeline layout.
+        // Fragment shader reads from binding 3 (sampler_main / feedback)
+        // and binding 24 (sampler), matching the warp bind group layout.
+        let vs_src = r#"
+            struct VertexOutput {
+                @builtin(position) position: vec4<f32>,
+                @location(0) uv: vec2<f32>,
+            };
+            @vertex
+            fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOutput {
+                let x = f32(i32(idx) & 1) * 4.0 - 1.0;
+                let y = f32(i32(idx) & 2) * 2.0 - 1.0;
+                let uv = vec2<f32>(x * 0.5 + 0.5, -y * 0.5 + 0.5);
+                return VertexOutput(vec4<f32>(x, y, 0.0, 1.0), uv);
+            }
+        "#;
+        let vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Blur VS"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(vs_src)),
+        });
+        let fs_src = r#"
+            @group(0) @binding(3) var blur_src: texture_2d<f32>;
+            @group(0) @binding(24) var blur_smp: sampler;
+            @fragment
+            fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+                let offsets = array<vec2<f32>, 25>(
+                    vec2<f32>(-2.0, -2.0), vec2<f32>(-1.0, -2.0), vec2<f32>(0.0, -2.0), vec2<f32>(1.0, -2.0), vec2<f32>(2.0, -2.0),
+                    vec2<f32>(-2.0, -1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(2.0, -1.0),
+                    vec2<f32>(-2.0,  0.0), vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0), vec2<f32>(2.0,  0.0),
+                    vec2<f32>(-2.0,  1.0), vec2<f32>(-1.0,  1.0), vec2<f32>(0.0,  1.0), vec2<f32>(1.0,  1.0), vec2<f32>(2.0,  1.0),
+                    vec2<f32>(-2.0,  2.0), vec2<f32>(-1.0,  2.0), vec2<f32>(0.0,  2.0), vec2<f32>(1.0,  2.0), vec2<f32>(2.0,  2.0),
+                );
+                let weights = array<f32, 25>(
+                    0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
+                    0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
+                    0.023792, 0.094907, 0.150342, 0.094907, 0.023792,
+                    0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
+                    0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
+                );
+                let tex_size = vec2<f32>(textureDimensions(blur_src));
+                var color: vec4<f32> = vec4<f32>(0.0);
+                for (var i: u32 = 0u; i < 25u; i = i + 1u) {
+                    let offset = offsets[i] / tex_size;
+                    color = color + textureSampleLevel(blur_src, blur_smp, uv + offset, 0.0) * weights[i];
+                }
+                return color;
+            }
+        "#;
+        let fs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Blur FS"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Owned(fs_src.to_string())),
+        });
+        self.blur_pipeline = Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Blur Pipeline"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &vs,
+                entry_point: "vs_main",
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &fs,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.texture_format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        }));
+    }
+
+    /// Render blur1 from the feedback texture using the warp bind group
+    /// (reads sampler_main at binding 3, sampler at binding 24).
+    fn render_blurs(&self, encoder: &mut wgpu::CommandEncoder) {
+        let pipeline = match self.blur_pipeline.as_ref() {
+            Some(p) => p,
+            None => return,
+        };
+        let dst = &self.blur_textures[0].as_ref().expect("blur1 tex").1;
+        let bg = match self.warp_bind_group.as_ref() {
+            Some(b) => b,
+            None => return,
+        };
+
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Blur1 Pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: dst,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bg, &[]);
+pass.draw(0..3, 0..1);
     }
 
     fn recreate_render_graph_bind_groups(

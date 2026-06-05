@@ -5,41 +5,6 @@ use super::{Diagnostic, ShaderFormat, ShaderSource};
 
 pub use crate::renderer::RenderConfig;
 
-/// Generate the default warp WGSL: a spectral ring that maps 512 FFT bins
-/// around a circular ring in polar coordinates. Written as raw WGSL to
-/// avoid naga GLSL frontend limitations with uint array indices.
-fn generate_default_warp_wgsl() -> String {
-    r#"@group(0) @binding(1) var<storage, read_write> fft_bins: array<f32, 512>;
-
-@fragment
-fn fs_main(@location(0) uv: vec2<f32>, @location(1) uv_orig: vec2<f32>) -> @location(0) vec4<f32> {
-    let centered = uv - vec2<f32>(0.5, 0.5);
-    let radius = length(centered);
-    let angle = atan2(centered.y, centered.x);
-    let norm_angle = angle / 6.2831853 + 0.5;
-
-    let ring_radius: f32 = 0.35;
-    let ring_half_width: f32 = 0.008;
-    let dist = abs(radius - ring_radius);
-
-    if (dist < ring_half_width) {
-        let bin_idx_f = norm_angle * 511.0;
-        let fl = floor(bin_idx_f);
-        let fr = bin_idx_f - fl;
-        let idx = u32(clamp(fl, 0.0, 510.0));
-        let val_a = fft_bins[idx];
-        let val_b = fft_bins[idx + 1u];
-        let val = mix(val_a, val_b, fr);
-        let falloff = 1.0 - dist / ring_half_width;
-        let brightness = val * falloff * 2.0;
-        return vec4<f32>(brightness, brightness, brightness, 1.0);
-    } else {
-        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    }
-}
-"#.to_string()
-}
-
 pub fn detect_format(path: &Path, content: &str) -> ShaderFormat {
     match path.extension().and_then(|e| e.to_str()) {
         Some("wgsl") => ShaderFormat::Wgsl,
@@ -401,40 +366,18 @@ pub fn load_shader_as_effect(
 
                                 let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
 
-                let w_wgsl = if let Some(ref custom_warp) = preset.warp_shader {
-                    let warp_glsl = super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_warp, true, tex_wrap, Some(&preset));
-                    super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap)
-                        .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?
+                let warp_glsl = if let Some(ref custom_warp) = preset.warp_shader {
+                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_warp, true, tex_wrap, Some(&preset))
                 } else {
-                    // Default warp: spectral ring using FFT bins mapped in polar
-                    // coordinates. Written in WGSL directly to avoid naga GLSL
-                    // frontend limitations with uint array indices.
-                    generate_default_warp_wgsl()
+                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(&format!("void main() {{\n    ret = GetPixel(uv);\n}}"), true, tex_wrap, Some(&preset))
                 };
-                let w_wgsl_clone = w_wgsl.clone();
-                warp_wgsl = Some(w_wgsl_clone);
+                let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap)
+                    .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
+                warp_wgsl = Some(w_wgsl.clone());
                 shader_source.cached_warp_wgsl = Some(w_wgsl);
 
                 let comp_glsl = if let Some(ref custom_comp) = preset.composite_shader {
-                    let mut glsl = super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_comp, false, tex_wrap, Some(&preset));
-                    // If the composite shader doesn't read from sampler_main or
-                    // GetPixel, wrap it so the warp pass output (spectral ring)
-                    // shows through. Multiply ret by sampler_main so the noise
-                    // texture is gated by the ring area, matching project-m's
-                    // behavior where the composite shader overlays on the warp.
-                    if !custom_comp.contains("GetPixel") && !custom_comp.contains("sampler_main") {
-                        // Inject sampler_main read after ret initialization
-                        if let Some(pos) = glsl.find("vec3 ret = vec3(0.0)") {
-                            let insert_at = pos + "vec3 ret = vec3(0.0)".len();
-                            glsl.insert_str(insert_at, ";\n    vec3 __base = texture(sampler_main, uv).xyz");
-                        }
-                        // Replace fragColor assignment with multiply-by-base
-                        glsl = glsl.replace(
-                            "fragColor = vec4(ret, 1.0)",
-                            "ret = ret * __base;\n    fragColor = vec4(ret, 1.0)",
-                        );
-                    }
-                    glsl
+                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_comp, false, tex_wrap, Some(&preset))
                 } else {
                     let gamma = preset.get_param("fgammaadj", 1.0);
                     super::milkdrop::translate_milkdrop_hlsl_to_glsl(&format!(

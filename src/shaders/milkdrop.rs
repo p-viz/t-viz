@@ -925,8 +925,11 @@ pub fn generate_milkdrop_injection(glsl: &str, tex_wrap: bool, is_composite: boo
         generate_milkdrop_functions(tex_wrap),
         if is_composite {
             // Composite shader receives rad/ang as polar vertex attributes
-            // matching projectM's composite mesh layout.
-            "layout(location = 2) in vec2 _rad_ang_in;\n"
+            // matching projectM's composite mesh layout, plus hue_shader
+            // per-vertex color.
+            "layout(location = 2) in vec2 _rad_ang_in;\n\
+             layout(location = 3) in vec4 _vDiffuse_in;\n\
+             #define hue_shader _vDiffuse_in.xyz\n"
         } else {
             ""
         }

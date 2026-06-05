@@ -972,6 +972,26 @@ impl VisualEffect for DynamicEffect {
             }
         }
 
+        // Per-frame composite grid hue_shader update
+        if self.math_engine.is_some() {
+            if let Some(ref vb) = self.composite_vertex_buffer {
+                let tf = time as f32;
+                let hue = [
+                    (tf * 0.27 + 3.0).cos(),
+                    (tf * 0.13 + 0.8).sin(),
+                    (tf * 0.09 + 1.2).cos(),
+                    0.2 + 0.8 * (tf * 0.5).sin(),
+                ];
+                let num_verts = 32 * 24;
+                let mut color_data = vec![0.0f32; num_verts * 4];
+                for chunk in color_data.chunks_exact_mut(4) {
+                    chunk.copy_from_slice(&hue);
+                }
+                // Write color portion starting at offset 24 (after pos+uv+rad_ang)
+                queue.write_buffer(vb.as_ref(), 24, bytemuck::cast_slice(&color_data));
+            }
+        }
+
         // Run MathEngine per-frame equations
         if let Some(ref mut engine) = self.math_engine {
             engine.run_per_frame(features, time, dt, resolution);
@@ -1327,7 +1347,7 @@ impl DynamicEffect {
         let divided_by_x = 1.0 / (GRID_W - 2) as f32;
         let divided_by_y = 1.0 / (GRID_H - 2) as f32;
 
-        let mut vertices: Vec<[f32; 6]> = Vec::with_capacity((GRID_W * GRID_H) as usize);
+        let mut vertices: Vec<[f32; 10]> = Vec::with_capacity((GRID_W * GRID_H) as usize);
 
         for gy in 0..GRID_H {
             let gy2 = gy - gy / (GRID_H / 2);
@@ -1347,7 +1367,7 @@ impl DynamicEffect {
                     ang += 6.2831853071796;
                 }
 
-                vertices.push([sx, sy, u + half_tex_w, v + half_tex_h, rad, ang]);
+                vertices.push([sx, sy, u + half_tex_w, v + half_tex_h, rad, ang, 1.0, 1.0, 1.0, 1.0]);
             }
         }
 
@@ -1389,7 +1409,7 @@ impl DynamicEffect {
         self.composite_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Composite Grid Vertex Buffer"),
             contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         })));
         self.composite_index_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Composite Grid Index Buffer"),

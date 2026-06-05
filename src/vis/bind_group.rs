@@ -102,6 +102,7 @@ pub fn recreate_bind_groups_milkdrop(
     sampler: &wgpu::Sampler,
     dummy_texture: &Option<wgpu::Texture>,
     blur_textures: &[Option<(wgpu::Texture, wgpu::TextureView)>],
+    rand_textures: &[Option<(wgpu::Texture, wgpu::TextureView)>],
     audio_view: &wgpu::TextureView,
     feedback_view: &wgpu::TextureView,
     intermediate_view: &wgpu::TextureView,
@@ -153,9 +154,16 @@ pub fn recreate_bind_groups_milkdrop(
         let tex_binding = (4 + n * 2) as u32;
         let samp_binding = (4 + n * 2 + 1) as u32;
         // Bind blur textures at iChannels 5-7 (bindings 14-19)
+        // Bind rand atlas at iChannel 8 (bindings 20-21)
         let tex_view = if n >= 5 && n <= 7 {
             let blur_idx = (n - 5) as usize;
             if let Some((_, ref view)) = blur_textures[blur_idx] {
+                view
+            } else {
+                &dummy_view
+            }
+        } else if n == 8 {
+            if let Some((_, ref view)) = rand_textures[0] {
                 view
             } else {
                 &dummy_view
@@ -218,12 +226,18 @@ pub fn recreate_bind_groups_milkdrop(
         binding: 5,
         resource: wgpu::BindingResource::Sampler(sampler),
     });
-    for n in 1..10 {
+for n in 1..10 {
         let tex_binding = (4 + n * 2) as u32;
         let samp_binding = (4 + n * 2 + 1) as u32;
         let tex_view = if n >= 5 && n <= 7 {
             let blur_idx = (n - 5) as usize;
             if let Some((_, ref view)) = blur_textures[blur_idx] {
+                view
+            } else {
+                &dummy_view
+            }
+        } else if n == 8 {
+            if let Some((_, ref view)) = rand_textures[0] {
                 view
             } else {
                 &dummy_view

@@ -149,6 +149,9 @@ pub struct DynamicEffect {
     // Blur textures (blur1/blur2/blur3 at 1/2, 1/4, 1/8 resolution)
     blur_textures: Vec<Option<(wgpu::Texture, wgpu::TextureView)>>,
     blur_pipeline: Option<wgpu::RenderPipeline>,
+
+    // Random textures (rand00-rand15, 16 × 64x64 noise tiles)
+    rand_textures: Vec<Option<(wgpu::Texture, wgpu::TextureView)>>,
 }
 
 impl DynamicEffect {
@@ -202,6 +205,7 @@ impl DynamicEffect {
             composite_index_count: 0,
             blur_textures: vec![None, None, None],
             blur_pipeline: None,
+            rand_textures: (0..16).map(|_| None).collect(),
         }
     }
 }
@@ -419,7 +423,7 @@ impl VisualEffect for DynamicEffect {
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             });
-        }
+}
 
         let bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -471,6 +475,7 @@ impl VisualEffect for DynamicEffect {
                 self.sampler.as_ref().expect("sampler: set in init()"),
                 &self.dummy_texture,
                 &self.blur_textures,
+                &self.rand_textures,
                 &dummy_view,
                 &dummy_view,
                 &dummy_view,
@@ -518,6 +523,12 @@ impl VisualEffect for DynamicEffect {
             // Gracefully skip if GPU doesn't support the pipeline.
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.init_blur(device, config, &pipeline_layout);
+            }));
+
+            // Create random noise texture atlas (256x256 with 4x4 tiles).
+            // Gracefully skip if GPU doesn't support 28+ binding layout entries.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.init_rand_textures(device);
             }));
         } else {
             let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
@@ -1534,7 +1545,7 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
 
     /// Render blur1 from the feedback texture using the warp bind group
     /// (reads sampler_main at binding 3, sampler at binding 24).
-    fn render_blurs(&self, encoder: &mut wgpu::CommandEncoder) {
+fn render_blurs(&self, encoder: &mut wgpu::CommandEncoder) {
         let pipeline = match self.blur_pipeline.as_ref() {
             Some(p) => p,
             None => return,
@@ -1560,7 +1571,25 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
         });
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bg, &[]);
-pass.draw(0..3, 0..1);
+        pass.draw(0..3, 0..1);
+    }
+
+    fn init_rand_textures(&mut self, device: &wgpu::Device) {
+        let base_seed: u64 = rand::random();
+        for n in 0..16 {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(&format!("Rand{:02} Texture", n)),
+                size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.rand_textures[n] = Some((tex, view));
+        }
     }
 
     fn recreate_render_graph_bind_groups(

@@ -124,8 +124,8 @@ pub fn evaluate_builtin_wave(
                 };
             }
             6 => {
-                px = sample_val;
-                py = wave_y + audio_val * 0.3 * wave_scale;
+                px = wave_x;
+                py = sample_val;
             }
             7 => {
                 let channel_offset = if is_right_channel { std::f64::consts::PI } else { 0.0 };

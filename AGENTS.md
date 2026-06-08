@@ -94,6 +94,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 | `--no-builtins` | bool | false | Skip built-in presets |
 | `--preset-interval` | u64 | 60 | Preset auto-advance seconds |
 | `--dev-mode` | bool | false | Hot-reload + error shaders |
+| `--scale` | u32 | 4 | Rendering texture resolution scaling factor (1-8) |
 - `RUST_LOG` — controls tracing log level (e.g., `RUST_LOG=info`)
 - `COLORTERM` / `TERM` — auto-detect terminal capabilities (true color, unicode, braille)
 - `build.rs:1-47` — copies presets directory (`.wgsl`, `.glsl`, `.fs`, `.milk`, `.json` files) to output directory during build

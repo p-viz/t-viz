@@ -144,7 +144,7 @@ pub fn evaluate_builtin_wave(
     let wave_x = get_context_f64(context, "wave_x", 0.5);
     let wave_y = get_context_f64(context, "wave_y", 0.5);
     let wave_scale = get_context_f64(context, "fwavescale", 1.0);
-    let mut wave_mystery = get_context_f64(context, "fwavenwaveparam", get_context_f64(context, "wave_mystery", 1.0));
+    let mut wave_mystery = get_context_f64(context, "fwavenwaveparam", get_context_f64(context, "wave_mystery", 0.0));
     let b_maximize = get_context_f64(context, "bmaximizewavecolor", 1.0) != 0.0;
     let b_additive = get_context_f64(context, "badditivewaves", get_context_f64(context, "badditivewave", 0.0)) != 0.0;
     let b_dots = get_context_f64(context, "bwaveusedots", 0.0) != 0.0;

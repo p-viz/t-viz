@@ -422,7 +422,7 @@ impl MathEngine {
             ("wave_r", 1.0), ("wave_g", 1.0), ("wave_b", 1.0), ("wave_a", 0.8),
             ("wave_x", 0.5), ("wave_y", 0.5),
             ("nwavemode", 0.0), ("fwavescale", 1.0), ("fwavealpha", 0.8),
-            ("fwavesmoothing", 0.75), ("fwavenwaveparam", 1.0),
+            ("fwavesmoothing", 0.75), ("fwavenwaveparam", 0.0),
             ("badditivewaves", 0.0), ("bwaveusedots", 0.0), ("bwavethick", 0.0),
             ("bmaximizewavecolor", 1.0), ("bmodwavealphabyvolume", 0.0),
             ("ob_size", 0.01), ("ob_r", 0.0), ("ob_g", 0.0), ("ob_b", 0.0), ("ob_a", 0.0),

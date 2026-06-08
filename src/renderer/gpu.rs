@@ -252,14 +252,13 @@ impl GpuRenderer {
         Arc::clone(&self.effects)
     }
 
-    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), GpuError> {
+    pub fn resize(&mut self, width: u32, height: u32, scale: u32) -> Result<(), GpuError> {
         self.device.poll(wgpu::Maintain::Wait);
 
         self.config.grid_width = width;
         self.config.grid_height = height;
 
         // Auto-scale target resolution based on grid dimensions to preserve aspect ratio
-        let scale = 1;
         let cell_aspect_ratio = 0.5f32;
         self.config.width = width * scale;
         self.config.height = ((height as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
@@ -833,7 +832,7 @@ mod tests {
             Err(_) => return,
         };
 
-        renderer.resize(80, 24).unwrap();
+        renderer.resize(80, 24, 1).unwrap();
 
         assert_eq!(renderer.config.grid_width, 80);
         assert_eq!(renderer.config.grid_height, 24);

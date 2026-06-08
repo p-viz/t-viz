@@ -134,7 +134,7 @@ pub fn evaluate_builtin_wave(
     let fshader = get_context_f64(context, "fshader", 0.0);
     if fshader >= 1.0 { return; }
 
-    let wave_a = get_context_f64(context, "wave_a", get_context_f64(context, "fwavealpha", 1.0));
+    let wave_a = get_context_f64(context, "wave_a", get_context_f64(context, "fwavealpha", 0.8));
     if wave_a <= 0.0 { return; }
 
     let wave_mode = (get_context_f64(context, "nwavemode", 0.0) as usize) % 16;

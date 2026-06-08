@@ -52,27 +52,71 @@ pub fn pixels_to_grid(
             let px_end = ((gx + 1) * render_width / gw) as usize;
             let block_w = (px_end - px_start).max(1);
 
-            let mut r_total: u64 = 0;
-            let mut g_total: u64 = 0;
-            let mut b_total: u64 = 0;
+            let mut r_active_sum: u64 = 0;
+            let mut g_active_sum: u64 = 0;
+            let mut b_active_sum: u64 = 0;
+            let mut active_count: u64 = 0;
+
+            let mut r_total_sum: u64 = 0;
+            let mut g_total_sum: u64 = 0;
+            let mut b_total_sum: u64 = 0;
 
             for py in py_start..py_end {
                 for px in px_start..px_end {
                     let idx = (py * render_width as usize + px) * 4;
                     if idx + 2 < pixels.len() {
-                        r_total += pixels[idx] as u64;
-                        g_total += pixels[idx + 1] as u64;
-                        b_total += pixels[idx + 2] as u64;
+                        let r_val = pixels[idx];
+                        let g_val = pixels[idx + 1];
+                        let b_val = pixels[idx + 2];
+                        
+                        r_total_sum += r_val as u64;
+                        g_total_sum += g_val as u64;
+                        b_total_sum += b_val as u64;
+
+                        // Threshold to determine if a pixel is active (non-black)
+                        if r_val > 5 || g_val > 5 || b_val > 5 {
+                            r_active_sum += r_val as u64;
+                            g_active_sum += g_val as u64;
+                            b_active_sum += b_val as u64;
+                            active_count += 1;
+                        }
                     }
                 }
             }
 
-            let pixel_count = (block_w * block_h) as u64;
-            let r = (r_total / pixel_count) as u8;
-            let g = (g_total / pixel_count) as u8;
-            let b = (b_total / pixel_count) as u8;
+            let total_pixels = (block_w * block_h) as u64;
+            
+            // Calculate color of active pixels
+            let (r, g, b) = if active_count > 0 {
+                (
+                    (r_active_sum / active_count) as u8,
+                    (g_active_sum / active_count) as u8,
+                    (b_active_sum / active_count) as u8,
+                )
+            } else {
+                (0, 0, 0)
+            };
 
-            let luminance = (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) as u8;
+            // Calculate overall average color for luminance
+            let r_avg = (r_total_sum / total_pixels) as f32;
+            let g_avg = (g_total_sum / total_pixels) as f32;
+            let b_avg = (b_total_sum / total_pixels) as f32;
+            let avg_luminance = 0.299 * r_avg + 0.587 * g_avg + 0.114 * b_avg;
+
+            // If we have active pixels, we scale/boost the luminance so it is visible.
+            let luminance = if active_count > 0 {
+                let fill_factor = active_count as f32 / total_pixels as f32;
+                let active_luminance = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+                
+                // Boost luminance based on square root of fill factor
+                let boosted = active_luminance * fill_factor.sqrt();
+                // Clamp to a minimum visible threshold (32) if the active luminance itself is visible
+                let min_visible = if active_luminance > 10.0 { 32.0 } else { 0.0 };
+                boosted.max(min_visible).min(255.0) as u8
+            } else {
+                avg_luminance.min(255.0) as u8
+            };
+
             let character = glyph_renderer.char_for_luminance(luminance);
 
             if let Some(cell) = grid.get_mut(gx, gy) {

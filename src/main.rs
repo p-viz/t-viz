@@ -926,6 +926,21 @@ fn main() {
                     (0.15, 0.15)
                 };
 
+                let dt = delta.as_secs_f32();
+                // Convert time constants (in seconds) to frame-rate adjusted coefficients.
+                // Using standard first-order low-pass (EMA) time constant formula:
+                // factor = 1.0 - exp(-dt / time_constant)
+                let attack_coeff = if fft_attack > 0.0 {
+                    1.0 - (-dt / fft_attack).exp()
+                } else {
+                    1.0
+                };
+                let decay_coeff = if fft_decay > 0.0 {
+                    1.0 - (-dt / fft_decay).exp()
+                } else {
+                    1.0
+                };
+
                 // Map raw average FFT spectrum to 512 EQ-style bins (for built-in visualizers)
                 let bins = eq_centers.process(
                     &spectrum_copy,
@@ -977,11 +992,11 @@ fn main() {
                     &left_spectrum,
                     sample_rate,
                     &mut prev_milkdrop_bins_l,
-                    fft_attack,
-                    fft_decay,
+                    attack_coeff,
+                    decay_coeff,
                     &mut milkdrop_rolling_max_l,
                     0.99,
-                    cli.gain * 128.0,
+                    cli.gain * 32.0,
                     false, // use_db = false (MilkDrop uses linear scale)
                     10.0,  // clamp_val (un-normalized peaks allowed)
                     true,  // use_equalization
@@ -991,11 +1006,11 @@ fn main() {
                     &right_spectrum,
                     sample_rate,
                     &mut prev_milkdrop_bins_r,
-                    fft_attack,
-                    fft_decay,
+                    attack_coeff,
+                    decay_coeff,
                     &mut milkdrop_rolling_max_r,
                     0.99,
-                    cli.gain * 128.0,
+                    cli.gain * 32.0,
                     false, // use_db = false
                     10.0,  // clamp_val
                     true,  // use_equalization
@@ -1004,7 +1019,6 @@ fn main() {
 
                 // Perform Winamp/MilkDrop custom sound analysis
                 milkdrop_frame_count += 1;
-                let dt = delta.as_secs_f32();
 
                 // 1. Mono averaged equalized linear bins
                 let mut mono_milkdrop_bins = [0.0f32; 512];

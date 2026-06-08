@@ -157,7 +157,14 @@ pub fn evaluate_waves(
         }
 
         let wave_scale = get_context_f64(context, "fwavescale", 1.0);
-        let mult = scaling * wave_scale * (if b_spectrum { 0.15 } else { 0.004 }) * 128.0;
+        // In projectM, PCM data is in [-128, 128] range and spectrum data is
+        // FFT magnitude * equalization. The base multipliers (0.004 for PCM,
+        // 0.15 for spectrum) are designed for projectM's ranges. Since our PCM
+        // data is in [-1, 1], we multiply by 128.0 to normalize. Spectrum data
+        // already has its own scaling (gain * 32.0 + equalization) and should
+        // not receive the 128.0 factor.
+        let pcm_normalization = 128.0;
+        let mult = scaling * wave_scale * (if b_spectrum { 0.15 } else { 0.004 * pcm_normalization });
 
         for i in 0..sample_count {
             smoothed_val_l[i] *= mult;

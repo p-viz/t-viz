@@ -1011,16 +1011,12 @@ impl VisualEffect for DynamicEffect {
         if let Some(ref mut engine) = self.math_engine {
             engine.run_per_frame(features, time, dt, resolution);
 
-            // Read fDecay from engine context after per_frame equations
-            // fDecay: MilkDrop spec says 0 = no decay (retain everything),
-            // 1 = instant black. Our blend does output = dst * constant, so
-            // the correct mapping is constant = 1.0 - fDecay.
+            // Read fDecay from engine context after per_frame equations.
+            // fDecay controls the amount of the previous frame to retain
+            // as a blend constant: 0 = clear screen each frame (no
+            // persistence), 1 = no decay (full feedback retention).
+            // This maps directly to our blend operation: output = dst * constant.
             self.decay_factor = engine.get_param_float("fdecay", 0.98) as f32;
-            // MilkDrop convention: fDecay=0 often means "use default" (0.98)
-            // when no decimal is specified, matching projectM behavior.
-            if self.decay_factor < 0.01 {
-                self.decay_factor = 0.98;
-            }
             let decay_blend = self.decay_factor;
             self.milkdrop_decay_factor.store(decay_blend.to_bits(), std::sync::atomic::Ordering::Relaxed);
 

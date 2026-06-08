@@ -981,7 +981,7 @@ fn main() {
                     fft_decay,
                     &mut milkdrop_rolling_max_l,
                     0.99,
-                    cli.gain,
+                    cli.gain * 128.0,
                     false, // use_db = false (MilkDrop uses linear scale)
                     10.0,  // clamp_val (un-normalized peaks allowed)
                     true,  // use_equalization
@@ -995,7 +995,7 @@ fn main() {
                     fft_decay,
                     &mut milkdrop_rolling_max_r,
                     0.99,
-                    cli.gain,
+                    cli.gain * 128.0,
                     false, // use_db = false
                     10.0,  // clamp_val
                     true,  // use_equalization

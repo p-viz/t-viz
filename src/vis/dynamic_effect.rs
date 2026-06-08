@@ -1021,7 +1021,7 @@ impl VisualEffect for DynamicEffect {
             if self.decay_factor < 0.01 {
                 self.decay_factor = 0.98;
             }
-            let decay_blend = 1.0 - self.decay_factor;
+            let decay_blend = self.decay_factor;
             self.milkdrop_decay_factor.store(decay_blend.to_bits(), std::sync::atomic::Ordering::Relaxed);
 
             // Upload the full MilkDropUniforms struct (q1..q32 + dx/dy/cx/cy/

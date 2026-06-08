@@ -80,8 +80,89 @@ pub fn evaluate_waves(
             custom_wave_t_vars[w_idx][i - 1] = get_map_f64(&wave_frame_vars, &format!("t{}", i), 0.0);
         }
 
-        let mut smoothed_val_l = 0.0;
-        let mut smoothed_val_r = 0.0;
+        let aspectx = get_context_f64(context, "aspectx", 1.0);
+        let aspecty = get_context_f64(context, "aspecty", 1.0);
+
+        let samples_val = get_map_f64(&wave_frame_vars, "samples", samples as f64);
+        let sample_count = (samples_val as usize).clamp(1, 512);
+
+        if (b_use_dots && sample_count < 1) || (!b_use_dots && sample_count < 2) {
+            continue;
+        }
+
+        let sep = sep.min(511);
+        let offset1 = if b_spectrum {
+            0
+        } else {
+            ((512 - sample_count) as isize / 2 - sep as isize / 2).max(0) as usize
+        };
+        let offset2 = if b_spectrum {
+            0
+        } else {
+            ((512 - sample_count) as isize / 2 + sep as isize / 2).max(0) as usize
+        };
+        let t_val = if b_spectrum {
+            (512 - sep) as f64 / sample_count as f64
+        } else {
+            1.0
+        };
+
+        let mut raw_audio_l = vec![0.0f64; sample_count];
+        let mut raw_audio_r = vec![0.0f64; sample_count];
+
+        for i in 0..sample_count {
+            let idx1 = if b_spectrum {
+                (i as f64 * t_val) as usize + offset1
+            } else {
+                i + offset1
+            };
+            let idx2 = if b_spectrum {
+                (i as f64 * t_val) as usize + offset2
+            } else {
+                i + offset2
+            };
+            let idx1 = idx1.min(511);
+            let idx2 = idx2.min(511);
+
+            if b_spectrum {
+                raw_audio_l[i] = features.milkdrop_bins_l[idx1] as f64;
+                raw_audio_r[i] = features.milkdrop_bins_r[idx2] as f64;
+            } else {
+                raw_audio_l[i] = features.waveform_l[idx1] as f64;
+                raw_audio_r[i] = features.waveform_r[idx2] as f64;
+            }
+        }
+
+        let mix1 = (smoothing * 0.98).powf(0.5);
+        let mix2 = 1.0 - mix1;
+
+        let mut smoothed_val_l = vec![0.0f64; sample_count];
+        let mut smoothed_val_r = vec![0.0f64; sample_count];
+
+        smoothed_val_l[0] = raw_audio_l[0];
+        smoothed_val_r[0] = raw_audio_r[0];
+
+        // Smooth forward
+        for i in 1..sample_count {
+            smoothed_val_l[i] = raw_audio_l[i] * mix2 + smoothed_val_l[i - 1] * mix1;
+            smoothed_val_r[i] = raw_audio_r[i] * mix2 + smoothed_val_r[i - 1] * mix1;
+        }
+
+        // Smooth backwards
+        if sample_count >= 2 {
+            for i in (0..=(sample_count - 2)).rev() {
+                smoothed_val_l[i] = smoothed_val_l[i] * mix2 + smoothed_val_l[i + 1] * mix1;
+                smoothed_val_r[i] = smoothed_val_r[i] * mix2 + smoothed_val_r[i + 1] * mix1;
+            }
+        }
+
+        let wave_scale = get_context_f64(context, "fwavescale", 1.0);
+        let mult = scaling * wave_scale * (if b_spectrum { 0.15 } else { 0.004 }) * 128.0;
+
+        for i in 0..sample_count {
+            smoothed_val_l[i] *= mult;
+            smoothed_val_r[i] *= mult;
+        }
 
         let mut point_vars = wave_frame_vars.clone();
         point_vars.insert("r".to_string(), Value::Float(f_r));
@@ -97,45 +178,17 @@ pub fn evaluate_waves(
             }
         }
 
-        let mut wave_vertices = Vec::with_capacity(samples);
+        let mut wave_vertices = Vec::with_capacity(sample_count);
 
-        for i in 0..samples {
-            let sample_val = i as f64 / (samples.max(2) - 1) as f64;
-            let audio_idx = ((sample_val * 511.0).round() as usize).clamp(0, 511);
-            let audio_idx2 = (audio_idx + sep).min(511);
-
-            let (raw_audio_l, raw_audio_r) = if b_spectrum {
-                (
-                    features.milkdrop_bins_l[audio_idx] as f64,
-                    features.milkdrop_bins_r[audio_idx2] as f64,
-                )
-            } else {
-                (
-                    features.waveform_l[audio_idx] as f64,
-                    features.waveform_r[audio_idx2] as f64,
-                )
-            };
-
-            // First-sample warmup: project-m's per-point wave smoothing seeds the
-            // running average with the first raw sample, otherwise smoothing=1.0
-            // (e.g. 245-wave-smooth-100.milk) latches the smoothed value to 0 forever.
-            smoothed_val_l = if i == 0 {
-                raw_audio_l
-            } else {
-                smoothed_val_l * smoothing + raw_audio_l * (1.0 - smoothing)
-            };
-            smoothed_val_r = if i == 0 {
-                raw_audio_r
-            } else {
-                smoothed_val_r * smoothing + raw_audio_r * (1.0 - smoothing)
-            };
+        for i in 0..sample_count {
+            let sample_val = i as f64 / (sample_count.max(2) - 1) as f64;
 
             point_vars.insert("sample".to_string(), Value::Float(sample_val));
-            point_vars.insert("value1".to_string(), Value::Float(smoothed_val_l * scaling));
-            point_vars.insert("value2".to_string(), Value::Float(smoothed_val_r * scaling));
+            point_vars.insert("value1".to_string(), Value::Float(smoothed_val_l[i]));
+            point_vars.insert("value2".to_string(), Value::Float(smoothed_val_r[i]));
 
-            point_vars.insert("x".to_string(), Value::Float(0.5 + smoothed_val_l * scaling));
-            point_vars.insert("y".to_string(), Value::Float(0.5 + smoothed_val_r * scaling));
+            point_vars.insert("x".to_string(), Value::Float(0.5 + smoothed_val_l[i]));
+            point_vars.insert("y".to_string(), Value::Float(0.5 + smoothed_val_r[i]));
 
             {
                 let mut point_ctx = VertexContext {
@@ -157,8 +210,11 @@ pub fn evaluate_waves(
             let pb = get_map_f64(&point_vars, "b", f_b);
             let pa = get_map_f64(&point_vars, "a", f_a);
 
+            let position_x = ((px * 2.0 - 1.0) / aspecty) as f32;
+            let position_y = ((py * 2.0 - 1.0) / aspectx) as f32;
+
             wave_vertices.push(GeometryVertex {
-                position: [(px * 2.0 - 1.0) as f32, (py * 2.0 - 1.0) as f32],
+                position: [position_x, position_y],
                 color: [pr as f32, pg as f32, pb as f32, pa as f32],
             });
         }
@@ -247,9 +303,9 @@ mod tests {
             &mut vertices,
             &mut draw_calls,
         );
-        assert!(!vertices.is_empty());
-        // smoothing=0 → smoothed = 0.7, x = 0.7, position = 0.7*2-1 = 0.4
-        assert!((vertices[0].position[0] - 0.4).abs() < 1e-6,
+        // smoothing=0 → smoothed = 0.7, value1 = 0.7 * 0.004 * 128.0 = 0.3584
+        // x = 0.3584, position = (0.3584 * 2.0 - 1.0) / aspecty = -0.2832
+        assert!((vertices[0].position[0] - -0.2832).abs() < 1e-6,
                 "smoothing=0 should pass current value through, got {}", vertices[0].position[0]);
     }
 
@@ -275,9 +331,9 @@ mod tests {
             &mut vertices,
             &mut draw_calls,
         );
-        assert!(!vertices.is_empty());
-        // First sample seeded with raw=0.5, x=0.5, position = 0.5*2-1 = 0.0
-        assert!((vertices[0].position[0] - 0.0).abs() < 1e-6,
+        // First sample seeded with raw=0.5, value1 = 0.5 * 0.004 * 128.0 = 0.256
+        // x=0.256, position = (0.256 * 2.0 - 1.0) / aspecty = -0.488
+        assert!((vertices[0].position[0] - -0.488).abs() < 1e-6,
                 "smoothing=1.0 should warmup with first sample, got position={}", vertices[0].position[0]);
     }
 }

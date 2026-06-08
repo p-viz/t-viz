@@ -411,6 +411,8 @@ impl MathEngine {
         let scale = if h > 0.0 { 1080.0 / h } else { 1.0 };
         let _ = self.context.set_value("pixelsx".into(), Value::Float(w * scale));
         let _ = self.context.set_value("pixelsy".into(), Value::Float(h * scale));
+        let _ = self.context.set_value("resolution_w".into(), Value::Float(w));
+        let _ = self.context.set_value("resolution_h".into(), Value::Float(h));
 
         // Reset standard parameters to default / preset initial values
         let defaults = [
@@ -420,7 +422,7 @@ impl MathEngine {
             ("wave_r", 1.0), ("wave_g", 1.0), ("wave_b", 1.0), ("wave_a", 1.0),
             ("wave_x", 0.5), ("wave_y", 0.5),
             ("nwavemode", 0.0), ("fwavescale", 1.0), ("fwavealpha", 1.0),
-            ("fwavesmoothing", 0.0), ("fwavenwaveparam", 0.0),
+            ("fwavesmoothing", 0.75), ("fwavenwaveparam", 0.0),
             ("badditivewaves", 0.0), ("bwaveusedots", 0.0), ("bwavethick", 0.0),
             ("bmaximizewavecolor", 1.0), ("bmodwavealphabyvolume", 0.0),
             ("ob_size", 0.0), ("ob_r", 0.0), ("ob_g", 0.0), ("ob_b", 0.0), ("ob_a", 0.0),
@@ -645,11 +647,11 @@ mod tests {
         assert!(!vertices.is_empty());
         let first_x = vertices[0].position[0];
         // x is initialized to 0.5 + value1 (projectM semantics), where
-        // value1 = waveform_l[0] * scaling = 0.8 * 0.5 = 0.4.
-        // x_init = 0.5 + 0.4 = 0.9.
-        // Then per_point: x = x + value1 = 0.9 + 0.4 = 1.3.
-        // position[0] = px * 2.0 - 1.0 = 1.3 * 2.0 - 1.0 = 1.6.
-        assert!((first_x - 1.6).abs() < 1e-6);
+        // value1 = waveform_l[0] * scaling * 0.004 * 128.0 = 0.8 * 0.5 * 0.004 * 128.0 = 0.2048.
+        // x_init = 0.5 + 0.2048 = 0.7048.
+        // Then per_point: x = x + value1 = 0.7048 + 0.2048 = 0.9096.
+        // position[0] = px * 2.0 - 1.0 = 0.9096 * 2.0 - 1.0 = 0.8192.
+        assert!((first_x - 0.8192).abs() < 1e-6);
 
         assert!((vertices[0].color[0] - 0.1).abs() < 1e-6);
         assert!((vertices[0].color[1] - 0.2).abs() < 1e-6);

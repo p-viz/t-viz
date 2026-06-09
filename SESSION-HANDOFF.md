@@ -27,7 +27,7 @@ All foundational features from the projectM architecture research have been succ
 - **Symptom:** Only blur1 is computed (one pass, using warp bind group). blur2 and blur3 are not fully chained.
 
 ### 3. Waveform blur/overlay issue
-- **Symptom:** Single waveform lines (which should render as a single distinct line with no blur/smoothing) show as a large blurred area, appearing to overlay on top of each other. Changing the decay factor in the shader has no impact, indicating the issue is likely related to time-domain audio sample overlap, buffering latency, or incorrect wave element persistence rather than the feedback texture decay.
+- **Symptom:** Single waveform lines (which should render as a single distinct line with no blur/smoothing) show as a large blurred area, appearing to overlay on top of each other, the issue is likely related to time-domain audio sample overlap, buffering latency, or incorrect wave element persistence rather than the feedback texture decay.
 
 ### 4. Heuristic for fDecay=0 → 0.98
 - **Symptom:** Presets specifying `fdecay=0` get full frame retention instead of fallback default.

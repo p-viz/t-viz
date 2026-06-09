@@ -247,6 +247,7 @@ pub fn load_shader_as_effect(
     if isf_metadata.is_some() {
         shadertoy_metadata = None;
     }
+    let mut has_custom_warp = false;
 
     let wgsl_source: String = if let Some(ref cached) = shader_source.cached_wgsl {
         if shader_source.format == ShaderFormat::MilkDrop {
@@ -256,6 +257,7 @@ pub fn load_shader_as_effect(
 
             let preset = super::milkdrop::parse_milk_file(&shader_source.path)
                 .map_err(|e| format!("Failed to parse .milk file: {}", e))?;
+            has_custom_warp = preset.warp_shader.is_some();
 
             let mut params = preset.params.clone();
             for (k, v) in &preset.q_vars {
@@ -363,11 +365,31 @@ pub fn load_shader_as_effect(
                 math_engine = Some(engine);
 
                 let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
+                has_custom_warp = preset.warp_shader.is_some();
 
                 let warp_glsl = if let Some(ref custom_warp) = preset.warp_shader {
                     super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_warp, true, tex_wrap, Some(&preset))
                 } else {
-                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(&format!("void main() {{\n    ret = GetPixel(uv);\n}}"), true, tex_wrap, Some(&preset))
+                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(
+                        "void main() {\n\
+                             vec2 uv2 = uv - vec2(q_vars.cx, q_vars.cy);\n\
+                             float c = cos(q_vars.rot);\n\
+                             float s = sin(q_vars.rot);\n\
+                             vec2 uv_rot = vec2(uv2.x * c - uv2.y * s, uv2.x * s + uv2.y * c);\n\
+                             vec2 uv_zoom = uv_rot / q_vars.zoom;\n\
+                             if (q_vars.sx != 0.0) { uv_zoom.x /= q_vars.sx; }\n\
+                             if (q_vars.sy != 0.0) { uv_zoom.y /= q_vars.sy; }\n\
+                             if (q_vars.warp > 0.0) {\n\
+                                 uv_zoom.x += sin(uv.x * 30.0 + uv.y * 25.0) * 0.002 * q_vars.warp;\n\
+                                 uv_zoom.y += cos(uv.x * 25.0 + uv.y * 30.0) * 0.002 * q_vars.warp;\n\
+                             }\n\
+                             vec2 uv_warped = uv_zoom + vec2(q_vars.cx, q_vars.cy) - vec2(q_vars.dx, -q_vars.dy);\n\
+                             ret = GetPixel(uv_warped);\n\
+                         }",
+                        true,
+                        tex_wrap,
+                        Some(&preset)
+                    )
                 };
                 let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap, false)
                     .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
@@ -424,6 +446,7 @@ pub fn load_shader_as_effect(
         warp_wgsl,
         comp_wgsl,
         per_pixel_wgsl,
+        has_custom_warp,
     );
     let init_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         use crate::vis::effect_trait::VisualEffect;

@@ -177,6 +177,7 @@ pub struct DynamicEffect {
 
     // CPU copy of composite vertices to update per-frame color without corrupting geometry
     composite_vertices: Vec<[f32; 10]>,
+    has_custom_warp: bool,
 }
 
 impl DynamicEffect {
@@ -189,6 +190,7 @@ impl DynamicEffect {
         warp_wgsl_source: Option<String>,
         composite_wgsl_source: Option<String>,
         per_pixel_wgsl_source: Option<String>,
+        has_custom_warp: bool,
     ) -> Self {
         Self {
             name: name.into(),
@@ -233,6 +235,7 @@ impl DynamicEffect {
             blur_pipeline: None,
             rand_textures: (0..16).map(|_| None).collect(),
             composite_vertices: Vec::new(),
+            has_custom_warp,
         }
     }
 }
@@ -984,7 +987,9 @@ impl VisualEffect for DynamicEffect {
 
                 graph.add_node(warp_node);
                 graph.add_node(decay_node);
-                graph.add_node(echo_node);
+                if !self.has_custom_warp {
+                    graph.add_node(echo_node);
+                }
                 graph.add_node(geom_node);
                 graph.add_node(border_node);
                 graph.add_node(comp_node);

@@ -217,16 +217,16 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
                 if let Ok(val) = value.parse::<f32>() {
                     let suffix = &key[1..];
                     if suffix.chars().all(|c| c.is_ascii_digit()) {
-                        preset.q_vars.insert(key.to_string(), val);
+                        preset.q_vars.entry(key.to_string()).or_insert(val);
                         continue;
                     }
                 }
             }
 
             if let Ok(val) = value.parse::<f32>() {
-                preset.params.insert(key.to_string(), val);
+                preset.params.entry(key.to_string()).or_insert(val);
             } else {
-                preset.raw.insert(key.to_string(), value.to_string());
+                preset.raw.entry(key.to_string()).or_insert(value.to_string());
             }
         }
     }
@@ -1878,5 +1878,59 @@ let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
             d.pipeline_type == "point" || d.pipeline_type == "point_additive"
         });
         assert!(!has_builtin_draw, "Preset 0007 should not render built-in waves since wave_a is 0.0");
+    }
+
+    #[test]
+    fn test_first_writer_wins() {
+        use std::fs;
+        let test_path = std::path::Path::new("temp_test_first_writer_wins.milk");
+        let content = "[preset00]\n\
+                       wavecode_0_r=1.0\n\
+                       wavecode_0_r=0.0\n\
+                       q1=5.0\n\
+                       q1=10.0\n\
+                       some_raw=first\n\
+                       some_raw=second\n";
+        fs::write(test_path, content).unwrap();
+        let preset = super::parse_milk_file(test_path);
+        let _ = fs::remove_file(test_path);
+        
+        let preset = preset.unwrap();
+        assert_eq!(*preset.params.get("wavecode_0_r").unwrap(), 1.0);
+        assert_eq!(*preset.q_vars.get("q1").unwrap(), 5.0);
+        assert_eq!(preset.raw.get("some_raw").unwrap(), "first");
+    }
+
+    #[test]
+    fn test_uat_presets_verification() {
+        // 1. Verify 300-beatdetect-bassmidtreb.milk
+        let preset_300_path = std::path::Path::new("presets/milk/testing/300-beatdetect-bassmidtreb.milk");
+        if preset_300_path.exists() {
+            let preset = super::parse_milk_file(preset_300_path).unwrap();
+            
+            // Assert first-writer-wins kept RGB colors instead of overwriting with Cyan
+            assert_eq!(*preset.params.get("wavecode_0_r").unwrap(), 1.0);
+            assert_eq!(*preset.params.get("wavecode_0_g").unwrap(), 0.0);
+            assert_eq!(*preset.params.get("wavecode_0_b").unwrap(), 0.0);
+            
+            assert_eq!(*preset.params.get("wavecode_1_r").unwrap(), 0.0);
+            assert_eq!(*preset.params.get("wavecode_1_g").unwrap(), 1.0);
+            assert_eq!(*preset.params.get("wavecode_1_b").unwrap(), 0.0);
+
+            assert_eq!(*preset.params.get("wavecode_2_r").unwrap(), 0.0);
+            assert_eq!(*preset.params.get("wavecode_2_g").unwrap(), 0.0);
+            assert_eq!(*preset.params.get("wavecode_2_b").unwrap(), 1.0);
+
+            // Assert it does not have a custom warp shader (so default warp + video echo is used)
+            assert!(preset.warp_shader.is_none());
+        }
+
+        // 2. Verify MilkDropEqualizer1OG.milk
+        let preset_10g_path = std::path::Path::new("presets/milk/passed/MilkDropEqualizer1OG.milk");
+        if preset_10g_path.exists() {
+            let preset = super::parse_milk_file(preset_10g_path).unwrap();
+            // Assert it has a custom warp shader (so it skips the video echo node)
+            assert!(preset.warp_shader.is_some());
+        }
     }
 }

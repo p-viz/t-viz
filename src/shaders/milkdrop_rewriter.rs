@@ -226,7 +226,7 @@ pub fn promote_integers(tokens: &mut [Token]) {
     }
 }
 
-pub fn map_identifiers(tokens: &mut [Token], is_warp: bool) {
+pub fn map_identifiers(tokens: &mut [Token]) {
     for t in tokens {
         if let Token::Identifier(val) = t {
             match val.as_str() {
@@ -245,18 +245,7 @@ pub fn map_identifiers(tokens: &mut [Token], is_warp: bool) {
                 "float3x3" => *val = "mat3".to_string(),
                 "float4x4" => *val = "mat4".to_string(),
                 "shader_body" => *val = "void main()".to_string(),
-                other => {
-                    if is_warp {
-                        let lower = other.to_lowercase();
-                        if lower.starts_with('q') && lower.len() >= 2 && lower.len() <= 3 {
-                            if let Ok(num) = lower[1..].parse::<u32>() {
-                                if num >= 1 && num <= 32 {
-                                    *val = format!("q_vars.{}", lower);
-                                }
-                            }
-                        }
-                    }
-                }
+                _other => {}
             }
         }
     }
@@ -771,9 +760,9 @@ pub fn process_implicit_swizzles(tokens: &mut Vec<Token>) {
     }
 }
 
-pub fn translate_milkdrop_hlsl_to_glsl_tokenized(hlsl: &str, is_warp: bool) -> String {
+pub fn translate_milkdrop_hlsl_to_glsl_tokenized(hlsl: &str, _is_warp: bool) -> String {
     let mut tokens = tokenize(hlsl);
-    map_identifiers(&mut tokens, is_warp);
+    map_identifiers(&mut tokens);
     promote_integers(&mut tokens);
     comment_out_samplers(&mut tokens);
     process_mul_calls(&mut tokens);
@@ -1098,9 +1087,9 @@ mod tests {
         let input = "float z = q10*24*length(((uv1.x)*(uv1.y)));\n\
                      q25 = 1;\n\
                      ret = q25*(ret1*.99-.025) + (1-q25)* GetPixel(uv_orig);\n";
-        let expected = "float z = q_vars.q10*24.0*length(((uv1.x)*(uv1.y)));\n\
-                        q_vars.q25 = 1.0;\n\
-                        ret = q_vars.q25*(ret1*.99-.025) + (1.0-q_vars.q25)* GetPixel(uv_orig);\n";
+        let expected = "float z = q10*24.0*length(((uv1.x)*(uv1.y)));\n\
+                        q25 = 1.0;\n\
+                        ret = q25*(ret1*.99-.025) + (1.0-q25)* GetPixel(uv_orig);\n";
         let result = translate_milkdrop_hlsl_to_glsl_tokenized(input, true);
         assert_eq!(result, expected);
     }
@@ -1108,7 +1097,7 @@ mod tests {
     #[test]
     fn does_not_match_bare_decimal_numbers() {
         let input = "float z = q10*25*length(((uv1.x)*(uv1.y)));";
-        let expected = "float z = q_vars.q10*25.0*length(((uv1.x)*(uv1.y)));";
+        let expected = "float z = q10*25.0*length(((uv1.x)*(uv1.y)));";
         let result = translate_milkdrop_hlsl_to_glsl_tokenized(input, true);
         assert_eq!(result, expected);
     }

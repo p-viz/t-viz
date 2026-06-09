@@ -80,9 +80,6 @@ pub fn evaluate_waves(
             custom_wave_t_vars[w_idx][i - 1] = get_map_f64(&wave_frame_vars, &format!("t{}", i), 0.0);
         }
 
-        let aspectx = get_context_f64(context, "aspectx", 1.0);
-        let aspecty = get_context_f64(context, "aspecty", 1.0);
-
         let samples_val = get_map_f64(&wave_frame_vars, "samples", samples as f64);
         let sample_count = (samples_val as usize).clamp(1, 512);
 
@@ -217,8 +214,8 @@ pub fn evaluate_waves(
             let pb = get_map_f64(&point_vars, "b", f_b);
             let pa = get_map_f64(&point_vars, "a", f_a);
 
-            let position_x = ((px * 2.0 - 1.0) / aspecty) as f32;
-            let position_y = ((py * 2.0 - 1.0) / aspectx) as f32;
+            let position_x = ((px * 2.0 - 1.0)) as f32;
+            let position_y = ((py * 2.0 - 1.0)) as f32;
 
             wave_vertices.push(GeometryVertex {
                 position: [position_x, position_y],
@@ -311,7 +308,7 @@ mod tests {
             &mut draw_calls,
         );
         // smoothing=0 → smoothed = 0.7, value1 = 0.7 * 0.004 * 128.0 = 0.3584
-        // x = 0.3584, position = (0.3584 * 2.0 - 1.0) / aspecty = -0.2832
+        // x = 0.3584, position = (0.3584 * 2.0 - 1.0) = -0.2832
         assert!((vertices[0].position[0] - -0.2832).abs() < 1e-6,
                 "smoothing=0 should pass current value through, got {}", vertices[0].position[0]);
     }
@@ -339,7 +336,7 @@ mod tests {
             &mut draw_calls,
         );
         // First sample seeded with raw=0.5, value1 = 0.5 * 0.004 * 128.0 = 0.256
-        // x=0.256, position = (0.256 * 2.0 - 1.0) / aspecty = -0.488
+        // x=0.256, position = (0.256 * 2.0 - 1.0) = -0.488
         assert!((vertices[0].position[0] - -0.488).abs() < 1e-6,
                 "smoothing=1.0 should warmup with first sample, got position={}", vertices[0].position[0]);
     }

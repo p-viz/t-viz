@@ -9,12 +9,26 @@ All foundational features from the projectM architecture research have been succ
 | Feature | Status | Details |
 |---|---|---|
 | HLSL→GLSL→WGSL transpilation | ✅ Production | transpilation and caching are stable |
-| Aspect Ratio Alignment | ✅ | Built-in and custom waves aspect multipliers (`aspectx` / `aspecty`) aligned for correct resize scaling |
+| Aspect Ratio Alignment | ✅ | Render target dimensions account for terminal cell aspect; custom waves span full viewport |
 | CLI `--scale` Option | ✅ | Supports rendering resolution scaling factors (1–8) to resolve aliasing |
-| Active-Pixel-Aware Downsampling | ✅ | Preserves thin lines and fine details in `pixels_to_grid` downsampling |
+| Active-Pixel-Aware Downsampling | ✅ | Scale-independent luminance uses `active_count / 2` reference — preserves thin lines at any scale |
 | Corrected fDecay Blend | ✅ | Restored correct decay factor retention (non-inverted) |
 | MilkDrop FFT Gain Scaling | ✅ | Corrected scaling factor from 128.0 to 32.0 to match projectM's amplitude |
 | Temporal FFT Attack/Decay | ✅ | Converted preset time constants to time-step adjusted EMA coefficients |
+
+## Previous fixes (this session)
+
+### Fixed: Scale-dependent luminance washout (`src/transport/convert.rs`)
+- **Symptom:** 001-line.milk waveform grey/dim at `--scale 8`, never reaching solid white on peaks
+- **Root cause:** Simple averaging divided away thin features. At scale=1, block=1×2 pixels → 1-pixel white line = luminance 128 (visible). At scale=8, block=8×16 = 128 pixels → luminance 2 (invisible). Active-pixel-aware code from earlier commit had been reverted.
+- **Fix:** Hybrid active-pixel downsampling. Tracks active (bright) pixels per block. Luminance = `active_pixel_luminance × min(1.0, active_count / 2.0)`. The `/ 2.0` reference equals scale-1's typical block area (1×2 px), making visual energy consistent — 1 lit pixel → luminance 128 (mid-grey), 2+ pixels → full white — at any scale.
+- **Files:** `src/transport/convert.rs`
+
+### Fixed: Custom wave aspect ratio compression (`src/shaders/custom_waves.rs`)
+- **Symptom:** Custom wavecode equations rendered at a fixed proportion of the viewport, not filling the full terminal
+- **Root cause:** `fc05313b` added `position_x = (px*2-1) / aspecty` and `position_y = (py*2-1) / aspectx`. At 120×80 grid, render=480×640 (portrait), so `aspectx=1.0, aspecty=0.75`. Built-in line modes (6-11) have no aspect correction — they span full NDC. Custom waves were compressed vertically by 0.75×, appearing as a "fix size in the middle".
+- **Fix:** Removed aspect correction from custom wave vertex output. Custom wave equations map [0,1] → NDC [-1,1] directly. The render target dimensions already account for terminal cell aspect ratio. `aspectx`/`aspecty` remain available in the equation context for users who need them.
+- **Files:** `src/shaders/custom_waves.rs`
 
 ## Known issues
 

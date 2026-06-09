@@ -27,6 +27,17 @@ pub fn quantize_color(r: u8, g: u8, b: u8, caps: &Capabilities) -> Color {
     Color::AnsiValue(color_idx)
 }
 
+/// Downsamples the GPU render target pixels to the terminal character grid.
+///
+/// Uses active-pixel-aware downsampling to preserve thin waveform lines at any
+/// render scale. The luminance of each grid cell is computed as:
+///
+///   `active_pixel_luminance × min(1.0, active_count / REFERENCE_PIXELS)`
+///
+/// where `REFERENCE_PIXELS = 2` matches the typical block area at scale=1
+/// (1×2 pixels). Since the waveform geometry covers the same number of raster
+/// pixels per cell regardless of render resolution, dividing by the constant
+/// reference makes visual energy consistent across all scales.
 pub fn pixels_to_grid(
     pixels: &[u8],
     render_width: u32,
@@ -41,38 +52,53 @@ pub fn pixels_to_grid(
 
     let gw = grid.width();
     let gh = grid.height();
+    let reference_pixels = 2.0;
 
     for gy in 0..gh {
         let py_start = (gy * render_height / gh) as usize;
         let py_end = ((gy + 1) * render_height / gh) as usize;
-        let block_h = (py_end - py_start).max(1);
 
         for gx in 0..gw {
             let px_start = (gx * render_width / gw) as usize;
             let px_end = ((gx + 1) * render_width / gw) as usize;
-            let block_w = (px_end - px_start).max(1);
 
-            let mut r_total: u64 = 0;
-            let mut g_total: u64 = 0;
-            let mut b_total: u64 = 0;
+            let mut r_active_sum: u64 = 0;
+            let mut g_active_sum: u64 = 0;
+            let mut b_active_sum: u64 = 0;
+            let mut active_count: u64 = 0;
 
             for py in py_start..py_end {
                 for px in px_start..px_end {
                     let idx = (py * render_width as usize + px) * 4;
                     if idx + 2 < pixels.len() {
-                        r_total += pixels[idx] as u64;
-                        g_total += pixels[idx + 1] as u64;
-                        b_total += pixels[idx + 2] as u64;
+                        let r = pixels[idx] as u64;
+                        let g = pixels[idx + 1] as u64;
+                        let b = pixels[idx + 2] as u64;
+                        let lum = 299 * r + 587 * g + 114 * b;
+                        if lum > 5000 {
+                            r_active_sum += r;
+                            g_active_sum += g;
+                            b_active_sum += b;
+                            active_count += 1;
+                        }
                     }
                 }
             }
 
-            let pixel_count = (block_w * block_h) as u64;
-            let r = (r_total / pixel_count) as u8;
-            let g = (g_total / pixel_count) as u8;
-            let b = (b_total / pixel_count) as u8;
+            let (r, g, b, luminance) = if active_count > 0 {
+                let r_act = (r_active_sum / active_count) as f32;
+                let g_act = (g_active_sum / active_count) as f32;
+                let b_act = (b_active_sum / active_count) as f32;
+                let act_lum = 0.299 * r_act + 0.587 * g_act + 0.114 * b_act;
 
-            let luminance = (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) as u8;
+                let coverage = (active_count as f32 / reference_pixels).min(1.0);
+                let luminance = (act_lum * coverage) as u8;
+
+                (r_act as u8, g_act as u8, b_act as u8, luminance)
+            } else {
+                (0, 0, 0, 0)
+            };
+
             let character = glyph_renderer.char_for_luminance(luminance);
 
             if let Some(cell) = grid.get_mut(gx, gy) {

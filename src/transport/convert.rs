@@ -30,9 +30,9 @@ pub fn quantize_color(r: u8, g: u8, b: u8, caps: &Capabilities) -> Color {
 /// Downsamples the GPU render target pixels to the terminal character grid.
 ///
 /// Uses active-pixel-aware downsampling to preserve thin waveform lines at any
-/// render scale. The luminance of each grid cell is computed as:
+/// render scale. The intensity of each grid cell is computed as:
 ///
-///   `active_pixel_luminance × min(1.0, active_count / REFERENCE_PIXELS)`
+///   `active_pixel_intensity × min(1.0, active_count / REFERENCE_PIXELS)`
 ///
 /// where `REFERENCE_PIXELS = 2` matches the typical block area at scale=1
 /// (1×2 pixels). Since the waveform geometry covers the same number of raster
@@ -74,8 +74,8 @@ pub fn pixels_to_grid(
                         let r = pixels[idx] as u64;
                         let g = pixels[idx + 1] as u64;
                         let b = pixels[idx + 2] as u64;
-                        let lum = 299 * r + 587 * g + 114 * b;
-                        if lum > 5000 {
+                        let max_val = r.max(g).max(b);
+                        if max_val > 20 {
                             r_active_sum += r;
                             g_active_sum += g;
                             b_active_sum += b;
@@ -85,21 +85,21 @@ pub fn pixels_to_grid(
                 }
             }
 
-            let (r, g, b, luminance) = if active_count > 0 {
+            let (r, g, b, intensity) = if active_count > 0 {
                 let r_act = (r_active_sum / active_count) as f32;
                 let g_act = (g_active_sum / active_count) as f32;
                 let b_act = (b_active_sum / active_count) as f32;
-                let act_lum = 0.299 * r_act + 0.587 * g_act + 0.114 * b_act;
+                let act_intensity = r_act.max(g_act).max(b_act);
 
                 let coverage = (active_count as f32 / reference_pixels).min(1.0);
-                let luminance = (act_lum * coverage) as u8;
+                let intensity = (act_intensity * coverage) as u8;
 
-                (r_act as u8, g_act as u8, b_act as u8, luminance)
+                (r_act as u8, g_act as u8, b_act as u8, intensity)
             } else {
                 (0, 0, 0, 0)
             };
 
-            let character = glyph_renderer.char_for_luminance(luminance);
+            let character = glyph_renderer.char_for_luminance(intensity);
 
             if let Some(cell) = grid.get_mut(gx, gy) {
                 cell.character = character;
@@ -111,5 +111,52 @@ pub fn pixels_to_grid(
                 };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pixels_to_grid_color_uniform_intensity() {
+        let caps = Capabilities {
+            supports_true_color: true,
+            supports_unicode: true,
+            supports_braille: false,
+            terminal_kind: crate::transport::capabilities::TerminalKind::Unknown,
+        };
+        let glyph_renderer = GlyphRenderer::new(&caps);
+        
+        // We create a grid of 3x1.
+        // Cell 0: filled with pure red (255, 0, 0).
+        // Cell 1: filled with pure green (0, 255, 0).
+        // Cell 2: filled with pure blue (0, 0, 255).
+        // The render resolution is 3x2. Each cell has 1x2 pixels (so coverage = 2/2 = 100%).
+        let render_width = 3;
+        let render_height = 2;
+        let mut grid = CharGrid::new(3, 1);
+        
+        let mut pixels = vec![0u8; (render_width * render_height * 4) as usize];
+        
+        // Populate pixels (RGBA format)
+        // Row 0: Red, Green, Blue
+        pixels[0..4].copy_from_slice(&[255, 0, 0, 255]);
+        pixels[4..8].copy_from_slice(&[0, 255, 0, 255]);
+        pixels[8..12].copy_from_slice(&[0, 0, 255, 255]);
+        
+        // Row 1: Red, Green, Blue
+        pixels[12..16].copy_from_slice(&[255, 0, 0, 255]);
+        pixels[16..20].copy_from_slice(&[0, 255, 0, 255]);
+        pixels[20..24].copy_from_slice(&[0, 0, 255, 255]);
+        
+        pixels_to_grid(&pixels, render_width, render_height, &mut grid, &caps, &glyph_renderer);
+        
+        // Assert that red, green, and blue cells all get the same character/density
+        // because they all have the same color intensity (255) and coverage (100%).
+        let cells = grid.cells();
+        assert_eq!(cells[0].character, '█');
+        assert_eq!(cells[1].character, '█');
+        assert_eq!(cells[2].character, '█');
     }
 }

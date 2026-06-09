@@ -10,7 +10,7 @@ pub struct Cli {
     pub media: Option<PathBuf>,
 
     /// FFT bin gain multiplier
-    #[arg(long, default_value = "1.0")]
+    #[arg(long, default_value = "0.1")]
     pub gain: f32,
 
 

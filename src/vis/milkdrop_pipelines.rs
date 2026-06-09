@@ -4,11 +4,11 @@ use crate::shaders::math_engine::WarpVertex;
 
 /// MilkDrop multi-pass rendering pipelines.
 ///
-/// Contains render pipelines for the Decay, Warp, and Composite passes
-/// used in MilkDrop preset rendering, plus an optional Per-Pixel pass for
-/// presets that declare per_pixel_* equations. Bind groups for warp and
-/// composite are managed separately (recreated at runtime via bind_group
-/// module).
+/// Contains render pipelines for the Decay, Warp, Composite, and Border
+/// passes used in MilkDrop preset rendering, plus an optional Per-Pixel
+/// pass for presets that declare per_pixel_* equations. Bind groups for
+/// warp and composite are managed separately (recreated at runtime via
+/// bind_group module).
 pub struct MilkDropPipelines {
     pub decay_pipeline: wgpu::RenderPipeline,
     pub warp_pipeline: wgpu::RenderPipeline,
@@ -17,6 +17,10 @@ pub struct MilkDropPipelines {
     /// no per_pixel_* equations. When Some, runs as the first pass (writes
     /// only to q_vars storage buffer; output color is discarded).
     pub per_pixel_pipeline: Option<wgpu::RenderPipeline>,
+    /// Border pipeline: fullscreen quad + flat-color fragment shader with
+    /// alpha blending. Renders outer (ob_*) and inner (ib_*) border
+    /// rectangles when their respective alpha > 0.
+    pub border_pipeline: wgpu::RenderPipeline,
 }
 
 impl MilkDropPipelines {
@@ -360,11 +364,96 @@ impl MilkDropPipelines {
             })
         });
 
-Self {
+        // ── Border pipeline ──────────────────────────────────────────────
+        // Simple flat-color pipeline with alpha blending. Vertex has position
+        // (vec2) and color (vec4). Draws outer and inner border rectangles
+        // defined by ob_*/ib_* params.
+        let border_vs_src = r#"
+            struct VertexInput {
+                @location(0) position: vec2<f32>,
+                @location(1) color: vec4<f32>,
+            };
+            struct VertexOutput {
+                @builtin(position) position: vec4<f32>,
+                @location(0) color: vec4<f32>,
+            };
+            @vertex
+            fn vs_main(in: VertexInput) -> VertexOutput {
+                return VertexOutput(
+                    vec4<f32>(in.position, 0.0, 1.0),
+                    in.color,
+                );
+            }
+        "#;
+        let border_fs_src = r#"
+            struct FragmentInput {
+                @location(0) color: vec4<f32>,
+            };
+            @fragment
+            fn fs_main(in: FragmentInput) -> @location(0) vec4<f32> {
+                return in.color;
+            }
+        "#;
+        let border_vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Border VS"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(border_vs_src)),
+        });
+        let border_fs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Border FS"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(border_fs_src)),
+        });
+        let border_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Border Pipeline"),
+            layout: Some(&decay_pipeline_layout), // no bind groups needed
+            vertex: wgpu::VertexState {
+                module: &border_vs,
+                entry_point: "vs_main",
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: 24, // pos(8) + color(16)
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x2,
+                            offset: 0,
+                            shader_location: 0,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x4,
+                            offset: 8,
+                            shader_location: 1,
+                        },
+                    ],
+                }],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &border_fs,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: texture_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        Self {
             decay_pipeline,
             warp_pipeline,
             composite_pipeline,
             per_pixel_pipeline,
+            border_pipeline,
         }
     }
 }

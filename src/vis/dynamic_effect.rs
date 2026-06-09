@@ -86,6 +86,22 @@ impl RenderGraphDraw for MilkDropWarpDraw {
     }
 }
 
+pub struct MilkDropBorderDraw {
+    pub vertex_buffer: Arc<wgpu::Buffer>,
+    /// Number of vertices per border strip (outer + inner = 20 total)
+    pub border_strip_len: u32,
+}
+
+impl RenderGraphDraw for MilkDropBorderDraw {
+    fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
+        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        // Draw outer border strip (10 vertices)
+        pass.draw(0..self.border_strip_len, 0..1);
+        // Draw inner border strip (10 vertices, starts after outer)
+        pass.draw(self.border_strip_len..(self.border_strip_len * 2), 0..1);
+    }
+}
+
 pub struct DynamicEffect {
     name: String,
     pipeline: Option<wgpu::RenderPipeline>,
@@ -117,6 +133,9 @@ pub struct DynamicEffect {
 
     // Decay factor
     decay_factor: f32,
+
+    // Border vertex buffer (outer + inner border ring, 16 vertices updated per frame)
+    border_vertex_buffer: Option<Arc<wgpu::Buffer>>,
 
     // MilkDrop multi-pass pipelines (grouped)
     milkdrop_pipelines: Option<MilkDropPipelines>,
@@ -192,6 +211,7 @@ impl DynamicEffect {
             geom_draw_calls: Vec::new(),
             geom_pipelines: None,
             decay_factor: 1.0,
+            border_vertex_buffer: None,
             milkdrop_pipelines: None,
             warp_bind_group: None,
             composite_bind_group: None,
@@ -351,6 +371,14 @@ impl VisualEffect for DynamicEffect {
 
             // Create geometry pipelines (shape_fill, line, point with standard + additive blend)
             self.geom_pipelines = Some(Arc::new(GeometryPipelines::new(device, config.texture_format)));
+
+            // Create border vertex buffer (20 vertices × 6 floats = 480 bytes)
+            let dummy_border = vec![0.0f32; 120]; // 20 vertices × 6 floats
+            self.border_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{} Border Vertex Buffer", self.name)),
+                contents: bytemuck::cast_slice(&dummy_border),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            })));
 
             // Create noise textures for MilkDrop presets
             let lq_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -905,6 +933,20 @@ impl VisualEffect for DynamicEffect {
                     }),
                 };
 
+                // Border Pass Node (outer + inner border rectangles)
+                let border_node = RenderGraphNode {
+                    name: "Border Pass".to_string(),
+                    pipeline: Some(mp.border_pipeline),
+                    bind_group: None,
+                    output: Some("feedback".to_string()),
+                    inputs: vec![],
+                    load_op: PassLoadOp::Load,
+                    draw_call: Box::new(MilkDropBorderDraw {
+                        vertex_buffer: self.border_vertex_buffer.as_ref().unwrap().clone(),
+                        border_strip_len: 10,
+                    }),
+                };
+
                 // Composite Pass Node
                 let comp_node = RenderGraphNode {
                     name: "Composite Pass".to_string(),
@@ -923,6 +965,7 @@ impl VisualEffect for DynamicEffect {
                 graph.add_node(warp_node);
                 graph.add_node(decay_node);
                 graph.add_node(geom_node);
+                graph.add_node(border_node);
                 graph.add_node(comp_node);
 
                 let _ = graph.compile(device, config);
@@ -1019,6 +1062,75 @@ impl VisualEffect for DynamicEffect {
             self.decay_factor = engine.get_param_float("fdecay", 0.98) as f32;
             let decay_blend = self.decay_factor;
             self.milkdrop_decay_factor.store(decay_blend.to_bits(), std::sync::atomic::Ordering::Relaxed);
+
+            // Read border params and update vertex buffer
+            let ob_a = engine.get_param_float("ob_a", 0.0) as f32;
+            let ib_a = engine.get_param_float("ib_a", 0.0) as f32;
+            if ob_a > 0.001 || ib_a > 0.001 {
+                let ob_size = engine.get_param_float("ob_size", 0.01) as f32;
+                let ib_size = engine.get_param_float("ib_size", 0.01) as f32;
+                let ob_r = engine.get_param_float("ob_r", 0.0) as f32;
+                let ob_g = engine.get_param_float("ob_g", 0.0) as f32;
+                let ob_b = engine.get_param_float("ob_b", 0.0) as f32;
+                let ib_r = engine.get_param_float("ib_r", 0.25) as f32;
+                let ib_g = engine.get_param_float("ib_g", 0.25) as f32;
+                let ib_b = engine.get_param_float("ib_b", 0.25) as f32;
+
+                let ob_outer = 1.0;
+                let ob_inner = 1.0 - ob_size;
+                let ib_outer = 1.0 - ob_size;
+                let ib_inner = 1.0 - ob_size - ib_size;
+
+                // Build vertex data: 20 vertices × 6 floats (pos[2] + color[4])
+                // Strip order for a rectangular ring: 0, 4, 1, 5, 3, 7, 2, 6, 0, 4
+                let mut border_data = [0.0f32; 120];
+
+                // Outer border strip (10 vertices in triangle strip order)
+                let o_verts: [[f32; 2]; 8] = [
+                    [ ob_outer,  ob_outer], // 0: outer TR
+                    [ ob_outer, -ob_outer], // 1: outer BR
+                    [-ob_outer,  ob_outer], // 2: outer TL
+                    [-ob_outer, -ob_outer], // 3: outer BL
+                    [ ob_inner,  ob_inner], // 4: inner TR
+                    [ ob_inner, -ob_inner], // 5: inner BR
+                    [-ob_inner,  ob_inner], // 6: inner TL
+                    [-ob_inner, -ob_inner], // 7: inner BL
+                ];
+                let o_idx = [0usize, 4, 1, 5, 3, 7, 2, 6, 0, 4];
+                for (i, &vi) in o_idx.iter().enumerate() {
+                    border_data[i * 6] = o_verts[vi][0];
+                    border_data[i * 6 + 1] = o_verts[vi][1];
+                    border_data[i * 6 + 2] = ob_r;
+                    border_data[i * 6 + 3] = ob_g;
+                    border_data[i * 6 + 4] = ob_b;
+                    border_data[i * 6 + 5] = ob_a;
+                }
+
+                // Inner border strip (10 vertices in triangle strip order)
+                let i_verts: [[f32; 2]; 8] = [
+                    [ ib_outer,  ib_outer], // 0: outer TR
+                    [ ib_outer, -ib_outer], // 1: outer BR
+                    [-ib_outer,  ib_outer], // 2: outer TL
+                    [-ib_outer, -ib_outer], // 3: outer BL
+                    [ ib_inner,  ib_inner], // 4: inner TR
+                    [ ib_inner, -ib_inner], // 5: inner BR
+                    [-ib_inner,  ib_inner], // 6: inner TL
+                    [-ib_inner, -ib_inner], // 7: inner BL
+                ];
+                for (i, &vi) in o_idx.iter().enumerate() {
+                    let idx = 60 + i * 6;
+                    border_data[idx] = i_verts[vi][0];
+                    border_data[idx + 1] = i_verts[vi][1];
+                    border_data[idx + 2] = ib_r;
+                    border_data[idx + 3] = ib_g;
+                    border_data[idx + 4] = ib_b;
+                    border_data[idx + 5] = ib_a;
+                }
+
+                if let Some(ref b_buf) = self.border_vertex_buffer {
+                    queue.write_buffer(b_buf, 0, bytemuck::cast_slice(&border_data));
+                }
+            }
 
             // Upload the full MilkDropUniforms struct (q1..q32 + dx/dy/cx/cy/
             // sx/sy/warp/zoom/rot) to the GPU storage buffer in a single

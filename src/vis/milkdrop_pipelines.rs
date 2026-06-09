@@ -21,6 +21,9 @@ pub struct MilkDropPipelines {
     /// alpha blending. Renders outer (ob_*) and inner (ib_*) border
     /// rectangles when their respective alpha > 0.
     pub border_pipeline: wgpu::RenderPipeline,
+    /// Video echo pipeline: blends a zoomed, oriented version of the previous
+    /// frame on top of the decayed frame.
+    pub video_echo_pipeline: wgpu::RenderPipeline,
 }
 
 impl MilkDropPipelines {
@@ -448,12 +451,111 @@ impl MilkDropPipelines {
             cache: None,
         });
 
+        let echo_vs_src = r#"
+            struct VertexOutput {
+                @builtin(position) position: vec4<f32>,
+                @location(0) uv: vec2<f32>,
+            };
+            @vertex
+            fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOutput {
+                let x = f32(i32(idx) & 1) * 4.0 - 1.0;
+                let y = f32(i32(idx) & 2) * 2.0 - 1.0;
+                let uv = vec2<f32>(x * 0.5 + 0.5, -y * 0.5 + 0.5);
+                return VertexOutput(vec4<f32>(x, y, 0.0, 1.0), uv);
+            }
+        "#;
+
+        let echo_fs_src = r#"
+            struct MilkDropUniforms {
+                q: array<f32, 32>,
+                dx: f32, dy: f32, cx: f32, cy: f32, sx: f32, sy: f32, warp: f32, zoom: f32, rot: f32,
+                echo_zoom: f32,
+                echo_alpha: f32,
+                echo_orient: f32,
+            };
+            @group(0) @binding(3) var texture_main: texture_2d<f32>;
+            @group(0) @binding(24) var sampler_main: sampler;
+            @group(0) @binding(25) var<storage, read_write> q_vars: MilkDropUniforms;
+
+            @fragment
+            fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+                let centered = uv - vec2<f32>(0.5, 0.5);
+                var zoom = q_vars.echo_zoom;
+                if (zoom <= 0.0) {
+                    zoom = 1.0;
+                }
+                var zoomed = centered / zoom;
+                let orient = q_vars.echo_orient;
+                if (orient == 1.0) {
+                    zoomed.x = -zoomed.x;
+                } else if (orient == 2.0) {
+                    zoomed.y = -zoomed.y;
+                } else if (orient == 3.0) {
+                    zoomed = -zoomed;
+                }
+                let sample_uv = zoomed + vec2<f32>(0.5, 0.5);
+                let color = textureSample(texture_main, sampler_main, sample_uv);
+                return vec4<f32>(color.rgb, q_vars.echo_alpha);
+            }
+        "#;
+
+        let echo_vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Video Echo VS"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(echo_vs_src)),
+        });
+        let echo_fs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Video Echo FS"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(echo_fs_src)),
+        });
+        let video_echo_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Video Echo Pipeline"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &echo_vs,
+                entry_point: "vs_main",
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &echo_fs,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: texture_format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         Self {
             decay_pipeline,
             warp_pipeline,
             composite_pipeline,
             per_pixel_pipeline,
             border_pipeline,
+            video_echo_pipeline,
         }
     }
 }

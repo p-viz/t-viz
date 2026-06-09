@@ -13,6 +13,7 @@ pub mod vertex_context;
 pub mod custom_shapes;
 pub mod builtin_waves;
 pub mod custom_waves;
+pub mod motion_vectors;
 pub mod vertex_types;
 pub mod warp_mesh;
 
@@ -35,23 +36,6 @@ pub use milkdrop::{
 };
 pub use shadertoy::{inject_shadertoy_preamble, transpile_preset, ShaderToyMetadata};
 pub use transpile::{glsl_to_wgsl, Diagnostic, check_compatibility, normalize_version, detect_ichannel_references};
-
-pub fn substitute_milkdrop_template(template: &str, preset: &MilkDropPreset) -> String {
-    template
-        .replace("MILKDROP_PARAM_RATING_VAL", &format!("{:.6}", preset.get_param("fRating", 3.0)))
-        .replace("MILKDROP_PARAM_GAMMA_VAL", &format!("{:.6}", preset.get_param("fGamma", 1.0)))
-        .replace("MILKDROP_PARAM_BRIGHTEN_VAL", &format!("{:.6}", preset.get_param("fBrighten", 0.0)))
-        .replace("MILKDROP_PARAM_WARP_AMT_VAL", &format!("{:.6}", preset.get_q("q1", 0.01)))
-        .replace("MILKDROP_PARAM_ZOOM_VAL", &format!("{:.6}", preset.get_q("q2", 0.9)))
-        .replace("MILKDROP_Q1_VAL", &format!("{:.6}", preset.get_q("q1", 0.0)))
-        .replace("MILKDROP_Q2_VAL", &format!("{:.6}", preset.get_q("q2", 0.0)))
-        .replace("MILKDROP_Q3_VAL", &format!("{:.6}", preset.get_q("q3", 0.0)))
-        .replace("MILKDROP_Q4_VAL", &format!("{:.6}", preset.get_q("q4", 0.0)))
-        .replace("MILKDROP_Q5_VAL", &format!("{:.6}", preset.get_q("q5", 0.0)))
-        .replace("MILKDROP_Q6_VAL", &format!("{:.6}", preset.get_q("q6", 0.0)))
-        .replace("MILKDROP_Q7_VAL", &format!("{:.6}", preset.get_q("q7", 0.0)))
-        .replace("MILKDROP_Q8_VAL", &format!("{:.6}", preset.get_q("q8", 0.0)))
-}
 
 
 

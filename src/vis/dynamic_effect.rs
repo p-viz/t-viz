@@ -39,6 +39,14 @@ impl RenderGraphDraw for MilkDropDecayDraw {
     }
 }
 
+pub struct MilkDropVideoEchoDraw;
+
+impl RenderGraphDraw for MilkDropVideoEchoDraw {
+    fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
+        pass.draw(0..3, 0..1);
+    }
+}
+
 pub struct MilkDropGeometryDraw {
     pub geom_draw_calls: Arc<Mutex<Vec<DynamicDrawCall>>>,
     pub geom_pipelines: Arc<GeometryPipelines>,
@@ -317,26 +325,33 @@ impl VisualEffect for DynamicEffect {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: false },
                     has_dynamic_offset: false,
-                    // D-02: 41 floats = 164 bytes (q1..q32 + dx/dy/cx/cy/sx/sy/warp/zoom/rot).
+                    // D-02: 44 floats = 176 bytes (q1..q32 + dx/dy/cx/cy/sx/sy/warp/zoom/rot + echo_zoom/echo_alpha/echo_orient).
                     // Matches the WGSL struct layout in milkdrop_template.wgsl.in and the
                     // GLSL `buffer MilkDropUniforms` block in the preamble.
-                    min_binding_size: wgpu::BufferSize::new(164),
+                    min_binding_size: wgpu::BufferSize::new(176),
                 },
                 count: None,
             });
 
             // D-02: Initialize MilkDrop q1..q32 + per_pixel system var storage
-            // buffer. Total size 41 floats = 164 bytes. The CPU per_frame
+            // buffer. Total size 44 floats = 176 bytes. The CPU per_frame
             // writes to this buffer once per frame; the GPU per_pixel pass
             // overwrites dx/dy/cx/cy/sx/sy/warp/zoom/rot, and the GPU warp
             // pass reads them — single source of truth, no stack-local copies.
-            let mut q_data = [0.0f32; 41];
+            let mut q_data = [0.0f32; 44];
             // Default values for per_pixel system vars (match project-m semantics)
-            q_data[34] = 0.5; // cx
-            q_data[35] = 0.5; // cy
-            q_data[36] = 1.0; // sx
-            q_data[37] = 1.0; // sy
-            q_data[39] = 1.0; // zoom
+            q_data[32] = crate::config::get_milkdrop_default("dx") as f32;
+            q_data[33] = crate::config::get_milkdrop_default("dy") as f32;
+            q_data[34] = crate::config::get_milkdrop_default("cx") as f32;
+            q_data[35] = crate::config::get_milkdrop_default("cy") as f32;
+            q_data[36] = crate::config::get_milkdrop_default("sx") as f32;
+            q_data[37] = crate::config::get_milkdrop_default("sy") as f32;
+            q_data[38] = crate::config::get_milkdrop_default("warp") as f32;
+            q_data[39] = crate::config::get_milkdrop_default("zoom") as f32;
+            q_data[40] = crate::config::get_milkdrop_default("rot") as f32;
+            q_data[41] = crate::config::get_milkdrop_default("fvideoechozoom") as f32;
+            q_data[42] = crate::config::get_milkdrop_default("fvideoechoalpha") as f32;
+            q_data[43] = crate::config::get_milkdrop_default("nvideoechoorientation") as f32;
             self.milkdrop_uniform_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} MilkDrop QVars Storage", self.name)),
                 contents: bytemuck::cast_slice(&q_data),
@@ -913,6 +928,17 @@ impl VisualEffect for DynamicEffect {
                     }),
                 };
 
+                // Video Echo Pass Node
+                let echo_node = RenderGraphNode {
+                    name: "Video Echo Pass".to_string(),
+                    pipeline: Some(mp.video_echo_pipeline),
+                    bind_group: None,
+                    output: Some("feedback".to_string()),
+                    inputs: vec![NodeInput::Feedback("feedback".to_string())],
+                    load_op: PassLoadOp::Load,
+                    draw_call: Box::new(MilkDropVideoEchoDraw),
+                };
+
                 // Geometry Pass Node
                 let geom_node = RenderGraphNode {
                     name: "Geometry Pass".to_string(),
@@ -958,6 +984,7 @@ impl VisualEffect for DynamicEffect {
 
                 graph.add_node(warp_node);
                 graph.add_node(decay_node);
+                graph.add_node(echo_node);
                 graph.add_node(geom_node);
                 graph.add_node(border_node);
                 graph.add_node(comp_node);
@@ -1053,22 +1080,22 @@ impl VisualEffect for DynamicEffect {
             // as a blend constant: 0 = clear screen each frame (no
             // persistence), 1 = no decay (full feedback retention).
             // This maps directly to our blend operation: output = dst * constant.
-            self.decay_factor = engine.get_param_float("fdecay", 0.98) as f32;
+            self.decay_factor = engine.get_param_float("fdecay", crate::config::get_milkdrop_default("fdecay")) as f32;
             let decay_blend = self.decay_factor;
             self.milkdrop_decay_factor.store(decay_blend.to_bits(), std::sync::atomic::Ordering::Relaxed);
 
             // Read border params and update vertex buffer
-            let ob_a = engine.get_param_float("ob_a", 0.0) as f32;
-            let ib_a = engine.get_param_float("ib_a", 0.0) as f32;
+            let ob_a = engine.get_param_float("ob_a", crate::config::get_milkdrop_default("ob_a")) as f32;
+            let ib_a = engine.get_param_float("ib_a", crate::config::get_milkdrop_default("ib_a")) as f32;
             if ob_a > 0.001 || ib_a > 0.001 {
-                let ob_size = engine.get_param_float("ob_size", 0.01) as f32;
-                let ib_size = engine.get_param_float("ib_size", 0.01) as f32;
-                let ob_r = engine.get_param_float("ob_r", 0.0) as f32;
-                let ob_g = engine.get_param_float("ob_g", 0.0) as f32;
-                let ob_b = engine.get_param_float("ob_b", 0.0) as f32;
-                let ib_r = engine.get_param_float("ib_r", 0.25) as f32;
-                let ib_g = engine.get_param_float("ib_g", 0.25) as f32;
-                let ib_b = engine.get_param_float("ib_b", 0.25) as f32;
+                let ob_size = engine.get_param_float("ob_size", crate::config::get_milkdrop_default("ob_size")) as f32;
+                let ib_size = engine.get_param_float("ib_size", crate::config::get_milkdrop_default("ib_size")) as f32;
+                let ob_r = engine.get_param_float("ob_r", crate::config::get_milkdrop_default("ob_r")) as f32;
+                let ob_g = engine.get_param_float("ob_g", crate::config::get_milkdrop_default("ob_g")) as f32;
+                let ob_b = engine.get_param_float("ob_b", crate::config::get_milkdrop_default("ob_b")) as f32;
+                let ib_r = engine.get_param_float("ib_r", crate::config::get_milkdrop_default("ib_r")) as f32;
+                let ib_g = engine.get_param_float("ib_g", crate::config::get_milkdrop_default("ib_g")) as f32;
+                let ib_b = engine.get_param_float("ib_b", crate::config::get_milkdrop_default("ib_b")) as f32;
 
                 let ob_outer = 1.0;
                 let ob_inner = 1.0 - ob_size;
@@ -1727,23 +1754,26 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
         let fs_src = r#"
             @group(0) @binding(3) var blur_src: texture_2d<f32>;
             @group(0) @binding(24) var blur_smp: sampler;
+
+            const offsets = array<vec2<f32>, 25>(
+                vec2<f32>(-2.0, -2.0), vec2<f32>(-1.0, -2.0), vec2<f32>(0.0, -2.0), vec2<f32>(1.0, -2.0), vec2<f32>(2.0, -2.0),
+                vec2<f32>(-2.0, -1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(2.0, -1.0),
+                vec2<f32>(-2.0,  0.0), vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0), vec2<f32>(2.0,  0.0),
+                vec2<f32>(-2.0,  1.0), vec2<f32>(-1.0,  1.0), vec2<f32>(0.0,  1.0), vec2<f32>(1.0,  1.0), vec2<f32>(2.0,  1.0),
+                vec2<f32>(-2.0,  2.0), vec2<f32>(-1.0,  2.0), vec2<f32>(0.0,  2.0), vec2<f32>(1.0,  2.0), vec2<f32>(2.0,  2.0)
+            );
+
+            const weights = array<f32, 25>(
+                0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
+                0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
+                0.023792, 0.094907, 0.150342, 0.094907, 0.023792,
+                0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
+                0.003765, 0.015019, 0.023792, 0.015019, 0.003765
+            );
+
             @fragment
             fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
-                let offsets = array<vec2<f32>, 25>(
-                    vec2<f32>(-2.0, -2.0), vec2<f32>(-1.0, -2.0), vec2<f32>(0.0, -2.0), vec2<f32>(1.0, -2.0), vec2<f32>(2.0, -2.0),
-                    vec2<f32>(-2.0, -1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(2.0, -1.0),
-                    vec2<f32>(-2.0,  0.0), vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0), vec2<f32>(2.0,  0.0),
-                    vec2<f32>(-2.0,  1.0), vec2<f32>(-1.0,  1.0), vec2<f32>(0.0,  1.0), vec2<f32>(1.0,  1.0), vec2<f32>(2.0,  1.0),
-                    vec2<f32>(-2.0,  2.0), vec2<f32>(-1.0,  2.0), vec2<f32>(0.0,  2.0), vec2<f32>(1.0,  2.0), vec2<f32>(2.0,  2.0),
-                );
-                let weights = array<f32, 25>(
-                    0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
-                    0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
-                    0.023792, 0.094907, 0.150342, 0.094907, 0.023792,
-                    0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
-                    0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
-                );
-                let tex_size = vec2<f32>(f32(textureDimensions(blur_src).x), f32(textureDimensions(blur_src).y));
+                let tex_size = vec2<f32>(textureDimensions(blur_src, 0));
                 var color: vec4<f32> = vec4<f32>(0.0, 0.0, 0.0, 0.0);
                 for (var i: u32 = 0u; i < 25u; i = i + 1u) {
                     let offset = offsets[i] / tex_size;
@@ -1890,11 +1920,26 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
                 });
 
                 for n in 1..10 {
-                    let view = match (n, self.noise_textures.as_ref()) {
-                        (1, Some(nt)) => &nt.lq.1,
-                        (2, Some(nt)) => &nt.mq.1,
-                        (3, Some(nt)) => &nt.hq.1,
-                        (4, Some(nt)) => &nt.vol_hq.1,
+                    let view = match n {
+                        1 => self.noise_textures.as_ref().map(|nt| &nt.lq.1).unwrap_or(&dummy_view),
+                        2 => self.noise_textures.as_ref().map(|nt| &nt.mq.1).unwrap_or(&dummy_view),
+                        3 => self.noise_textures.as_ref().map(|nt| &nt.hq.1).unwrap_or(&dummy_view),
+                        4 => self.noise_textures.as_ref().map(|nt| &nt.vol_hq.1).unwrap_or(&dummy_view),
+                        5 | 6 | 7 => {
+                            let blur_idx = (n - 5) as usize;
+                            if let Some((_, ref view)) = self.blur_textures[blur_idx] {
+                                view
+                            } else {
+                                &dummy_view
+                            }
+                        }
+                        8 => {
+                            if let Some((_, ref view)) = self.rand_textures[0] {
+                                view
+                            } else {
+                                &dummy_view
+                            }
+                        }
                         _ => &dummy_view,
                     };
                     entries.push(wgpu::BindGroupEntry {

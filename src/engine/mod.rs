@@ -1,5 +1,7 @@
+pub mod app;
 pub mod state;
 
+pub use app::VisualizerApp;
 pub use state::{AppState, EngineState};
 
 use std::sync::{Arc, Mutex};

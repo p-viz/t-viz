@@ -9,6 +9,7 @@ use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::builtin_waves;
 use crate::shaders::custom_shapes;
 use crate::shaders::custom_waves;
+use crate::shaders::motion_vectors;
 use crate::shaders::warp_mesh;
 
 pub use crate::shaders::vertex_types::{WarpVertex, GeometryVertex, DynamicDrawCall};
@@ -415,41 +416,28 @@ impl MathEngine {
         let _ = self.context.set_value("resolution_h".into(), Value::Float(h));
 
         // Reset standard parameters to default / preset initial values
-        let defaults = [
-            ("zoom", 1.0), ("zoomexp", 1.0), ("rot", 0.0), ("warp", 1.0),
-            ("cx", 0.5), ("cy", 0.5), ("dx", 0.0), ("dy", 0.0),
-            ("sx", 1.0), ("sy", 1.0),
-            ("wave_r", 1.0), ("wave_g", 1.0), ("wave_b", 1.0), ("wave_a", 0.8),
-            ("wave_x", 0.5), ("wave_y", 0.5),
-            ("nwavemode", 0.0), ("fwavescale", 1.0), ("fwavealpha", 0.8),
-            ("fwavesmoothing", 0.75), ("fwavenwaveparam", 0.0),
-            ("badditivewaves", 0.0), ("bwaveusedots", 0.0), ("bwavethick", 0.0),
-            ("bmaximizewavecolor", 1.0), ("bmodwavealphabyvolume", 0.0),
-            ("ob_size", 0.01), ("ob_r", 0.0), ("ob_g", 0.0), ("ob_b", 0.0), ("ob_a", 0.0),
-            ("ib_size", 0.01), ("ib_r", 0.25), ("ib_g", 0.25), ("ib_b", 0.25), ("ib_a", 0.0),
-            ("mv_r", 1.0), ("mv_g", 1.0), ("mv_b", 1.0), ("mv_a", 0.0),
-            ("mv_x", 12.0), ("mv_y", 9.0), ("mv_l", 0.9), ("mv_dx", 0.0), ("mv_dy", 0.0),
-            ("fdecay", 0.98), ("fgammaadj", 2.0),
-            ("fvideoechozoom", 2.0), ("fvideoechoalpha", 0.0), ("nvideoorientation", 0.0),
-            ("darkencenter", 0.0), ("bwrap", 1.0), ("binvert", 0.0),
-            ("bbrighten", 0.0), ("bdarken", 0.0), ("bsolarize", 0.0),
-            // Per-frame 2077 / R022 effects
-            ("b1n", 0.0), ("b2n", 0.0), ("b3n", 0.0),
-            ("b1x", 1.0), ("b2x", 1.0), ("b3x", 1.0),
-            ("b1ed", 0.25), ("b2ed", 0.0), ("b3ed", 0.0),
-            ("btexwrap", 1.0), ("fshader", 0.0),
-        ];
-
-        for (name, def) in &defaults {
-            let val = if *name == "wave_a" {
+        // Reset standard parameters to default / preset initial values
+        for &(name, def) in crate::config::MILKDROP_DEFAULTS {
+            let val = if name == "wave_a" {
                 self.params.get("wave_a")
                     .or_else(|| self.params.get("fwavealpha"))
                     .copied()
-                    .unwrap_or(*def) as f64
+                    .unwrap_or(def as f32) as f64
+            } else if name == "fdecay" {
+                self.params.get("decay")
+                    .or_else(|| self.params.get("fdecay"))
+                    .copied()
+                    .unwrap_or(def as f32) as f64
             } else {
-                self.params.get(*name).copied().unwrap_or(*def) as f64
+                self.params.get(name).copied().unwrap_or(def as f32) as f64
             };
             let _ = self.context.set_value(name.to_string(), Value::Float(val));
+            if name == "fdecay" {
+                let _ = self.context.set_value("decay".to_string(), Value::Float(val));
+            }
+            if name == "wave_a" {
+                let _ = self.context.set_value("fwavealpha".to_string(), Value::Float(val));
+            }
         }
 
         // meshx/meshy for per-vertex context
@@ -465,7 +453,22 @@ impl MathEngine {
     }
 
     pub fn get_param_float(&self, name: &str, default: f64) -> f64 {
-        get_context_f64(&self.context, name, default)
+        let name_lower = name.to_lowercase();
+        let lookup_names = match name_lower.as_str() {
+            "fdecay" => vec!["decay", "fdecay"],
+            "decay" => vec!["decay", "fdecay"],
+            "fwavealpha" => vec!["wave_a", "fwavealpha"],
+            "wave_a" => vec!["wave_a", "fwavealpha"],
+            other => vec![other],
+        };
+        for ln in lookup_names {
+            if let Some(val) = self.context.get_value(ln) {
+                if let Ok(f) = val_to_f64(&val) {
+                    return f;
+                }
+            }
+        }
+        self.params.get(name).copied().unwrap_or(default as f32) as f64
     }
 
     pub fn get_q_values(&self) -> [f32; 32] {
@@ -481,8 +484,8 @@ impl MathEngine {
     /// for upload to the q_vars storage buffer. The total size is 41 floats = 164 bytes
     /// (matches the WGSL struct layout in milkdrop_template.wgsl.in and the GLSL
     /// `buffer MilkDropUniforms` block in the preamble).
-    pub fn get_milkdrop_uniforms(&self) -> [f32; 41] {
-        let mut vals = [0.0f32; 41];
+    pub fn get_milkdrop_uniforms(&self) -> [f32; 44] {
+        let mut vals = [0.0f32; 44];
         for i in 0..32 {
             let name = format!("q{}", i + 1);
             vals[i] = get_context_f64(&self.context, &name, 0.0) as f32;
@@ -490,15 +493,24 @@ impl MathEngine {
         // Per-pixel system variables (offset 32..40) — read from the same
         // HashMapContext where per_frame / per_vertex equations wrote to
         // them. Defaults match project-m semantics.
-        vals[32] = get_context_f64(&self.context, "dx", 0.0) as f32;
-        vals[33] = get_context_f64(&self.context, "dy", 0.0) as f32;
-        vals[34] = get_context_f64(&self.context, "cx", 0.5) as f32;
-        vals[35] = get_context_f64(&self.context, "cy", 0.5) as f32;
-        vals[36] = get_context_f64(&self.context, "sx", 1.0) as f32;
-        vals[37] = get_context_f64(&self.context, "sy", 1.0) as f32;
-        vals[38] = get_context_f64(&self.context, "warp", 0.0) as f32;
-        vals[39] = get_context_f64(&self.context, "zoom", 1.0) as f32;
-        vals[40] = get_context_f64(&self.context, "rot", 0.0) as f32;
+        vals[32] = get_context_f64(&self.context, "dx", crate::config::get_milkdrop_default("dx")) as f32;
+        vals[33] = get_context_f64(&self.context, "dy", crate::config::get_milkdrop_default("dy")) as f32;
+        vals[34] = get_context_f64(&self.context, "cx", crate::config::get_milkdrop_default("cx")) as f32;
+        vals[35] = get_context_f64(&self.context, "cy", crate::config::get_milkdrop_default("cy")) as f32;
+        vals[36] = get_context_f64(&self.context, "sx", crate::config::get_milkdrop_default("sx")) as f32;
+        vals[37] = get_context_f64(&self.context, "sy", crate::config::get_milkdrop_default("sy")) as f32;
+        vals[38] = get_context_f64(&self.context, "warp", crate::config::get_milkdrop_default("warp")) as f32;
+        vals[39] = get_context_f64(&self.context, "zoom", crate::config::get_milkdrop_default("zoom")) as f32;
+        vals[40] = get_context_f64(&self.context, "rot", crate::config::get_milkdrop_default("rot")) as f32;
+
+        // Video echo variables
+        vals[41] = get_context_f64(&self.context, "fvideoechozoom", crate::config::get_milkdrop_default("fvideoechozoom")) as f32;
+        vals[42] = get_context_f64(&self.context, "fvideoechoalpha", crate::config::get_milkdrop_default("fvideoechoalpha")) as f32;
+        vals[43] = get_context_f64(
+            &self.context,
+            "nvideoechoorientation",
+            get_context_f64(&self.context, "nvideoorientation", crate::config::get_milkdrop_default("nvideoorientation")),
+        ) as f32;
         vals
     }
 
@@ -541,6 +553,15 @@ impl MathEngine {
         builtin_waves::evaluate_builtin_wave(
             &self.context,
             features,
+            aspectx,
+            aspecty,
+            out_vertices,
+            out_draw_calls,
+        );
+
+        // 4. Evaluate motion vectors
+        motion_vectors::evaluate_motion_vectors(
+            &self.context,
             aspectx,
             aspecty,
             out_vertices,

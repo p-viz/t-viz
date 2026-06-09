@@ -377,7 +377,7 @@ pub fn load_shader_as_effect(
                 let comp_glsl = if let Some(ref custom_comp) = preset.composite_shader {
                     super::milkdrop::translate_milkdrop_hlsl_to_glsl(custom_comp, false, tex_wrap, Some(&preset))
                 } else {
-                    let gamma = preset.get_param("fgammaadj", 1.0);
+                    let gamma = preset.get_param("fgammaadj", crate::config::get_milkdrop_default("fgammaadj") as f32);
                     super::milkdrop::translate_milkdrop_hlsl_to_glsl(&format!(
                         "void main() {{\n\
                             vec3 col = GetPixel(uv).rgb;\n\

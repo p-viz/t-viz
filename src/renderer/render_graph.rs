@@ -177,12 +177,27 @@ impl RenderGraph {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
+        external_textures: &HashMap<String, &wgpu::TextureView>,
+        features: &AudioFeatures,
+    ) {
+        self.execute_with_callback(encoder, target_view, external_textures, features, |_, _| {});
+    }
+
+    /// Run the graph: execute nodes in topological order using the command encoder,
+    /// triggering a callback before each node's render pass is started.
+    pub fn execute_with_callback(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
         _external_textures: &HashMap<String, &wgpu::TextureView>,
         features: &AudioFeatures,
+        mut pre_node_callback: impl FnMut(&mut wgpu::CommandEncoder, &str),
     ) {
         // Execute sorted passes
         for &node_idx in &self.execution_order {
             let node = &self.nodes[node_idx];
+
+            pre_node_callback(encoder, &node.name);
 
             // Resolve target view
             let render_target = if let Some(out_name) = &node.output {

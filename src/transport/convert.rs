@@ -32,12 +32,12 @@ pub fn quantize_color(r: u8, g: u8, b: u8, caps: &Capabilities) -> Color {
 /// Uses active-pixel-aware downsampling to preserve thin waveform lines at any
 /// render scale. The intensity of each grid cell is computed as:
 ///
-///   `active_pixel_intensity × min(1.0, active_count / REFERENCE_PIXELS)`
+///   `effective_luminance × min(1.0, active_count / REFERENCE_PIXELS)`
 ///
-/// where `REFERENCE_PIXELS = 2` matches the typical block area at scale=1
-/// (1×2 pixels). Since the waveform geometry covers the same number of raster
-/// pixels per cell regardless of render resolution, dividing by the constant
-/// reference makes visual energy consistent across all scales.
+/// where `effective_luminance` is the perceptual luminance of the active-pixel
+/// average, with a floor applied to ensure dim-luminance colors (e.g. pure blue)
+/// produce visible characters. The perceptual luminance restores the gradation
+/// that max-channel intensity flattens (notably in the spectrogram).
 pub fn pixels_to_grid(
     pixels: &[u8],
     render_width: u32,
@@ -90,9 +90,17 @@ pub fn pixels_to_grid(
                 let g_act = (g_active_sum / active_count) as f32;
                 let b_act = (b_active_sum / active_count) as f32;
                 let act_intensity = r_act.max(g_act).max(b_act);
+                let luminance = 0.299 * r_act + 0.587 * g_act + 0.114 * b_act;
 
                 let coverage = (active_count as f32 / reference_pixels).min(1.0);
-                let intensity = (act_intensity * coverage) as u8;
+                // Use luminance for character density to restore perceptual gradation.
+                // Apply a floor so dim-luminance colors (e.g. pure blue) remain visible.
+                let effective = if act_intensity > 20.0 && luminance < 96.0_f32 {
+                    96.0_f32
+                } else {
+                    luminance
+                };
+                let intensity = (effective * coverage) as u8;
 
                 (r_act as u8, g_act as u8, b_act as u8, intensity)
             } else {
@@ -152,11 +160,17 @@ mod tests {
         
         pixels_to_grid(&pixels, render_width, render_height, &mut grid, &caps, &glyph_renderer);
         
-        // Assert that red, green, and blue cells all get the same character/density
-        // because they all have the same color intensity (255) and coverage (100%).
+        // Assert that red and blue get the same character (both floored at the
+        // visibility floor of 96, giving '▃'), while green is one level brighter
+        // ('▄') due to its higher perceptual luminance.
+        // This ensures dim-luminance colors remain visible while restoring the
+        // perceptual gradation lost with pure max-channel intensity.
         let cells = grid.cells();
-        assert_eq!(cells[0].character, '█');
-        assert_eq!(cells[1].character, '█');
-        assert_eq!(cells[2].character, '█');
+        assert!(cells[0].character != ' ');
+        assert!(cells[1].character != ' ');
+        assert!(cells[2].character != ' ');
+        assert_eq!(cells[0].character, cells[2].character); // red == blue (both floored)
+        assert_ne!(cells[0].character, cells[1].character); // red != green
+        assert!(cells[1].character as u32 > cells[0].character as u32); // green > red/blue
     }
 }

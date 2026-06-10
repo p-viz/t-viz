@@ -1760,7 +1760,7 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
             @group(0) @binding(3) var blur_src: texture_2d<f32>;
             @group(0) @binding(24) var blur_smp: sampler;
 
-            const offsets = array<vec2<f32>, 25>(
+            let offsets = array<vec2<f32>, 25>(
                 vec2<f32>(-2.0, -2.0), vec2<f32>(-1.0, -2.0), vec2<f32>(0.0, -2.0), vec2<f32>(1.0, -2.0), vec2<f32>(2.0, -2.0),
                 vec2<f32>(-2.0, -1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(2.0, -1.0),
                 vec2<f32>(-2.0,  0.0), vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0), vec2<f32>(2.0,  0.0),
@@ -1768,7 +1768,7 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
                 vec2<f32>(-2.0,  2.0), vec2<f32>(-1.0,  2.0), vec2<f32>(0.0,  2.0), vec2<f32>(1.0,  2.0), vec2<f32>(2.0,  2.0)
             );
 
-            const weights = array<f32, 25>(
+            let weights = array<f32, 25>(
                 0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
                 0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
                 0.023792, 0.094907, 0.150342, 0.094907, 0.023792,

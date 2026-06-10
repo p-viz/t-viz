@@ -611,7 +611,7 @@ funcs.push_str("vec3 GetBlur3(vec2 uv) { return texture(sampler_blur3, uv).xyz; 
     funcs.push_str("float above(float a, float b) { return a > b ? 1.0 : 0.0; }\n");
     funcs.push_str("float below(float a, float b) { return a < b ? 1.0 : 0.0; }\n");
     funcs.push_str("float sigmoid(float x, float y) { return 1.0 / (1.0 + exp(-x * y)); }\n");
-    funcs.push_str("float bnot(float x) { return float(~(int(round(x)))); }\n");
+    funcs.push_str("float bnot(float x) { return x == 0.0 ? 1.0 : 0.0; }\n");
     funcs.push_str("float bor(float a, float b) { return float(int(round(a)) | int(round(b))); }\n");
     funcs.push_str("float band(float a, float b) { return float(int(round(a)) & int(round(b))); }\n");
     funcs.push_str("float shr(float x, float n) { return float(int(round(x)) >> max(int(round(n)), 0)); }\n");

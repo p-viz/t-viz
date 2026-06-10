@@ -353,10 +353,12 @@ pub fn create_math_context() -> HashMapContext {
         }
     });
 
-    // Bitwise / boolean operators (project-m parity).
-    // Arguments are rounded to i64 before the operation; non-zero is treated as 1
-    // for boolean contexts (bnot), mirroring project-m's int-coercing semantics.
-    add_fn_1(&mut context, "bnot", |x| (!(x.round() as i64)) as f64);
+    // Boolean / logical operators (project-m parity).
+    // `bnot` is a LOGICAL NOT: returns 1.0 if x == 0, 0.0 if x != 0.
+    // Despite the "b" prefix, MilkDrop presets universally use it as a
+    // logical NOT (edge detection, state toggling, presence checks), and
+    // projectM-eval implements it as logical NOT. The naming is historical.
+    add_fn_1(&mut context, "bnot", |x| if x == 0.0 { 1.0 } else { 0.0 });
     add_fn_2(&mut context, "bor", |a, b| ((a.round() as i64) | (b.round() as i64)) as f64);
     add_fn_2(&mut context, "band", |a, b| ((a.round() as i64) & (b.round() as i64)) as f64);
     add_fn_2(&mut context, "shr", |x, n| ((x.round() as i64) >> (n.round() as i64).max(0)) as f64);
@@ -427,12 +429,15 @@ mod tests {
     }
 
     #[test]
-    fn test_bitwise_bnot() {
-        // bnot: int coercion, bitwise NOT
-        assert_eq!(eval_to_f64("bnot(0)").unwrap(), -1.0);
-        assert_eq!(eval_to_f64("bnot(1)").unwrap(), -2.0);
-        assert_eq!(eval_to_f64("bnot(2)").unwrap(), -3.0);
+    fn test_logical_bnot() {
+        // bnot: logical NOT (project-m parity)
+        assert_eq!(eval_to_f64("bnot(0)").unwrap(), 1.0);
+        assert_eq!(eval_to_f64("bnot(1)").unwrap(), 0.0);
+        assert_eq!(eval_to_f64("bnot(2)").unwrap(), 0.0);
         assert_eq!(eval_to_f64("bnot(-1)").unwrap(), 0.0);
+        assert_eq!(eval_to_f64("bnot(0.0)").unwrap(), 1.0);
+        assert_eq!(eval_to_f64("bnot(1.0)").unwrap(), 0.0);
+        assert_eq!(eval_to_f64("bnot(42.7)").unwrap(), 0.0);
     }
 
     #[test]

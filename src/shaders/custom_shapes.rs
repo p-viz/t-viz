@@ -58,6 +58,31 @@ pub fn evaluate_shapes(
 
         for inst in 0..num_inst {
             let mut local_vars = shape_states[s_idx][inst].clone();
+            
+            // Clear standard read-only inputs so they don't shadow updates from parent context
+            for q_idx in 1..=32 {
+                local_vars.remove(&format!("q{}", q_idx));
+            }
+            local_vars.remove("time");
+            local_vars.remove("fps");
+            local_vars.remove("frame");
+            local_vars.remove("bass");
+            local_vars.remove("mid");
+            local_vars.remove("treble");
+            local_vars.remove("treb");
+            local_vars.remove("bass_att");
+            local_vars.remove("mid_att");
+            local_vars.remove("treble_att");
+            local_vars.remove("treb_att");
+            local_vars.remove("aspectx");
+            local_vars.remove("aspecty");
+            local_vars.remove("pixelsx");
+            local_vars.remove("pixelsy");
+            local_vars.remove("resolution_w");
+            local_vars.remove("resolution_h");
+            local_vars.remove("meshx");
+            local_vars.remove("meshy");
+
             local_vars.insert("instance".to_string(), Value::Float(inst as f64));
             local_vars.insert("num_inst".to_string(), Value::Float(num_inst as f64));
             local_vars.insert("x".to_string(), Value::Float(s_x));
@@ -83,10 +108,8 @@ pub fn evaluate_shapes(
 
             for k in 1..=8 {
                 let t_name = format!("t{}", k);
-                if !local_vars.contains_key(&t_name) {
-                    let val = get_context_f64(context, &t_name, 0.0);
-                    local_vars.insert(t_name, Value::Float(val));
-                }
+                let val = get_context_f64(context, &t_name, 0.0);
+                local_vars.insert(t_name, Value::Float(val));
             }
 
             {

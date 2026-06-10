@@ -372,19 +372,7 @@ pub fn load_shader_as_effect(
                 } else {
                     super::milkdrop::translate_milkdrop_hlsl_to_glsl(
                         "void main() {\n\
-                             vec2 uv2 = uv - vec2(q_vars.cx, q_vars.cy);\n\
-                             float c = cos(q_vars.rot);\n\
-                             float s = sin(q_vars.rot);\n\
-                             vec2 uv_rot = vec2(uv2.x * c - uv2.y * s, uv2.x * s + uv2.y * c);\n\
-                             vec2 uv_zoom = uv_rot / q_vars.zoom;\n\
-                             if (q_vars.sx != 0.0) { uv_zoom.x /= q_vars.sx; }\n\
-                             if (q_vars.sy != 0.0) { uv_zoom.y /= q_vars.sy; }\n\
-                             if (q_vars.warp > 0.0) {\n\
-                                 uv_zoom.x += sin(uv.x * 30.0 + uv.y * 25.0) * 0.002 * q_vars.warp;\n\
-                                 uv_zoom.y += cos(uv.x * 25.0 + uv.y * 30.0) * 0.002 * q_vars.warp;\n\
-                             }\n\
-                             vec2 uv_warped = uv_zoom + vec2(q_vars.cx, q_vars.cy) - vec2(q_vars.dx, -q_vars.dy);\n\
-                             ret = GetPixel(uv_warped);\n\
+                             ret = GetPixel(uv);\n\
                          }",
                         true,
                         tex_wrap,

@@ -1153,11 +1153,37 @@ pub fn translate_milkdrop_hlsl_to_glsl(
         // read boilerplate is GONE. The warp shader accesses q-var state
         // through the named uniform block `q_vars.q1`..`q_vars.q32` directly
         // (via the q-var rewriter applied earlier in transpile_milkdrop).
-        let mut local_initializers = "vec2 uv = uv_in;\nvec2 uv_orig = uv_orig_in;\nvec3 ret = vec3(0.0);\n\
-            float aspectx = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.y / resolution.x) : 1.0;\n\
-            float aspecty = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.x / resolution.y) : 1.0;\n\
-            float rad = length((uv - vec2(0.5)) * vec2(aspectx, aspecty));\n\
-            float ang = atan((uv.y - 0.5) * aspecty, (uv.x - 0.5) * aspectx);\n".to_string();
+        let local_initializers = if is_warp {
+            "vec2 uv_orig = uv_orig_in;\n\
+             vec2 uv = uv_in;\n\
+             {\n\
+                 vec2 uv2 = uv - vec2(q_vars.cx, q_vars.cy);\n\
+                 float c = cos(q_vars.rot);\n\
+                 float s = sin(q_vars.rot);\n\
+                 vec2 uv_rot = vec2(uv2.x * c - uv2.y * s, uv2.x * s + uv2.y * c);\n\
+                 vec2 uv_zoom = uv_rot / q_vars.zoom;\n\
+                 if (q_vars.sx != 0.0) { uv_zoom.x /= q_vars.sx; }\n\
+                 if (q_vars.sy != 0.0) { uv_zoom.y /= q_vars.sy; }\n\
+                 if (q_vars.warp > 0.0) {\n\
+                     uv_zoom.x += sin(uv.x * 30.0 + uv.y * 25.0) * 0.002 * q_vars.warp;\n\
+                     uv_zoom.y += cos(uv.x * 25.0 + uv.y * 30.0) * 0.002 * q_vars.warp;\n\
+                 }\n\
+                 uv = uv_zoom + vec2(q_vars.cx, q_vars.cy) - vec2(q_vars.dx, -q_vars.dy);\n\
+             }\n\
+             vec3 ret = vec3(0.0);\n\
+             float aspectx = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.y / resolution.x) : 1.0;\n\
+             float aspecty = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.x / resolution.y) : 1.0;\n\
+             float rad = length((uv_orig - vec2(0.5)) * vec2(aspectx, aspecty));\n\
+             float ang = atan((uv_orig.y - 0.5) * aspecty, (uv_orig.x - 0.5) * aspectx);\n".to_string()
+        } else {
+            "vec2 uv = uv_in;\n\
+             vec2 uv_orig = uv_orig_in;\n\
+             vec3 ret = vec3(0.0);\n\
+             float aspectx = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.y / resolution.x) : 1.0;\n\
+             float aspecty = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.x / resolution.y) : 1.0;\n\
+             float rad = length((uv - vec2(0.5)) * vec2(aspectx, aspecty));\n\
+             float ang = atan((uv.y - 0.5) * aspecty, (uv.x - 0.5) * aspectx);\n".to_string()
+        };
         let mut global_funcs = String::new();
         let mut global_vars = String::new();
         if !decls.is_empty() {
@@ -1184,8 +1210,9 @@ pub fn translate_milkdrop_hlsl_to_glsl(
             }
         }
 
+        let mut local_initializers_str = local_initializers;
         if !global_vars.is_empty() {
-            local_initializers = format!("{}\n{}", local_initializers, global_vars);
+            local_initializers_str = format!("{}\n{}", local_initializers_str, global_vars);
         }
 
         if let Some(last_brace_pos) = body.rfind('}') {
@@ -1195,9 +1222,9 @@ pub fn translate_milkdrop_hlsl_to_glsl(
 
         let main_func = if let Some(brace_pos) = body.find('{') {
             let (before_brace, after_brace) = body.split_at(brace_pos + 1);
-            format!("void main() {}{}\n{}", before_brace, local_initializers, after_brace)
+            format!("void main() {}{}\n{}", before_brace, local_initializers_str, after_brace)
         } else {
-            format!("void main() {{\n{}\n{}", local_initializers, body)
+            format!("void main() {{\n{}\n{}", local_initializers_str, body)
         };
 
         if !global_funcs.is_empty() {
@@ -1853,6 +1880,53 @@ let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
             let nonfinite: Vec<(usize, f32)> = q.iter().enumerate().filter(|(_,v)| !v.is_finite()).map(|(i,v)|(i,*v)).collect();
             println!("t={} NaN/inf in q: {:?}", t, nonfinite);
         }
+    }
+
+    #[test]
+    fn probe_0002_shapes_movement() {
+        let dir = md_presets_dir();
+        if !dir.join("MilkDrop2077.0002.milk").exists() {
+            return;
+        }
+        let preset = md_load_preset("MilkDrop2077.0002.milk");
+        let mut engine = md_build_engine(&preset);
+
+        let mut feats_beat = md_audio_features();
+        feats_beat.bass_rel = 1.5; // High bass to trigger above(bass, 1)
+
+        let mut feats_normal = md_audio_features();
+        feats_normal.bass_rel = 0.5;
+
+        let mut positions = Vec::new();
+
+        // Run multiple frames to simulate movement
+        for frame in 0..10 {
+            let feats = if frame % 2 == 0 { &feats_beat } else { &feats_normal };
+            engine.run_per_frame(feats, frame as f32 * 0.016, 0.016, (800, 600));
+
+            let mut verts = Vec::new();
+            let mut draws = Vec::new();
+            engine.evaluate_custom_geometry(feats, &mut verts, &mut draws);
+
+            // Shape 0 should be generated. Let's record the position of the first vertex.
+            if !verts.is_empty() {
+                positions.push(verts[0].position);
+            }
+        }
+
+        // Verify that we recorded positions
+        assert!(!positions.is_empty(), "No shape vertices generated!");
+
+        // Verify that the position changes across frames (i.e. not frozen in the corner)
+        let first_pos = positions[0];
+        let mut moved = false;
+        for pos in &positions[1..] {
+            if (pos[0] - first_pos[0]).abs() > 1e-6 || (pos[1] - first_pos[1]).abs() > 1e-6 {
+                moved = true;
+                break;
+            }
+        }
+        assert!(moved, "Shape position did not change across frames! Frozen in corner? {:?}", positions);
     }
 
     #[test]

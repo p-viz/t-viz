@@ -1089,4 +1089,102 @@ mod tests {
         engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
         assert_eq!(engine.get_q_values()[0], 42.0);
     }
+
+    #[test]
+    fn test_shape_wave_t_vars_propagation_across_frames() {
+        let per_frame = vec![
+            "t1 = time;".to_string(),
+            "t2 = bass;".to_string(),
+            "q1 = time * 2.0;".to_string(),
+            "q2 = bass * 3.0;".to_string(),
+        ];
+        let custom_shape_per_frame = [
+            vec![
+                "x = t1;".to_string(),
+                "y = t2;".to_string(),
+                "r = q1;".to_string(),
+                "g = q2;".to_string(),
+            ],
+            vec![],
+            vec![],
+            vec![],
+        ];
+        let custom_wave_per_frame = [
+            vec![
+                "r = t1;".to_string(),
+                "g = t2;".to_string(),
+                "b = q1;".to_string(),
+                "a = q2;".to_string(),
+            ],
+            vec![],
+            vec![],
+            vec![],
+        ];
+
+        let mut initial = HashMap::new();
+        initial.insert("shapecode_0_enabled".to_string(), 1.0);
+        initial.insert("wavecode_0_enabled".to_string(), 1.0);
+
+        let mut engine = MathEngine::new(
+            &[],
+            &per_frame,
+            &[],
+            &empty_vecs(),
+            &custom_wave_per_frame,
+            &empty_vecs(),
+            &empty_vecs(),
+            &custom_shape_per_frame,
+            initial,
+        );
+
+        // Frame 1: time = 1.0, bass = 1.5
+        let mut features = crate::fft::features::AudioFeatures::default();
+        features.bass_rel = 1.5;
+
+        engine.run_per_frame(&features, 1.0, 0.016, (800, 600));
+
+        let mut vertices = Vec::new();
+        let mut draw_calls = Vec::new();
+        engine.evaluate_custom_geometry(&features, &mut vertices, &mut draw_calls);
+
+        // Assert shape variables in state
+        let shape0_vars = &engine.custom_shape_states[0][0];
+        assert_eq!(shape0_vars.get("x").unwrap().as_float().unwrap(), 1.0);
+        assert_eq!(shape0_vars.get("y").unwrap().as_float().unwrap(), 1.5);
+        assert_eq!(shape0_vars.get("r").unwrap().as_float().unwrap(), 2.0);
+        assert_eq!(shape0_vars.get("g").unwrap().as_float().unwrap(), 4.5);
+
+        // Assert wave variables in t_vars and state
+        assert_eq!(engine.custom_wave_t_vars[0][0], 1.0); // t1
+        assert_eq!(engine.custom_wave_t_vars[0][1], 1.5); // t2
+        let wave0_vars = &engine.custom_wave_states[0];
+        assert_eq!(wave0_vars.get("r").unwrap().as_float().unwrap(), 1.0);
+        assert_eq!(wave0_vars.get("g").unwrap().as_float().unwrap(), 1.5);
+        assert_eq!(wave0_vars.get("b").unwrap().as_float().unwrap(), 2.0);
+        assert_eq!(wave0_vars.get("a").unwrap().as_float().unwrap(), 4.5);
+
+        // Frame 2: time = 2.0, bass = 0.5
+        features.bass_rel = 0.5;
+        engine.run_per_frame(&features, 2.0, 0.016, (800, 600));
+
+        vertices.clear();
+        draw_calls.clear();
+        engine.evaluate_custom_geometry(&features, &mut vertices, &mut draw_calls);
+
+        // Assert shape variables update correctly on frame 2 (not frozen/shadowed)
+        let shape0_vars_f2 = &engine.custom_shape_states[0][0];
+        assert_eq!(shape0_vars_f2.get("x").unwrap().as_float().unwrap(), 2.0);
+        assert_eq!(shape0_vars_f2.get("y").unwrap().as_float().unwrap(), 0.5);
+        assert_eq!(shape0_vars_f2.get("r").unwrap().as_float().unwrap(), 4.0);
+        assert_eq!(shape0_vars_f2.get("g").unwrap().as_float().unwrap(), 1.5);
+
+        // Assert wave variables update correctly on frame 2 (not frozen/shadowed)
+        assert_eq!(engine.custom_wave_t_vars[0][0], 2.0); // t1
+        assert_eq!(engine.custom_wave_t_vars[0][1], 0.5); // t2
+        let wave0_vars_f2 = &engine.custom_wave_states[0];
+        assert_eq!(wave0_vars_f2.get("r").unwrap().as_float().unwrap(), 2.0);
+        assert_eq!(wave0_vars_f2.get("g").unwrap().as_float().unwrap(), 0.5);
+        assert_eq!(wave0_vars_f2.get("b").unwrap().as_float().unwrap(), 4.0);
+        assert_eq!(wave0_vars_f2.get("a").unwrap().as_float().unwrap(), 1.5);
+    }
 }

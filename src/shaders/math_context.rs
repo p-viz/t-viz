@@ -214,8 +214,54 @@ pub fn eval_node_with_loop<C: ContextWithMutableVariables>(
                             Value::Boolean(b) => Value::Float(if b { 1.0 } else { 0.0 }),
                             other => other,
                         };
+                        let val = match val {
+                            Value::Float(f) if !f.is_finite() => Value::Float(0.0),
+                            other => other,
+                        };
                         context.set_value(identifier.clone(), val.clone())?;
                         Ok(val)
+                    } else {
+                        node.eval_with_context_mut(context)
+                    }
+                } else {
+                    node.eval_with_context_mut(context)
+                }
+            }
+            Operator::Div => {
+                let children = node.children();
+                if children.len() == 2 {
+                    let lhs = eval_node_with_loop(&children[0], context)?;
+                    let rhs = eval_node_with_loop(&children[1], context)?;
+                    if let (Ok(l_val), Ok(r_val)) = (val_to_f64(&lhs), val_to_f64(&rhs)) {
+                        if r_val.abs() < 1e-15 || !r_val.is_finite() {
+                            Ok(Value::Float(0.0))
+                        } else {
+                            let res = l_val / r_val;
+                            if res.is_finite() {
+                                Ok(Value::Float(res))
+                            } else {
+                                Ok(Value::Float(0.0))
+                            }
+                        }
+                    } else {
+                        node.eval_with_context_mut(context)
+                    }
+                } else {
+                    node.eval_with_context_mut(context)
+                }
+            }
+            Operator::Mod => {
+                let children = node.children();
+                if children.len() == 2 {
+                    let lhs = eval_node_with_loop(&children[0], context)?;
+                    let rhs = eval_node_with_loop(&children[1], context)?;
+                    if let (Ok(l_val), Ok(r_val)) = (val_to_f64(&lhs), val_to_f64(&rhs)) {
+                        let r_int = r_val.round() as i64;
+                        if r_int == 0 {
+                            Ok(Value::Float(0.0))
+                        } else {
+                            Ok(Value::Float((l_val.round() as i64 % r_int) as f64))
+                        }
                     } else {
                         node.eval_with_context_mut(context)
                     }
@@ -284,7 +330,12 @@ where
             )));
         }
         let val = val_to_f64(&args[0])?;
-        Ok(Value::Float(f(val)))
+        let res = f(val);
+        if res.is_finite() {
+            Ok(Value::Float(res))
+        } else {
+            Ok(Value::Float(0.0))
+        }
     });
     let _ = context.set_function(name.into(), func);
 }
@@ -303,7 +354,12 @@ where
         }
         let a = val_to_f64(&args[0])?;
         let b = val_to_f64(&args[1])?;
-        Ok(Value::Float(f(a, b)))
+        let res = f(a, b);
+        if res.is_finite() {
+            Ok(Value::Float(res))
+        } else {
+            Ok(Value::Float(0.0))
+        }
     });
     let _ = context.set_function(name.into(), func);
 }
@@ -645,6 +701,37 @@ mod tests {
         let b = ctx.get_value("b").and_then(|v| val_to_f64(v).ok());
         assert_eq!(a, Some(1.0), "true branch should be evaluated");
         assert_eq!(b, None, "false branch should not be evaluated");
+    }
+
+    #[test]
+    fn test_math_safety_nan_infinity() {
+        let mut ctx = create_math_context();
+
+        // Division by zero
+        let res1 = eval_node_with_loop(&build_operator_tree("1.0 / 0.0").unwrap(), &mut ctx).unwrap();
+        assert_eq!(val_to_f64(&res1).unwrap(), 0.0);
+
+        let res2 = eval_node_with_loop(&build_operator_tree("0.0 / 0.0").unwrap(), &mut ctx).unwrap();
+        assert_eq!(val_to_f64(&res2).unwrap(), 0.0);
+
+        // Modulo by zero
+        let res3 = eval_node_with_loop(&build_operator_tree("5.0 % 0.0").unwrap(), &mut ctx).unwrap();
+        assert_eq!(val_to_f64(&res3).unwrap(), 0.0);
+
+        // Invalid function inputs (asin(2.0), sqrt(-1.0))
+        let res4 = eval_node_with_loop(&build_operator_tree("asin(2.0)").unwrap(), &mut ctx).unwrap();
+        assert_eq!(val_to_f64(&res4).unwrap(), 0.0);
+
+        let res5 = eval_node_with_loop(&build_operator_tree("sqrt(-1.0)").unwrap(), &mut ctx).unwrap();
+        assert_eq!(val_to_f64(&res5).unwrap(), 0.0);
+
+        let res6 = eval_node_with_loop(&build_operator_tree("tan(1.0 / 0.0)").unwrap(), &mut ctx).unwrap();
+        assert_eq!(val_to_f64(&res6).unwrap(), 0.0);
+
+        // Assignment of non-finite float
+        let _ = eval_node_with_loop(&build_operator_tree("a = 1.0 / 0.0").unwrap(), &mut ctx).unwrap();
+        let a = ctx.get_value("a").and_then(|v| val_to_f64(v).ok()).unwrap();
+        assert_eq!(a, 0.0);
     }
 }
 

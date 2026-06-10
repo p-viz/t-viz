@@ -44,6 +44,31 @@ pub fn evaluate_waves(
         let sep = get_context_f64(context, &format!("wavecode_{}_sep", w_idx), 1.0) as usize;
 
         let mut wave_frame_vars = custom_wave_states[w_idx].clone();
+        
+        // Clear standard read-only inputs so they don't shadow updates from parent context
+        for q_idx in 1..=32 {
+            wave_frame_vars.remove(&format!("q{}", q_idx));
+        }
+        wave_frame_vars.remove("time");
+        wave_frame_vars.remove("fps");
+        wave_frame_vars.remove("frame");
+        wave_frame_vars.remove("bass");
+        wave_frame_vars.remove("mid");
+        wave_frame_vars.remove("treble");
+        wave_frame_vars.remove("treb");
+        wave_frame_vars.remove("bass_att");
+        wave_frame_vars.remove("mid_att");
+        wave_frame_vars.remove("treble_att");
+        wave_frame_vars.remove("treb_att");
+        wave_frame_vars.remove("aspectx");
+        wave_frame_vars.remove("aspecty");
+        wave_frame_vars.remove("pixelsx");
+        wave_frame_vars.remove("pixelsy");
+        wave_frame_vars.remove("resolution_w");
+        wave_frame_vars.remove("resolution_h");
+        wave_frame_vars.remove("meshx");
+        wave_frame_vars.remove("meshy");
+
         wave_frame_vars.insert("r".to_string(), Value::Float(w_r));
         wave_frame_vars.insert("g".to_string(), Value::Float(w_g));
         wave_frame_vars.insert("b".to_string(), Value::Float(w_b));
@@ -52,9 +77,8 @@ pub fn evaluate_waves(
         wave_frame_vars.insert("y".to_string(), Value::Float(w_y));
         for i in 1..=8 {
             let t_name = format!("t{}", i);
-            if !wave_frame_vars.contains_key(&t_name) {
-                wave_frame_vars.insert(t_name, Value::Float(custom_wave_t_vars[w_idx][i - 1]));
-            }
+            let val = get_context_f64(context, &t_name, 0.0);
+            wave_frame_vars.insert(t_name, Value::Float(val));
         }
 
         {

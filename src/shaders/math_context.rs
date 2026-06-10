@@ -13,7 +13,7 @@ use std::collections::HashMap;
 /// for beat-detection chains, plus a preset-zeroing loop of 200000. If a
 /// preset exceeds the cap, the walker caps to MAX_LOOP_ITERATIONS and emits
 /// a `tracing::warn!` so the regression is visible in logs.
-pub const MAX_LOOP_ITERATIONS: usize = 1000;
+pub const MAX_LOOP_ITERATIONS: usize = 500000;
 
 /// Evaluate a single AST `Node` against a mutable context, with explicit
 /// handling of `loop(count, body)` and `while(cond, body)`.
@@ -525,19 +525,19 @@ mod tests {
 
     #[test]
     fn test_loop_cap_exceeded_falls_back_to_single_iteration() {
-        // loop(10000, counter = counter + 1) exceeds the 1000-iteration cap.
-        // The walker should cap to 1000 iterations instead of single fallback.
-        // Initial counter = 0, so after cap counter = 1000.
+        // loop(600000, counter = counter + 1) exceeds the 500000-iteration cap.
+        // The walker should cap to 500000 iterations instead of single fallback.
+        // Initial counter = 0, so after cap counter = 500000.
         let mut ctx = HashMapContext::new();
         let _ = run_walker_stmts(
-            &["counter = 0", "loop(10000, counter = counter + 1)"],
+            &["counter = 0", "loop(600000, counter = counter + 1)"],
             &mut ctx,
         )
         .unwrap();
         let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
         assert_eq!(
-            counter, 1000.0,
-            "loop(10000, ...) should cap to 1000 iterations; expected counter=1000, got {}",
+            counter, 500000.0,
+            "loop(600000, ...) should cap to 500000 iterations; expected counter=500000, got {}",
             counter
         );
     }

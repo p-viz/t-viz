@@ -13,7 +13,7 @@ pub const MILKDROP_DEFAULTS: &[(&str, f64)] = &[
     ("mv_r", 1.0), ("mv_g", 1.0), ("mv_b", 1.0), ("mv_a", 0.0),
     ("mv_x", 12.0), ("mv_y", 9.0), ("mv_l", 0.9), ("mv_dx", 0.0), ("mv_dy", 0.0),
     ("fdecay", 0.98), ("fgammaadj", 2.0),
-    ("fvideoechozoom", 2.0), ("fvideoechoalpha", 0.5), ("nvideoorientation", 2.0),
+    ("fvideoechozoom", 1.0), ("fvideoechoalpha", 0.5), ("nvideoorientation", 2.0),
     ("nvideoechoorientation", 2.0),
     ("darkencenter", 0.0), ("bwrap", 1.0), ("binvert", 0.0),
     ("bbrighten", 0.0), ("bdarken", 0.0), ("bsolarize", 0.0),

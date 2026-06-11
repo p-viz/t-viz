@@ -298,7 +298,11 @@ pub fn render_info_bar(
                 }
             }
         } else if let Some(fmt) = format_info {
-            let codec = guess_codec(filename);
+            let codec = if fmt.codec_name == "Audio" {
+                guess_codec(filename)
+            } else {
+                &fmt.codec_name
+            };
             let channels_str = format_channels(fmt.channels);
             let meta = format!(
                 " {}  |  {} Hz  |  {} ",

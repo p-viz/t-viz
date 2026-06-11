@@ -2,6 +2,7 @@ use std::fs::File;
 use std::path::Path;
 
 use symphonia::core::codecs::audio::{AudioDecoderOptions, AudioDecoder};
+use symphonia::core::codecs::audio::well_known::*;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::formats::probe::Hint;
@@ -39,6 +40,7 @@ pub struct AudioFormat {
     pub sample_rate: u32,
     pub channels: u16,
     pub total_samples: u64,
+    pub codec_name: String,
 }
 
 /// Metadata extracted from ID3/Vorbis/RIFF tags during audio probe.
@@ -141,8 +143,8 @@ impl AudioLoader {
             .map(|c| c.count() as u16)
             .unwrap_or(2);
 
-        // Calculate total samples from duration and time_base
-        let total_samples = if let (Some(time_base), Some(duration_frames)) =
+        // Calculate total samples from duration/num_frames and time_base
+        let mut total_samples = if let (Some(time_base), Some(duration_frames)) =
             (track.time_base, track.num_frames)
         {
             time_base
@@ -150,14 +152,53 @@ impl AudioLoader {
                 .map(|time| (time.as_secs_f64() * sample_rate as f64) as u64)
                 .unwrap_or(0)
         } else {
-            // Fall back to num_frames if available
-            track.num_frames.unwrap_or(0)
+            0
+        };
+
+        // Fallback to track.duration if total_samples is 0 (useful for formats like M4A/AAC in Symphonia 0.6)
+        if total_samples == 0 {
+            if let (Some(time_base), Some(duration)) = (track.time_base, track.duration) {
+                total_samples = time_base
+                    .calc_time(symphonia::core::units::Timestamp::from(duration.get() as i64))
+                    .map(|time| (time.as_secs_f64() * sample_rate as f64) as u64)
+                    .unwrap_or(0);
+            }
+        }
+
+        // Fall back to num_frames if total_samples is still 0
+        if total_samples == 0 {
+            total_samples = track.num_frames.unwrap_or(0);
+        }
+
+        // Extract codec name from track codec params
+        let codec_name = if let Some(audio_params) = track.codec_params.as_ref().and_then(|cp| cp.audio()) {
+            match audio_params.codec {
+                CODEC_ID_MP3 => "MP3".to_string(),
+                CODEC_ID_FLAC => "FLAC".to_string(),
+                CODEC_ID_AAC => "AAC".to_string(),
+                CODEC_ID_ALAC => "ALAC".to_string(),
+                CODEC_ID_VORBIS => "Vorbis".to_string(),
+                CODEC_ID_OPUS => "Opus".to_string(),
+                id if id == CODEC_ID_PCM_S16LE
+                    || id == CODEC_ID_PCM_S16BE
+                    || id == CODEC_ID_PCM_S24LE
+                    || id == CODEC_ID_PCM_S24BE
+                    || id == CODEC_ID_PCM_S32LE
+                    || id == CODEC_ID_PCM_S32BE
+                    || id == CODEC_ID_PCM_F32LE
+                    || id == CODEC_ID_PCM_F32BE
+                    || id == CODEC_ID_PCM_U8 => "PCM".to_string(),
+                _ => "Audio".to_string(),
+            }
+        } else {
+            "Audio".to_string()
         };
 
         let audio_format = AudioFormat {
             sample_rate,
             channels,
             total_samples,
+            codec_name,
         };
 
         // 5. Create decoder

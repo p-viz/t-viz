@@ -310,6 +310,11 @@ impl GpuRenderer {
 
     pub fn activate_effect(&mut self, index: usize) {
         if let Some(ref mut registry) = *self.effects.lock().unwrap_or_else(|e| e.into_inner()) {
+            // Clear global megabuf so the new MilkDrop preset doesn't see stale data from previous presets.
+            crate::shaders::milkdrop_rewriter::get_gmegabuf()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
             registry.activate(index);
         }
     }

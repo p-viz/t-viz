@@ -162,14 +162,9 @@ impl VisualEffect for IsfEffect {
                     }
                 }
 
-                for (other_pass_idx, other_pass) in self.isf_metadata.passes.iter().enumerate() {
+                for (_other_pass_idx, other_pass) in self.isf_metadata.passes.iter().enumerate() {
                     if let Some(ref target) = other_pass.target {
-                        let node_input = if other_pass_idx >= pass_idx {
-                            NodeInput::Feedback(target.clone())
-                        } else {
-                            NodeInput::Texture(target.clone())
-                        };
-                        node_inputs.push(node_input);
+                        node_inputs.push(NodeInput::Feedback(target.clone()));
                     }
                 }
 

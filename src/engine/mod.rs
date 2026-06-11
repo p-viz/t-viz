@@ -1,4 +1,5 @@
 pub mod app;
+pub mod frame;
 pub mod state;
 
 pub use app::VisualizerApp;

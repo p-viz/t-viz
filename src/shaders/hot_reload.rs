@@ -182,6 +182,15 @@ impl HotReloadHandler {
             shader_source.format.clone()
         };
 
+        // Signal that effects changed (EngineState lock first, matching main loop ordering)
+        self.signal_effects_changed();
+
+        if let Some(ref diag) = diagnostic {
+            self.set_error_state(&shader_source.name, &diag.human_readable());
+        } else {
+            self.clear_error_state();
+        }
+
         // Update the registry and cache
         if let Ok(mut guard) = self.effects.lock() {
             if let Some(registry) = guard.as_mut() {
@@ -220,13 +229,6 @@ impl HotReloadHandler {
                         registry.cache.remove(pos);
                     }
                 }
-
-                if let Some(ref diag) = diagnostic {
-                    self.set_error_state(&shader_source.name, &diag.human_readable());
-                } else {
-                    self.clear_error_state();
-                }
-                self.signal_effects_changed();
             }
         }
     }
@@ -284,13 +286,14 @@ impl HotReloadHandler {
             .unwrap_or("unknown")
             .to_string();
 
+        self.clear_error_state();
+        self.signal_effects_changed();
+
         if let Ok(mut guard) = self.effects.lock() {
             if let Some(registry) = guard.as_mut() {
                 match registry.remove_effect(&name) {
                     Ok(idx) => {
                         tracing::info!("Hot-reload removed effect: {} (index {})", name, idx);
-                        self.clear_error_state();
-                        self.signal_effects_changed();
                     }
                     Err(e) => {
                         tracing::warn!("Hot-reload remove failed for {}: {}", name, e);

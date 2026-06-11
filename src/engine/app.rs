@@ -1149,8 +1149,14 @@ impl VisualizerApp {
             let dt = delta.as_secs_f32();
             if self.state.is_visualizing() {
                 if let Some(features) = self.process_audio_frame(dt) {
-                    self.render_frame(&features, dt);
-                    self.downsample_and_output(&features, hot_reload_error);
+                    // Per-frame panic guard — GPU render + transport output only
+                    let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                        self.render_frame(&features, dt);
+                        self.downsample_and_output(&features, hot_reload_error);
+                    }));
+                    if let Err(panic_err) = frame_result {
+                        tracing::error!("Frame processing panicked: {:?}", panic_err);
+                    }
                 }
             }
 
@@ -1163,13 +1169,7 @@ impl VisualizerApp {
     }
 
     pub fn run(&mut self) {
-        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            self.run_loop();
-        }));
-
-        if let Err(err) = result {
-            eprintln!("Application panicked: {:?}", err);
-        }
+        self.run_loop();
     }
 }
 

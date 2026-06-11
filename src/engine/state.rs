@@ -10,15 +10,12 @@ use crate::audio::AudioFormat;
 /// - Loading → Playing: file loaded, play initiated
 /// - Playing → Paused: pause requested
 /// - Paused → Playing: resume requested
-/// - Playing → Seeking: seek initiated
-/// - Seeking → Playing: seek complete
 /// - Any → Quitting: quit requested
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AppState {
     Loading,
     Playing,
     Paused,
-    Seeking,
     Quitting,
 }
 

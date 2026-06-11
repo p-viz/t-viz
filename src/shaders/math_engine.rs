@@ -293,6 +293,8 @@ impl MathEngine {
             custom_shape_init_states,
         ) = Self::build_asts(&eqs, &initial_params);
 
+        get_gmegabuf().lock().unwrap_or_else(|e| e.into_inner()).clear();
+
         let custom_shape_states = vec![Vec::new(); 4];
 
         Self {

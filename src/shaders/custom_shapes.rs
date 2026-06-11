@@ -6,6 +6,16 @@ use crate::shaders::math_context::{eval_node_with_fallback, get_context_f64, get
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::vertex_types::{DynamicDrawCall, GeometryVertex};
 
+const T_VAR_NAMES: [&str; 8] = ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"];
+
+fn upsert(map: &mut HashMap<String, Value>, key: &str, val: Value) {
+    if let Some(existing) = map.get_mut(key) {
+        *existing = val;
+    } else {
+        map.insert(key.to_string(), val);
+    }
+}
+
 pub fn evaluate_shapes(
     context: &HashMapContext,
     shape_per_frame_ast: &[Vec<Node>; 4],
@@ -60,56 +70,46 @@ pub fn evaluate_shapes(
             let mut local_vars = shape_states[s_idx][inst].clone();
             
             // Clear standard read-only inputs so they don't shadow updates from parent context
-            for q_idx in 1..=32 {
-                local_vars.remove(&format!("q{}", q_idx));
-            }
-            local_vars.remove("time");
-            local_vars.remove("fps");
-            local_vars.remove("frame");
-            local_vars.remove("bass");
-            local_vars.remove("mid");
-            local_vars.remove("treble");
-            local_vars.remove("treb");
-            local_vars.remove("bass_att");
-            local_vars.remove("mid_att");
-            local_vars.remove("treble_att");
-            local_vars.remove("treb_att");
-            local_vars.remove("aspectx");
-            local_vars.remove("aspecty");
-            local_vars.remove("pixelsx");
-            local_vars.remove("pixelsy");
-            local_vars.remove("resolution_w");
-            local_vars.remove("resolution_h");
-            local_vars.remove("meshx");
-            local_vars.remove("meshy");
+            local_vars.retain(|k, _| {
+                if k.len() > 1 && k.as_bytes()[0] == b'q' {
+                    if let Ok(n) = k[1..].parse::<u32>() {
+                        return n < 1 || n > 32;
+                    }
+                }
+                !matches!(k.as_str(),
+                    "time" | "fps" | "frame" | "bass" | "mid" | "treble" | "treb"
+                    | "bass_att" | "mid_att" | "treble_att" | "treb_att"
+                    | "aspectx" | "aspecty" | "pixelsx" | "pixelsy"
+                    | "resolution_w" | "resolution_h" | "meshx" | "meshy"
+                )
+            });
 
-            local_vars.insert("instance".to_string(), Value::Float(inst as f64));
-            local_vars.insert("num_inst".to_string(), Value::Float(num_inst as f64));
-            local_vars.insert("x".to_string(), Value::Float(s_x));
-            local_vars.insert("y".to_string(), Value::Float(s_y));
-            local_vars.insert("rad".to_string(), Value::Float(s_rad));
-            local_vars.insert("ang".to_string(), Value::Float(s_ang));
-            local_vars.insert("r".to_string(), Value::Float(s_r));
-            local_vars.insert("g".to_string(), Value::Float(s_g));
-            local_vars.insert("b".to_string(), Value::Float(s_b));
-            local_vars.insert("a".to_string(), Value::Float(s_a));
-            local_vars.insert("r2".to_string(), Value::Float(s_r2));
-            local_vars.insert("g2".to_string(), Value::Float(s_g2));
-            local_vars.insert("b2".to_string(), Value::Float(s_b2));
-            local_vars.insert("a2".to_string(), Value::Float(s_a2));
-            local_vars.insert("border_r".to_string(), Value::Float(s_border_r));
-            local_vars.insert("border_g".to_string(), Value::Float(s_border_g));
-            local_vars.insert("border_b".to_string(), Value::Float(s_border_b));
-            local_vars.insert("border_a".to_string(), Value::Float(s_border_a));
-            local_vars.insert("sides".to_string(), Value::Float(sides as f64));
-            local_vars.insert("textured".to_string(), Value::Float(if s_textured { 1.0 } else { 0.0 }));
-            local_vars.insert("tex_ang".to_string(), Value::Float(s_tex_ang));
-            local_vars.insert("tex_zoom".to_string(), Value::Float(s_tex_zoom));
+            upsert(&mut local_vars, "instance", Value::Float(inst as f64));
+            upsert(&mut local_vars, "num_inst", Value::Float(num_inst as f64));
+            upsert(&mut local_vars, "x", Value::Float(s_x));
+            upsert(&mut local_vars, "y", Value::Float(s_y));
+            upsert(&mut local_vars, "rad", Value::Float(s_rad));
+            upsert(&mut local_vars, "ang", Value::Float(s_ang));
+            upsert(&mut local_vars, "r", Value::Float(s_r));
+            upsert(&mut local_vars, "g", Value::Float(s_g));
+            upsert(&mut local_vars, "b", Value::Float(s_b));
+            upsert(&mut local_vars, "a", Value::Float(s_a));
+            upsert(&mut local_vars, "r2", Value::Float(s_r2));
+            upsert(&mut local_vars, "g2", Value::Float(s_g2));
+            upsert(&mut local_vars, "b2", Value::Float(s_b2));
+            upsert(&mut local_vars, "a2", Value::Float(s_a2));
+            upsert(&mut local_vars, "border_r", Value::Float(s_border_r));
+            upsert(&mut local_vars, "border_g", Value::Float(s_border_g));
+            upsert(&mut local_vars, "border_b", Value::Float(s_border_b));
+            upsert(&mut local_vars, "border_a", Value::Float(s_border_a));
+            upsert(&mut local_vars, "sides", Value::Float(sides as f64));
+            upsert(&mut local_vars, "textured", Value::Float(if s_textured { 1.0 } else { 0.0 }));
+            upsert(&mut local_vars, "tex_ang", Value::Float(s_tex_ang));
+            upsert(&mut local_vars, "tex_zoom", Value::Float(s_tex_zoom));
 
-            for k in 1..=8 {
-                let t_name = format!("t{}", k);
-                let val = get_context_f64(context, &t_name, 0.0);
-                local_vars.insert(t_name, Value::Float(val));
+            for t_key in T_VAR_NAMES {
+                let val = get_context_f64(context, t_key, 0.0);
+                upsert(&mut local_vars, t_key, Value::Float(val));
             }
 
             {

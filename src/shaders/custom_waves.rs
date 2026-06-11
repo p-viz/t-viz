@@ -7,6 +7,16 @@ use crate::shaders::math_context::{eval_node_with_fallback, get_context_f64, get
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::vertex_types::{DynamicDrawCall, GeometryVertex};
 
+const T_VAR_NAMES: [&str; 8] = ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"];
+
+fn upsert(map: &mut HashMap<String, Value>, key: &str, val: Value) {
+    if let Some(existing) = map.get_mut(key) {
+        *existing = val;
+    } else {
+        map.insert(key.to_string(), val);
+    }
+}
+
 pub fn evaluate_waves(
     context: &HashMapContext,
     features: &AudioFeatures,
@@ -46,39 +56,29 @@ pub fn evaluate_waves(
         let mut wave_frame_vars = custom_wave_states[w_idx].clone();
         
         // Clear standard read-only inputs so they don't shadow updates from parent context
-        for q_idx in 1..=32 {
-            wave_frame_vars.remove(&format!("q{}", q_idx));
-        }
-        wave_frame_vars.remove("time");
-        wave_frame_vars.remove("fps");
-        wave_frame_vars.remove("frame");
-        wave_frame_vars.remove("bass");
-        wave_frame_vars.remove("mid");
-        wave_frame_vars.remove("treble");
-        wave_frame_vars.remove("treb");
-        wave_frame_vars.remove("bass_att");
-        wave_frame_vars.remove("mid_att");
-        wave_frame_vars.remove("treble_att");
-        wave_frame_vars.remove("treb_att");
-        wave_frame_vars.remove("aspectx");
-        wave_frame_vars.remove("aspecty");
-        wave_frame_vars.remove("pixelsx");
-        wave_frame_vars.remove("pixelsy");
-        wave_frame_vars.remove("resolution_w");
-        wave_frame_vars.remove("resolution_h");
-        wave_frame_vars.remove("meshx");
-        wave_frame_vars.remove("meshy");
+        wave_frame_vars.retain(|k, _| {
+            if k.len() > 1 && k.as_bytes()[0] == b'q' {
+                if let Ok(n) = k[1..].parse::<u32>() {
+                    return n < 1 || n > 32;
+                }
+            }
+            !matches!(k.as_str(),
+                "time" | "fps" | "frame" | "bass" | "mid" | "treble" | "treb"
+                | "bass_att" | "mid_att" | "treble_att" | "treb_att"
+                | "aspectx" | "aspecty" | "pixelsx" | "pixelsy"
+                | "resolution_w" | "resolution_h" | "meshx" | "meshy"
+            )
+        });
 
-        wave_frame_vars.insert("r".to_string(), Value::Float(w_r));
-        wave_frame_vars.insert("g".to_string(), Value::Float(w_g));
-        wave_frame_vars.insert("b".to_string(), Value::Float(w_b));
-        wave_frame_vars.insert("a".to_string(), Value::Float(w_a));
-        wave_frame_vars.insert("x".to_string(), Value::Float(w_x));
-        wave_frame_vars.insert("y".to_string(), Value::Float(w_y));
-        for i in 1..=8 {
-            let t_name = format!("t{}", i);
-            let val = get_context_f64(context, &t_name, 0.0);
-            wave_frame_vars.insert(t_name, Value::Float(val));
+        upsert(&mut wave_frame_vars, "r", Value::Float(w_r));
+        upsert(&mut wave_frame_vars, "g", Value::Float(w_g));
+        upsert(&mut wave_frame_vars, "b", Value::Float(w_b));
+        upsert(&mut wave_frame_vars, "a", Value::Float(w_a));
+        upsert(&mut wave_frame_vars, "x", Value::Float(w_x));
+        upsert(&mut wave_frame_vars, "y", Value::Float(w_y));
+        for t_key in T_VAR_NAMES {
+            let val = get_context_f64(context, t_key, 0.0);
+            upsert(&mut wave_frame_vars, t_key, Value::Float(val));
         }
 
         {
@@ -101,7 +101,7 @@ pub fn evaluate_waves(
         let f_b = get_map_f64(&wave_frame_vars, "b", w_b);
         let f_a = get_map_f64(&wave_frame_vars, "a", w_a);
         for i in 1..=8 {
-            custom_wave_t_vars[w_idx][i - 1] = get_map_f64(&wave_frame_vars, &format!("t{}", i), 0.0);
+            custom_wave_t_vars[w_idx][i - 1] = get_map_f64(&wave_frame_vars, T_VAR_NAMES[i - 1], 0.0);
         }
 
         let samples_val = get_map_f64(&wave_frame_vars, "samples", samples as f64);
@@ -193,16 +193,15 @@ pub fn evaluate_waves(
         }
 
         let mut point_vars = wave_frame_vars.clone();
-        point_vars.insert("r".to_string(), Value::Float(f_r));
-        point_vars.insert("g".to_string(), Value::Float(f_g));
-        point_vars.insert("b".to_string(), Value::Float(f_b));
-        point_vars.insert("a".to_string(), Value::Float(f_a));
-        point_vars.insert("x".to_string(), Value::Float(w_x));
-        point_vars.insert("y".to_string(), Value::Float(w_y));
-        for k in 1..=8 {
-            let t_name = format!("t{}", k);
-            if !point_vars.contains_key(&t_name) {
-                point_vars.insert(t_name, Value::Float(custom_wave_t_vars[w_idx][k - 1]));
+        upsert(&mut point_vars, "r", Value::Float(f_r));
+        upsert(&mut point_vars, "g", Value::Float(f_g));
+        upsert(&mut point_vars, "b", Value::Float(f_b));
+        upsert(&mut point_vars, "a", Value::Float(f_a));
+        upsert(&mut point_vars, "x", Value::Float(w_x));
+        upsert(&mut point_vars, "y", Value::Float(w_y));
+        for t_key in T_VAR_NAMES {
+            if !point_vars.contains_key(t_key) {
+                upsert(&mut point_vars, t_key, Value::Float(custom_wave_t_vars[w_idx][t_key[1..].parse::<usize>().unwrap() - 1]));
             }
         }
 
@@ -211,12 +210,12 @@ pub fn evaluate_waves(
         for i in 0..sample_count {
             let sample_val = i as f64 / (sample_count.max(2) - 1) as f64;
 
-            point_vars.insert("sample".to_string(), Value::Float(sample_val));
-            point_vars.insert("value1".to_string(), Value::Float(smoothed_val_l[i]));
-            point_vars.insert("value2".to_string(), Value::Float(smoothed_val_r[i]));
+            upsert(&mut point_vars, "sample", Value::Float(sample_val));
+            upsert(&mut point_vars, "value1", Value::Float(smoothed_val_l[i]));
+            upsert(&mut point_vars, "value2", Value::Float(smoothed_val_r[i]));
 
-            point_vars.insert("x".to_string(), Value::Float(0.5 + smoothed_val_l[i]));
-            point_vars.insert("y".to_string(), Value::Float(0.5 + smoothed_val_r[i]));
+            upsert(&mut point_vars, "x", Value::Float(0.5 + smoothed_val_l[i]));
+            upsert(&mut point_vars, "y", Value::Float(0.5 + smoothed_val_r[i]));
 
             {
                 let mut point_ctx = VertexContext {

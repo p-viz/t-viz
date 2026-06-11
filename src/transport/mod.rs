@@ -78,3 +78,42 @@ impl Transport {
         std::mem::swap(&mut self.grid, &mut self.previous_grid);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::style::Color;
+
+    #[test]
+    fn test_char_grid_creation() {
+        let grid = CharGrid::new(80, 24);
+        assert_eq!(grid.width(), 80);
+        assert_eq!(grid.height(), 24);
+    }
+
+    #[test]
+    fn test_char_grid_write_and_read() {
+        let mut grid = CharGrid::new(10, 10);
+        grid.set_cell(
+            5,
+            5,
+            CharCell {
+                character: 'X',
+                fg: Color::Red,
+                bg: Color::Black,
+            },
+        );
+        let cell = grid.get_mut(5, 5).unwrap();
+        assert_eq!(cell.character, 'X');
+        assert_eq!(cell.fg, Color::Red);
+    }
+
+    #[test]
+    fn test_char_grid_default_cells() {
+        let mut grid = CharGrid::new(10, 10);
+        let cell = grid.get_mut(5, 5).unwrap();
+        assert_eq!(cell.character, ' ');
+        assert_eq!(cell.fg, Color::White);
+        assert_eq!(cell.bg, Color::Black);
+    }
+}

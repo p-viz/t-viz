@@ -105,3 +105,28 @@ impl ShaderUniforms {
 }
 
 const _: () = assert!(std::mem::size_of::<ShaderUniforms>() % 16 == 0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytemuck::{Pod, Zeroable};
+
+    #[test]
+    fn test_shader_uniforms_default() {
+        let u = ShaderUniforms::default();
+        assert_eq!(u.resolution, [0.0; 2]);
+        assert_eq!(u.time, 0.0);
+        assert_eq!(u.bass, 0.0);
+    }
+
+    #[test]
+    fn test_shader_uniforms_bytemuck_traits() {
+        fn assert_pod_zeroable<T: Pod + Zeroable>() {}
+        assert_pod_zeroable::<ShaderUniforms>();
+    }
+
+    #[test]
+    fn test_shader_uniforms_std140_alignment() {
+        assert_eq!(std::mem::size_of::<ShaderUniforms>() % 16, 0);
+    }
+}

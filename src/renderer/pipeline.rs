@@ -165,3 +165,13 @@ pub fn create_linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
         ..Default::default()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pipeline_module_types_exist() {
+        // Placeholder — verify module compiles and types are reachable
+    }
+}

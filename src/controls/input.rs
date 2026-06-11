@@ -151,4 +151,51 @@ impl Default for KeyboardInput {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_key_event_types_exist() {
+        assert!(matches!(KeyEvent::Quit, KeyEvent::Quit));
+        assert!(matches!(KeyEvent::PlayPause, KeyEvent::PlayPause));
+        assert!(matches!(KeyEvent::Stop, KeyEvent::Stop));
+        assert!(matches!(KeyEvent::SeekForward, KeyEvent::SeekForward));
+        assert!(matches!(KeyEvent::SeekBackward, KeyEvent::SeekBackward));
+        assert!(matches!(KeyEvent::NextTrack, KeyEvent::NextTrack));
+        assert!(matches!(KeyEvent::PreviousTrack, KeyEvent::PreviousTrack));
+        assert!(matches!(KeyEvent::ToggleInfo, KeyEvent::ToggleInfo));
+        assert!(matches!(KeyEvent::ToggleShuffle, KeyEvent::ToggleShuffle));
+        assert!(matches!(KeyEvent::ToggleRepeat, KeyEvent::ToggleRepeat));
+        assert!(matches!(KeyEvent::PresetLock, KeyEvent::PresetLock));
+        assert!(matches!(KeyEvent::PresetShuffle, KeyEvent::PresetShuffle));
+        assert!(matches!(KeyEvent::PresetPrev, KeyEvent::PresetPrev));
+        assert!(matches!(KeyEvent::PresetNext, KeyEvent::PresetNext));
+    }
+
+    #[test]
+    fn test_map_key_play_pause() {
+        let input = KeyboardInput::new();
+        assert_eq!(
+            input.map_key(KeyCode::Char('p'), KeyModifiers::NONE),
+            Some(KeyEvent::PlayPause)
+        );
+    }
+
+    #[test]
+    fn test_map_key_quit() {
+        let input = KeyboardInput::new();
+        assert_eq!(
+            input.map_key(KeyCode::Char('q'), KeyModifiers::NONE),
+            Some(KeyEvent::Quit)
+        );
+    }
+
+    #[test]
+    fn test_map_key_unmapped() {
+        let input = KeyboardInput::new();
+        assert_eq!(input.map_key(KeyCode::Char('z'), KeyModifiers::NONE), None);
+    }
+}
+
 

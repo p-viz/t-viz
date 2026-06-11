@@ -98,12 +98,16 @@ impl VisualizerApp {
 
         // Load from --media flag, start loopback by default, or fall back to demo mode
         if let Some(ref path) = cli.media {
+            let path = std::fs::canonicalize(path).map_err(|e| {
+                format!("Failed to resolve path '{}': {}", path.display(), e)
+            })?;
+
             if !path.exists() {
                 return Err(format!("Specified path does not exist: {}", path.display()).into());
             }
 
             if path.is_dir() {
-                let files = scan_audio_files(path, true);
+                let files = scan_audio_files(&path, true);
                 if files.is_empty() {
                     return Err(format!("No supported audio files found in folder: {}", path.display()).into());
                 }
@@ -123,7 +127,7 @@ impl VisualizerApp {
                     .unwrap_or_default();
 
                 if ext == "m3u" || ext == "m3u8" {
-                    let files = parse_m3u(path);
+                    let files = parse_m3u(&path);
                     if files.is_empty() {
                         return Err(format!("No valid audio files found in playlist: {}", path.display()).into());
                     }

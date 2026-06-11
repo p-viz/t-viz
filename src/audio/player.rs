@@ -383,11 +383,9 @@ impl AudioPlayer {
                 let packet = {
                     let mut audio = loaded.lock().unwrap_or_else(|e| e.into_inner());
                     match audio.format_reader.next_packet() {
-                        Ok(pkt) => Some(pkt),
-                        Err(symphonia::core::errors::Error::IoError(ref e))
-                            if e.kind() == std::io::ErrorKind::UnexpectedEof =>
-                        {
-                            track_ended_flag.store(true, Ordering::Release);
+                        Ok(Some(pkt)) => Some(pkt),
+                        Ok(None) => {
+                            track_ended_flag.store(true, Ordering::SeqCst);
                             if let Ok(mut fb) = fft_buf.lock() {
                                 fb.clear();
                             }
@@ -710,7 +708,8 @@ impl AudioPlayer {
             }
 
             let seconds = target.position.as_secs_f64();
-            let time = symphonia::core::units::Time::new(seconds as u64, seconds.fract());
+            let time = symphonia::core::units::Time::try_from_secs_f64(seconds)
+                .unwrap_or_default();
             let track_id = audio.track_id; // Copy before mutable borrow
 
             let seek_result = audio.format_reader.seek(
@@ -735,11 +734,12 @@ impl AudioPlayer {
             let track = audio.format_reader.tracks().iter().find(|t| t.id == track_id).ok_or_else(|| {
                 SeekError::DecodeError("track not found".to_string())
             })?;
-            let time_base = track.codec_params.time_base.ok_or_else(|| {
+            let time_base = track.time_base.ok_or_else(|| {
                 SeekError::DecodeError("no time base found".to_string())
             })?;
-            let time = time_base.calc_time(seeked_to.actual_ts);
-            let actual_duration = Duration::from_secs(time.seconds) + Duration::from_secs_f64(time.frac);
+            let time = time_base.calc_time(seeked_to.actual_ts)
+                .ok_or_else(|| SeekError::DecodeError("time calculation overflow".to_string()))?;
+            let actual_duration = Duration::from_secs_f64(time.as_secs_f64());
 
             // Reset decoder after seek (Pitfall 4)
             audio.decoder.reset();

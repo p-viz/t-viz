@@ -52,6 +52,8 @@ pub struct VisualizerApp {
     state: EngineState,
     fft_processor: FFTProcessor,
     spectrum_copy: Vec<rustfft::num_complex::Complex<f32>>,
+    left_spectrum: Vec<rustfft::num_complex::Complex<f32>>,
+    right_spectrum: Vec<rustfft::num_complex::Complex<f32>>,
     current_sample_rate: f32,
     band_config: crate::fft::bands::BandConfig,
     beat_detector: BeatDetector,
@@ -171,6 +173,8 @@ impl VisualizerApp {
         // Initialize FFT processing components
         let fft_processor = FFTProcessor::new(FFT_SIZE);
         let spectrum_copy = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
+        let left_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
+        let right_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
         let current_sample_rate = engine.sample_rate() as f32;
         let band_config = bands::default_band_config(FFT_SIZE, current_sample_rate);
         let beat_detector = BeatDetector::new(0.3, 120);
@@ -345,7 +349,9 @@ impl VisualizerApp {
             engine,
             state,
             fft_processor,
-            spectrum_copy,
+spectrum_copy,
+            left_spectrum,
+            right_spectrum,
             current_sample_rate,
             band_config,
             beat_detector,
@@ -798,20 +804,18 @@ impl VisualizerApp {
             (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r)
         };
 
-        let mut left_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
         let left_spectrum_ref = self.fft_processor.process(&left_samples);
-        let copy_len_l = left_spectrum_ref.len().min(left_spectrum.len());
-        left_spectrum[..copy_len_l].copy_from_slice(&left_spectrum_ref[..copy_len_l]);
+        let copy_len_l = left_spectrum_ref.len().min(self.left_spectrum.len());
+        self.left_spectrum[..copy_len_l].copy_from_slice(&left_spectrum_ref[..copy_len_l]);
 
-        let mut right_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
         let right_spectrum_ref = self.fft_processor.process(&right_samples);
-        let copy_len_r = right_spectrum_ref.len().min(right_spectrum.len());
-        right_spectrum[..copy_len_r].copy_from_slice(&right_spectrum_ref[..copy_len_r]);
+        let copy_len_r = right_spectrum_ref.len().min(self.right_spectrum.len());
+        self.right_spectrum[..copy_len_r].copy_from_slice(&right_spectrum_ref[..copy_len_r]);
 
         for i in 0..self.spectrum_copy.len() {
             self.spectrum_copy[i] = rustfft::num_complex::Complex::new(
-                (left_spectrum[i].re + right_spectrum[i].re) * 0.5,
-                (left_spectrum[i].im + right_spectrum[i].im) * 0.5,
+                (self.left_spectrum[i].re + self.right_spectrum[i].re) * 0.5,
+                (self.left_spectrum[i].im + self.right_spectrum[i].im) * 0.5,
             );
         }
 
@@ -856,7 +860,7 @@ impl VisualizerApp {
         );
 
         let left_linear_bins = self.linear_centers.process(
-            &left_spectrum,
+            &self.left_spectrum,
             sample_rate,
             &mut self.prev_linear_bins_l,
             0.35,
@@ -870,7 +874,7 @@ impl VisualizerApp {
             true,
         );
         let right_linear_bins = self.linear_centers.process(
-            &right_spectrum,
+            &self.right_spectrum,
             sample_rate,
             &mut self.prev_linear_bins_r,
             0.35,
@@ -885,7 +889,7 @@ impl VisualizerApp {
         );
 
         let left_milkdrop_bins = self.linear_centers.process(
-            &left_spectrum,
+            &self.left_spectrum,
             sample_rate,
             &mut self.prev_milkdrop_bins_l,
             attack_coeff,
@@ -899,7 +903,7 @@ impl VisualizerApp {
             false,
         );
         let right_milkdrop_bins = self.linear_centers.process(
-            &right_spectrum,
+            &self.right_spectrum,
             sample_rate,
             &mut self.prev_milkdrop_bins_r,
             attack_coeff,

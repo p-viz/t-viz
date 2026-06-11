@@ -10,14 +10,26 @@ honor its STOP conditions, and update your row when done.
 |------|-------|----------|--------|------------|--------|
 | 001  | Fix README CLI table to match actual CLI arguments | P1 | S | — | DONE |
 | 002  | Remove duplicated `unix_epoch_to_utc_date` from `main.rs` | P1 | S | — | DONE |
-| 003  | Clear global `G_MEGABUF` when a new MilkDrop preset is loaded | P1 | S | — | TODO |
+| 003  | Clear global `G_MEGABUF` when a new MilkDrop preset is loaded | P1 | S | — | DONE |
 | 004  | Document loopback capture as the default audio mode | P1 | S | 001 | DONE |
+| 005  | Remove redundant `bytemuck_derive` dependency | P1 | S | — | DONE |
+| 006  | Migrate symphonia from 0.5 to 0.6 | P2 | M | — | DONE |
+| 007  | Remove dead `Seeking` state variant from `AppState` enum | P2 | S | — | DONE |
+| 008  | Replace `unwrap()` on 7 mutex locks with poison recovery | P2 | M | — | DONE |
+| 009  | Fix lock ordering inversion between main loop and hot-reload thread | P1 | M | — | DONE |
+| 011  | Canonicalize user-provided file paths to prevent symlink traversal | P1 | S | — | DONE |
+| 012  | Reduce effect registry lock scope during frame rendering | P1 | S | — | TODO |
+| 013  | Replace per-frame `HashMap` with fixed-size slice for texture bindings | P2 | S | — | TODO |
+| 014  | Pre-allocate per-frame spectrum buffers to avoid heap churn | P2 | S | — | TODO |
+| 015  | Replace GPU readback busy-wait spin loop with yield strategy | P3 | M | — | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale — finding fixed independently or approach abandoned)
 
 ## Dependency notes
 
 - 004 depends on 001 because both modify `README.md` — apply 001 first to avoid merge conflicts in the same file.
+- 005 and 006 are independent of each other and of all prior plans.
+- 007-010 are independent of each other and of all prior plans. Can execute in any order.
 
 ## Findings considered and rejected
 
@@ -26,3 +38,4 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - **Microphone input**: Rejected — ShaderToy `mic` channel is already served by loopback/audio file data, matching ShaderToy's website behavior. No actual mic capture needed.
 - **Config file system**: Deferred — not part of initial scope.
 - **All other findings from the audit table**: Scheduled for consideration after initial 4 plans are complete.
+- **evalexpr loop cap (finding #7)**: Not promoted. `MAX_LOOP_ITERATIONS=500000` per-invocation is a deliberate MilkDrop compatibility constraint — presets like MilkDrop2077 legitimately use high loop counts for beat-detection chains and initialization. Adding a per-frame budget would break these presets. The cap already prevents infinite loops via the AST walker's iteration count.

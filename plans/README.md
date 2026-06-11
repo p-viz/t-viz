@@ -18,10 +18,13 @@ honor its STOP conditions, and update your row when done.
 | 008  | Replace `unwrap()` on 7 mutex locks with poison recovery | P2 | M | — | DONE |
 | 009  | Fix lock ordering inversion between main loop and hot-reload thread | P1 | M | — | DONE |
 | 011  | Canonicalize user-provided file paths to prevent symlink traversal | P1 | S | — | DONE |
-| 012  | Reduce effect registry lock scope during frame rendering | P1 | S | — | TODO |
-| 013  | Replace per-frame `HashMap` with fixed-size slice for texture bindings | P2 | S | — | TODO |
-| 014  | Pre-allocate per-frame spectrum buffers to avoid heap churn | P2 | S | — | TODO |
-| 015  | Replace GPU readback busy-wait spin loop with yield strategy | P3 | M | — | TODO |
+| 012  | Reduce effect registry lock scope during frame rendering | P1 | S | — | DONE |
+| 013  | Replace per-frame `HashMap` with fixed-size slice for texture bindings | P2 | S | — | DONE |
+| 014  | Pre-allocate per-frame spectrum buffers to avoid heap churn | P2 | S | — | DONE |
+| 015  | Replace GPU readback busy-wait spin loop with yield strategy | P3 | M | — | DONE |
+| 016  | Add characterization tests for untested critical modules | P1 | L | — | DONE |
+| 017  | Extract frame processing from monolithic `app.rs` into focused modules | P2 | L | 016 | DONE |
+| 018  | Split `dynamic_effect.rs` by shader format | P3 | L | 016 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale — finding fixed independently or approach abandoned)
 
@@ -30,6 +33,8 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - 004 depends on 001 because both modify `README.md` — apply 001 first to avoid merge conflicts in the same file.
 - 005 and 006 are independent of each other and of all prior plans.
 - 007-010 are independent of each other and of all prior plans. Can execute in any order.
+- 017 depends on 016 (tests must exist before refactoring app.rs)
+- 018 depends on 016 (tests must exist before splitting dynamic_effect.rs)
 
 ## Findings considered and rejected
 

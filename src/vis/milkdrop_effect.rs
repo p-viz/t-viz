@@ -1,0 +1,1083 @@
+use crate::fft::features::AudioFeatures;
+use crate::renderer::pipeline;
+use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, FullscreenQuadDraw, CompositeGridDraw, RenderGraphDraw};
+use crate::shaders::math_engine::{MathEngine, WarpVertex, GeometryVertex, DynamicDrawCall};
+use super::VisualEffect;
+use crate::vis::{bind_group, GeometryPipelines, MilkDropPipelines};
+use crate::vis::dynamic_effect::{MilkDropDecayDraw, MilkDropVideoEchoDraw, MilkDropGeometryDraw, MilkDropWarpDraw, MilkDropBorderDraw, NoiseTextures};
+use bytemuck::cast_slice;
+use bytemuck::Zeroable;
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
+use wgpu::util::DeviceExt;
+
+pub struct MilkDropEffect {
+    name: String,
+    bind_group_layout: Option<wgpu::BindGroupLayout>,
+    uniform_buffer: Option<wgpu::Buffer>,
+    storage_buffer: Option<wgpu::Buffer>,
+    uniforms: ShaderUniforms,
+    dummy_texture: Option<wgpu::Texture>,
+    sampler: Option<wgpu::Sampler>,
+    math_engine: MathEngine,
+    milkdrop_uniform_buffer: Option<wgpu::Buffer>,
+    vertex_buffer: Option<Arc<wgpu::Buffer>>,
+    mesh_vertex_count: u32,
+    geom_vertex_buffer: Option<Arc<wgpu::Buffer>>,
+    geom_draw_calls: Vec<DynamicDrawCall>,
+    geom_pipelines: Option<Arc<GeometryPipelines>>,
+    decay_factor: f32,
+    border_vertex_buffer: Option<Arc<wgpu::Buffer>>,
+    milkdrop_pipelines: Option<MilkDropPipelines>,
+    warp_bind_group: Option<wgpu::BindGroup>,
+    composite_bind_group: Option<wgpu::BindGroup>,
+    warp_wgsl_source: Option<String>,
+    composite_wgsl_source: Option<String>,
+    per_pixel_wgsl_source: Option<String>,
+    milkdrop_decay_factor: Arc<std::sync::atomic::AtomicU32>,
+    milkdrop_geom_draw_calls: Arc<Mutex<Vec<DynamicDrawCall>>>,
+    milkdrop_warp_vertex_count: Arc<std::sync::atomic::AtomicU32>,
+    noise_textures: Option<NoiseTextures>,
+    noise_initialized: bool,
+    composite_vertex_buffer: Option<Arc<wgpu::Buffer>>,
+    composite_index_buffer: Option<Arc<wgpu::Buffer>>,
+    composite_index_count: u32,
+    blur_textures: Vec<Option<(wgpu::Texture, wgpu::TextureView)>>,
+    blur_pipeline: Option<wgpu::RenderPipeline>,
+    rand_textures: Vec<Option<(wgpu::Texture, wgpu::TextureView)>>,
+    composite_vertices: Vec<[f32; 10]>,
+    has_custom_warp: bool,
+    render_graph: RenderGraph,
+}
+
+impl MilkDropEffect {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        name: impl Into<String>,
+        math_engine: MathEngine,
+        warp_wgsl_source: Option<String>,
+        composite_wgsl_source: Option<String>,
+        per_pixel_wgsl_source: Option<String>,
+        has_custom_warp: bool,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            bind_group_layout: None,
+            uniform_buffer: None,
+            storage_buffer: None,
+            uniforms: ShaderUniforms::zeroed(),
+            dummy_texture: None,
+            sampler: None,
+            math_engine,
+            milkdrop_uniform_buffer: None,
+            vertex_buffer: None,
+            mesh_vertex_count: 0,
+            geom_vertex_buffer: None,
+            geom_draw_calls: Vec::new(),
+            geom_pipelines: None,
+            decay_factor: 1.0,
+            border_vertex_buffer: None,
+            milkdrop_pipelines: None,
+            warp_bind_group: None,
+            composite_bind_group: None,
+            warp_wgsl_source,
+            composite_wgsl_source,
+            per_pixel_wgsl_source,
+            milkdrop_decay_factor: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
+            milkdrop_geom_draw_calls: Arc::new(Mutex::new(Vec::new())),
+            milkdrop_warp_vertex_count: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            noise_textures: None,
+            noise_initialized: false,
+            composite_vertex_buffer: None,
+            composite_index_buffer: None,
+            composite_index_count: 0,
+            blur_textures: vec![None, None, None],
+            blur_pipeline: None,
+            rand_textures: (0..16).map(|_| None).collect(),
+            composite_vertices: Vec::new(),
+            has_custom_warp,
+            render_graph: RenderGraph::new(),
+        }
+    }
+
+    pub fn bind_group_layout(&self) -> Option<&wgpu::BindGroupLayout> {
+        self.bind_group_layout.as_ref()
+    }
+
+    pub fn uniform_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.uniform_buffer.as_ref()
+    }
+
+    pub fn storage_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.storage_buffer.as_ref()
+    }
+
+    pub fn milkdrop_uniform_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.milkdrop_uniform_buffer.as_ref()
+    }
+
+    pub fn dummy_texture(&self) -> &Option<wgpu::Texture> {
+        &self.dummy_texture
+    }
+
+    pub fn sampler(&self) -> Option<&wgpu::Sampler> {
+        self.sampler.as_ref()
+    }
+
+    pub fn blur_textures(&self) -> &[Option<(wgpu::Texture, wgpu::TextureView)>] {
+        &self.blur_textures
+    }
+
+    pub fn rand_textures(&self) -> &[Option<(wgpu::Texture, wgpu::TextureView)>] {
+        &self.rand_textures
+    }
+
+    pub fn noise_textures(&self) -> &Option<NoiseTextures> {
+        &self.noise_textures
+    }
+
+    pub fn render_graph(&self) -> &RenderGraph {
+        &self.render_graph
+    }
+
+    pub fn render_graph_mut(&mut self) -> &mut RenderGraph {
+        &mut self.render_graph
+    }
+
+    pub fn name_str(&self) -> &str {
+        &self.name
+    }
+
+    fn write_spectrum_noise_2d(
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        width: u32,
+        height: u32,
+        bins: &[f32; 512],
+    ) {
+        let pixel_count = (width * height) as usize;
+        let mut data = vec![0u8; pixel_count * 4];
+        let bins_per_col = 512.0 / width as f32;
+        for y in 0..height {
+            for x in 0..width {
+                let bin_idx = ((x as f32) * bins_per_col) as usize;
+                let bin_val = bins[bin_idx.min(511)];
+                let h = ((x as u64) | ((y as u64) << 16))
+                    .wrapping_mul(0x9E3779B97F4A7C15);
+                let noise_base = ((h >> 32) as u32) as f32 / 4294967296.0;
+                let noise = noise_base * (0.3 + bin_val * 0.7);
+                let pixel = (noise * 255.0).clamp(0.0, 255.0) as u8;
+                let idx = ((y * width + x) * 4) as usize;
+                data[idx] = pixel;
+                data[idx + 1] = pixel;
+                data[idx + 2] = pixel;
+                data[idx + 3] = 255;
+            }
+        }
+        queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+    }
+
+    fn write_spectrum_noise_volume_atlas(
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        tile_size: u32,
+        num_slices: u32,
+        bins: &[f32; 512],
+    ) {
+        let atlas_width = tile_size * num_slices;
+        let atlas_height = tile_size;
+        let pixel_count = (atlas_width * atlas_height) as usize;
+        let mut data = vec![0u8; pixel_count * 4];
+        let bins_per_slice = 512.0 / num_slices as f32;
+        for z in 0..num_slices {
+            let bin_idx = (z as f32 * bins_per_slice) as usize;
+            let bin_val = bins[bin_idx.min(511)];
+            for y in 0..tile_size {
+                for x in 0..tile_size {
+                    let h = ((x as u64) | ((y as u64) << 16) | ((z as u64) << 32))
+                        .wrapping_mul(0x9E3779B97F4A7C15);
+                    let noise_base = ((h >> 32) as u32) as f32 / 4294967296.0;
+                    let noise = noise_base * (0.3 + bin_val * 0.7);
+                    let pixel = (noise * 255.0).clamp(0.0, 255.0) as u8;
+                    let atlas_x = x + z * tile_size;
+                    let idx = ((y * atlas_width + atlas_x) * 4) as usize;
+                    data[idx] = pixel;
+                    data[idx + 1] = pixel;
+                    data[idx + 2] = pixel;
+                    data[idx + 3] = 255;
+                }
+            }
+        }
+        queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(atlas_width * 4),
+                rows_per_image: Some(atlas_height),
+            },
+            wgpu::Extent3d { width: atlas_width, height: atlas_height, depth_or_array_layers: 1 },
+        );
+    }
+
+    fn squish_to_center(x: f32, exponent: f32) -> f32 {
+        if x > 0.5 {
+            (x * 2.0 - 1.0).powf(exponent) * 0.5 + 0.5
+        } else {
+            (1.0 - (1.0 - x * 2.0).powf(exponent)) * 0.5
+        }
+    }
+
+    fn generate_composite_grid_mesh(&mut self, device: &wgpu::Device, config: &RenderConfig) {
+        const GRID_W: u32 = 32;
+        const GRID_H: u32 = 24;
+        const INDEX_COUNT: usize = ((GRID_W - 2) * (GRID_H - 2) * 6) as usize;
+
+        let aspect_x = config.width as f32 / config.height as f32;
+        let aspect_y = 1.0;
+        let half_tex_w = 0.5 / config.width as f32;
+        let half_tex_h = 0.5 / config.height as f32;
+        let divided_by_x = 1.0 / (GRID_W - 2) as f32;
+        let divided_by_y = 1.0 / (GRID_H - 2) as f32;
+
+        let mut vertices: Vec<[f32; 10]> = Vec::with_capacity((GRID_W * GRID_H) as usize);
+
+        for gy in 0..GRID_H {
+            let gy2 = gy - gy / (GRID_H / 2);
+            let v = Self::squish_to_center(gy2 as f32 * divided_by_y, 3.0);
+            let sy = -(v * 2.0 - 1.0);
+
+            for gx in 0..GRID_W {
+                let gx2 = gx - gx / (GRID_W / 2);
+                let u = Self::squish_to_center(gx2 as f32 * divided_by_x, 3.0);
+                let sx = u * 2.0 - 1.0;
+
+                let px = (u * 2.0 - 1.0) * aspect_x;
+                let py = (v * 2.0 - 1.0) * aspect_y;
+                let rad = (px * px + py * py).sqrt() / (aspect_x * aspect_x + aspect_y * aspect_y).sqrt();
+                let mut ang = py.atan2(px);
+                if ang < 0.0 {
+                    ang += 6.2831853071796;
+                }
+
+                vertices.push([sx, sy, u + half_tex_w, v + half_tex_h, rad, ang, 1.0, 1.0, 1.0, 1.0]);
+            }
+        }
+
+        let mut indices: Vec<u32> = Vec::with_capacity(INDEX_COUNT);
+        for gy in 0..GRID_H - 1 {
+            if gy == GRID_H / 2 - 1 {
+                continue;
+            }
+            for gx in 0..GRID_W - 1 {
+                if gx == GRID_W / 2 - 1 {
+                    continue;
+                }
+                let left = gx < GRID_W / 2;
+                let top = gy < GRID_H / 2;
+                let center4 = gx == GRID_W / 2 && gy == GRID_H / 2;
+                let parity = (left as u32 + top as u32 + center4 as u32) % 2;
+                if parity == 1 {
+                    indices.extend_from_slice(&[
+                        gy * GRID_W + gx,
+                        gy * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx,
+                        gy * GRID_W + gx,
+                    ]);
+                } else {
+                    indices.extend_from_slice(&[
+                        (gy + 1) * GRID_W + gx,
+                        gy * GRID_W + gx,
+                        gy * GRID_W + gx + 1,
+                        gy * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx + 1,
+                        (gy + 1) * GRID_W + gx,
+                    ]);
+                }
+            }
+        }
+
+        self.composite_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Composite Grid Vertex Buffer"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        })));
+        self.composite_index_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Composite Grid Index Buffer"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
+        })));
+        self.composite_index_count = indices.len() as u32;
+        self.composite_vertices = vertices;
+    }
+
+    fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_layout: &wgpu::PipelineLayout) {
+        for level in 0..3 {
+            let w = (config.width >> (level + 1)).max(1);
+            let h = (config.height >> (level + 1)).max(1);
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(&format!("Blur{} Texture", level + 1)),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: config.texture_format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.blur_textures[level] = Some((tex, view));
+        }
+
+        let vs_src = r#"
+            struct VertexOutput {
+                @builtin(position) position: vec4<f32>,
+                @location(0) uv: vec2<f32>,
+            };
+            @vertex
+            fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOutput {
+                let x = f32(i32(idx) & 1) * 4.0 - 1.0;
+                let y = f32(i32(idx) & 2) * 2.0 - 1.0;
+                let uv = vec2<f32>(x * 0.5 + 0.5, -y * 0.5 + 0.5);
+                return VertexOutput(vec4<f32>(x, y, 0.0, 1.0), uv);
+            }
+        "#;
+        let vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Blur VS"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(vs_src)),
+        });
+        let fs_src = r#"
+            @group(0) @binding(3) var blur_src: texture_2d<f32>;
+            @group(0) @binding(24) var blur_smp: sampler;
+
+            @fragment
+            fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+                var offsets: array<vec2<f32>, 25> = array<vec2<f32>, 25>(
+                    vec2<f32>(-2.0, -2.0), vec2<f32>(-1.0, -2.0), vec2<f32>(0.0, -2.0), vec2<f32>(1.0, -2.0), vec2<f32>(2.0, -2.0),
+                    vec2<f32>(-2.0, -1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(2.0, -1.0),
+                    vec2<f32>(-2.0,  0.0), vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0), vec2<f32>(2.0,  0.0),
+                    vec2<f32>(-2.0,  1.0), vec2<f32>(-1.0,  1.0), vec2<f32>(0.0,  1.0), vec2<f32>(1.0,  1.0), vec2<f32>(2.0,  1.0),
+                    vec2<f32>(-2.0,  2.0), vec2<f32>(-1.0,  2.0), vec2<f32>(0.0,  2.0), vec2<f32>(1.0,  2.0), vec2<f32>(2.0,  2.0)
+                );
+                var weights: array<f32, 25> = array<f32, 25>(
+                    0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
+                    0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
+                    0.023792, 0.094907, 0.150342, 0.094907, 0.023792,
+                    0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
+                    0.003765, 0.015019, 0.023792, 0.015019, 0.015019
+                );
+                let tex_size = vec2<f32>(textureDimensions(blur_src, 0));
+                var color: vec4<f32> = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+                for (var i: u32 = 0u; i < 25u; i = i + 1u) {
+                    let offset = offsets[i] / tex_size;
+                    color = color + textureSampleLevel(blur_src, blur_smp, uv + offset, 0.0) * weights[i];
+                }
+                return color;
+            }
+        "#;
+        let fs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Blur FS"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Owned(fs_src.to_string())),
+        });
+        self.blur_pipeline = Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Blur Pipeline"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &vs,
+                entry_point: "vs_main",
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &fs,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.texture_format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        }));
+    }
+
+    fn init_rand_textures(&mut self, device: &wgpu::Device) {
+        for n in 0..16 {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(&format!("Rand{:02} Texture", n)),
+                size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.rand_textures[n] = Some((tex, view));
+        }
+    }
+}
+
+impl VisualEffect for MilkDropEffect {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
+        let layout_entries = crate::vis::dynamic_effect::create_base_layout_entries(true, false, true);
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(&format!("{} BGL", self.name)),
+            entries: &layout_entries,
+        });
+        self.bind_group_layout = Some(bgl);
+
+        self.uniform_buffer = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{} Uniforms", self.name)),
+                contents: cast_slice(&[self.uniforms]),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }),
+        );
+
+        self.storage_buffer = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{} FFT Storage", self.name)),
+                contents: bytemuck::cast_slice(&[0.0f32; 512]),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            }),
+        );
+
+        let mut q_data = [0.0f32; 44];
+        q_data[32] = crate::config::get_milkdrop_default("dx") as f32;
+        q_data[33] = crate::config::get_milkdrop_default("dy") as f32;
+        q_data[34] = crate::config::get_milkdrop_default("cx") as f32;
+        q_data[35] = crate::config::get_milkdrop_default("cy") as f32;
+        q_data[36] = crate::config::get_milkdrop_default("sx") as f32;
+        q_data[37] = crate::config::get_milkdrop_default("sy") as f32;
+        q_data[38] = crate::config::get_milkdrop_default("warp") as f32;
+        q_data[39] = crate::config::get_milkdrop_default("zoom") as f32;
+        q_data[40] = crate::config::get_milkdrop_default("rot") as f32;
+        q_data[41] = crate::config::get_milkdrop_default("fvideoechozoom") as f32;
+        q_data[42] = crate::config::get_milkdrop_default("fvideoechoalpha") as f32;
+        q_data[43] = crate::config::get_milkdrop_default("nvideoechoorientation") as f32;
+        self.milkdrop_uniform_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("{} MilkDrop QVars Storage", self.name)),
+            contents: bytemuck::cast_slice(&q_data),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        }));
+
+        let dummy_mesh = vec![WarpVertex { position: [0.0, 0.0], uv: [0.0, 0.0] }; 6];
+        self.vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("{} Mesh Vertex Buffer", self.name)),
+            contents: bytemuck::cast_slice(&dummy_mesh),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        })));
+        self.mesh_vertex_count = 6;
+
+        let dummy_geom = vec![GeometryVertex { position: [0.0, 0.0], color: [0.0, 0.0, 0.0, 0.0] }; 65536];
+        self.geom_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("{} Geometry Vertex Buffer", self.name)),
+            contents: bytemuck::cast_slice(&dummy_geom),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        })));
+
+        self.geom_pipelines = Some(Arc::new(GeometryPipelines::new(device, config.texture_format)));
+
+        let dummy_border = vec![0.0f32; 288];
+        self.border_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(&format!("{} Border Vertex Buffer", self.name)),
+            contents: bytemuck::cast_slice(&dummy_border),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        })));
+
+        let lq_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Noise LQ Texture"),
+            size: wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mq_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Noise MQ Texture"),
+            size: wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let hq_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Noise HQ Texture"),
+            size: wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let vol_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Noise Vol Atlas Texture"),
+            size: wgpu::Extent3d { width: 1024, height: 32, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let lq_view = lq_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let mq_view = mq_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let hq_view = hq_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let vol_view = vol_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.noise_textures = Some(NoiseTextures {
+            lq: (lq_tex, lq_view),
+            mq: (mq_tex, mq_view),
+            hq: (hq_tex, hq_view),
+            vol_hq: (vol_tex, vol_view),
+        });
+
+        let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Dummy iChannel Texture"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let sampler = pipeline::create_linear_sampler(device);
+        self.dummy_texture = Some(dummy_tex);
+        self.sampler = Some(sampler);
+
+        let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
+        let (warp_bg, comp_bg) = bind_group::recreate_bind_groups_milkdrop(
+            device,
+            self.bind_group_layout.as_ref().unwrap(),
+            self.uniform_buffer.as_ref().unwrap(),
+            self.storage_buffer.as_ref().unwrap(),
+            None,
+            self.milkdrop_uniform_buffer.as_ref(),
+            self.sampler.as_ref().unwrap(),
+            &self.dummy_texture,
+            &self.blur_textures,
+            &self.rand_textures,
+            &dummy_view,
+            &dummy_view,
+            &dummy_view,
+            &self.name,
+        );
+        self.warp_bind_group = Some(warp_bg);
+        self.composite_bind_group = Some(comp_bg);
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(&format!("{} Pipeline Layout", self.name)),
+            bind_group_layouts: &[self.bind_group_layout.as_ref().unwrap()],
+            push_constant_ranges: &[],
+        });
+
+        self.milkdrop_pipelines = Some(MilkDropPipelines::new(
+            device,
+            config.texture_format,
+            &pipeline_layout,
+            self.warp_wgsl_source.as_ref().unwrap(),
+            self.composite_wgsl_source.as_ref().unwrap(),
+            self.per_pixel_wgsl_source.as_deref(),
+        ));
+
+        self.generate_composite_grid_mesh(device, config);
+
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.init_blur(device, config, &pipeline_layout);
+        }));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.init_rand_textures(device);
+        }));
+
+        let mut graph = RenderGraph::new();
+        if let Some(mp) = self.milkdrop_pipelines.take() {
+            if let Some(per_pixel_pipeline) = mp.per_pixel_pipeline {
+                let per_pixel_node = RenderGraphNode {
+                    name: "Per-Pixel Pass".to_string(),
+                    pipeline: Some(per_pixel_pipeline),
+                    bind_group: None,
+                    output: Some("feedback".to_string()),
+                    inputs: vec![],
+                    load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                    draw_call: Box::new(FullscreenQuadDraw),
+                };
+                graph.add_node(per_pixel_node);
+            }
+
+            let warp_node = RenderGraphNode {
+                name: "Warp Pass".to_string(),
+                pipeline: Some(mp.warp_pipeline),
+                bind_group: None,
+                output: Some("feedback".to_string()),
+                inputs: vec![NodeInput::Feedback("feedback".to_string())],
+                load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                draw_call: Box::new(MilkDropWarpDraw {
+                    vertex_buffer: self.vertex_buffer.as_ref().unwrap().clone(),
+                    vertex_count: Arc::clone(&self.milkdrop_warp_vertex_count),
+                }),
+            };
+
+            let decay_node = RenderGraphNode {
+                name: "Decay Pass".to_string(),
+                pipeline: Some(mp.decay_pipeline),
+                bind_group: None,
+                output: Some("feedback".to_string()),
+                inputs: vec![NodeInput::Texture("feedback".to_string())],
+                load_op: PassLoadOp::Load,
+                draw_call: Box::new(MilkDropDecayDraw {
+                    decay_factor: Arc::clone(&self.milkdrop_decay_factor),
+                }),
+            };
+
+            let echo_node = RenderGraphNode {
+                name: "Video Echo Pass".to_string(),
+                pipeline: Some(mp.video_echo_pipeline),
+                bind_group: None,
+                output: Some("feedback".to_string()),
+                inputs: vec![NodeInput::Feedback("feedback".to_string())],
+                load_op: PassLoadOp::Load,
+                draw_call: Box::new(MilkDropVideoEchoDraw),
+            };
+
+            let geom_node = RenderGraphNode {
+                name: "Geometry Pass".to_string(),
+                pipeline: None,
+                bind_group: None,
+                output: Some("feedback".to_string()),
+                inputs: vec![NodeInput::Texture("feedback".to_string())],
+                load_op: PassLoadOp::Load,
+                draw_call: Box::new(MilkDropGeometryDraw {
+                    geom_draw_calls: Arc::clone(&self.milkdrop_geom_draw_calls),
+                    geom_pipelines: self.geom_pipelines.as_ref().unwrap().clone(),
+                    geom_vertex_buffer: self.geom_vertex_buffer.as_ref().unwrap().clone(),
+                }),
+            };
+
+            let border_node = RenderGraphNode {
+                name: "Border Pass".to_string(),
+                pipeline: Some(mp.border_pipeline),
+                bind_group: None,
+                output: Some("feedback".to_string()),
+                inputs: vec![],
+                load_op: PassLoadOp::Load,
+                draw_call: Box::new(MilkDropBorderDraw {
+                    vertex_buffer: self.border_vertex_buffer.as_ref().unwrap().clone(),
+                }),
+            };
+
+            let comp_node = RenderGraphNode {
+                name: "Composite Pass".to_string(),
+                pipeline: Some(mp.composite_pipeline),
+                bind_group: None,
+                output: None,
+                inputs: vec![NodeInput::Texture("feedback".to_string())],
+                load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                draw_call: Box::new(CompositeGridDraw {
+                    vertex_buffer: self.composite_vertex_buffer.as_ref().unwrap().clone(),
+                    index_buffer: self.composite_index_buffer.as_ref().unwrap().clone(),
+                    index_count: self.composite_index_count,
+                }),
+            };
+
+            graph.add_node(warp_node);
+            graph.add_node(decay_node);
+            if !self.has_custom_warp {
+                graph.add_node(echo_node);
+            }
+            graph.add_node(geom_node);
+            graph.add_node(border_node);
+            graph.add_node(comp_node);
+
+            let _ = graph.compile(device, config);
+        }
+        self.render_graph = graph;
+    }
+
+    fn update(
+        &mut self,
+        queue: &wgpu::Queue,
+        features: &AudioFeatures,
+        time: f32,
+        dt: f32,
+        resolution: (u32, u32),
+    ) {
+        for swapped in self.render_graph.feedback_swapped.borrow_mut().values_mut() {
+            *swapped = !*swapped;
+        }
+
+        if !self.noise_initialized {
+            self.noise_initialized = true;
+            let zero_data = vec![0u8; 4 * 2];
+            if let Some(ref tex) = self.dummy_texture {
+                queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        texture: tex, mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &zero_data,
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(8),
+                        rows_per_image: Some(1),
+                    },
+                    wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                );
+            }
+            if let Some(ref nt) = self.noise_textures {
+                Self::write_spectrum_noise_2d(queue, &nt.lq.0, 256, 256, &features.bins);
+                Self::write_spectrum_noise_2d(queue, &nt.mq.0, 256, 256, &features.bins);
+                Self::write_spectrum_noise_2d(queue, &nt.hq.0, 256, 256, &features.bins);
+                Self::write_spectrum_noise_volume_atlas(queue, &nt.vol_hq.0, 32, 32, &features.bins);
+            }
+        }
+
+        if let Some(ref nt) = self.noise_textures {
+            Self::write_spectrum_noise_2d(queue, &nt.lq.0, 256, 256, &features.bins);
+            Self::write_spectrum_noise_2d(queue, &nt.mq.0, 256, 256, &features.bins);
+            Self::write_spectrum_noise_2d(queue, &nt.hq.0, 256, 256, &features.bins);
+            Self::write_spectrum_noise_volume_atlas(queue, &nt.vol_hq.0, 32, 32, &features.bins);
+        }
+
+        if let Some(ref vb) = self.composite_vertex_buffer {
+            let tf = time as f32;
+            let hue = [
+                (tf * 0.27 + 3.0).cos(),
+                (tf * 0.13 + 0.8).sin(),
+                (tf * 0.09 + 1.2).cos(),
+                0.2 + 0.8 * (tf * 0.5).sin(),
+            ];
+            for v in &mut self.composite_vertices {
+                v[6] = hue[0];
+                v[7] = hue[1];
+                v[8] = hue[2];
+                v[9] = hue[3];
+            }
+            queue.write_buffer(vb.as_ref(), 0, bytemuck::cast_slice(&self.composite_vertices));
+        }
+
+        self.math_engine.run_per_frame(features, time, dt, resolution);
+
+        self.decay_factor = self.math_engine.get_param_float("fdecay", crate::config::get_milkdrop_default("fdecay")) as f32;
+        let decay_blend = self.decay_factor;
+        self.milkdrop_decay_factor.store(decay_blend.to_bits(), std::sync::atomic::Ordering::Relaxed);
+
+        let ob_a = self.math_engine.get_param_float("ob_a", crate::config::get_milkdrop_default("ob_a")) as f32;
+        let ib_a = self.math_engine.get_param_float("ib_a", crate::config::get_milkdrop_default("ib_a")) as f32;
+        if ob_a > 0.001 || ib_a > 0.001 {
+            let ob_size = self.math_engine.get_param_float("ob_size", crate::config::get_milkdrop_default("ob_size")) as f32;
+            let ib_size = self.math_engine.get_param_float("ib_size", crate::config::get_milkdrop_default("ib_size")) as f32;
+            let ob_r = self.math_engine.get_param_float("ob_r", crate::config::get_milkdrop_default("ob_r")) as f32;
+            let ob_g = self.math_engine.get_param_float("ob_g", crate::config::get_milkdrop_default("ob_g")) as f32;
+            let ob_b = self.math_engine.get_param_float("ob_b", crate::config::get_milkdrop_default("ob_b")) as f32;
+            let ib_r = self.math_engine.get_param_float("ib_r", crate::config::get_milkdrop_default("ib_r")) as f32;
+            let ib_g = self.math_engine.get_param_float("ib_g", crate::config::get_milkdrop_default("ib_g")) as f32;
+            let ib_b = self.math_engine.get_param_float("ib_b", crate::config::get_milkdrop_default("ib_b")) as f32;
+
+            let ob_outer = 1.0;
+            let ob_inner = 1.0 - ob_size;
+            let ib_outer = 1.0 - ob_size;
+            let ib_inner = 1.0 - ob_size - ib_size;
+
+            let mut border_data = [0.0f32; 288];
+
+            let outer_tris: [[[f32; 2]; 3]; 8] = [
+                [[ ob_outer,  ob_outer], [ ob_inner,  ob_inner], [ ob_outer, -ob_outer]],
+                [[ ob_inner,  ob_inner], [ ob_inner, -ob_inner], [ ob_outer, -ob_outer]],
+                [[-ob_outer,  ob_outer], [ ob_outer,  ob_outer], [-ob_inner,  ob_inner]],
+                [[ ob_outer,  ob_outer], [ ob_inner,  ob_inner], [-ob_inner,  ob_inner]],
+                [[-ob_outer, -ob_outer], [-ob_inner, -ob_inner], [-ob_outer,  ob_outer]],
+                [[-ob_inner, -ob_inner], [-ob_inner,  ob_inner], [-ob_outer,  ob_outer]],
+                [[ ob_outer, -ob_outer], [ ob_inner, -ob_inner], [-ob_outer, -ob_outer]],
+                [[ ob_inner, -ob_inner], [-ob_inner, -ob_inner], [-ob_outer, -ob_outer]],
+            ];
+            for (ti, tri) in outer_tris.iter().enumerate() {
+                for (vi, v) in tri.iter().enumerate() {
+                    let idx = (ti * 3 + vi) * 6;
+                    border_data[idx] = v[0];
+                    border_data[idx + 1] = v[1];
+                    border_data[idx + 2] = ob_r;
+                    border_data[idx + 3] = ob_g;
+                    border_data[idx + 4] = ob_b;
+                    border_data[idx + 5] = ob_a;
+                }
+            }
+
+            let inner_tris: [[[f32; 2]; 3]; 8] = [
+                [[ ib_outer,  ib_outer], [ ib_inner,  ib_inner], [ ib_outer, -ib_outer]],
+                [[ ib_inner,  ib_inner], [ ib_inner, -ib_inner], [ ib_outer, -ib_outer]],
+                [[-ib_outer,  ib_outer], [ ib_outer,  ib_outer], [-ib_inner,  ib_inner]],
+                [[ ib_outer,  ib_outer], [ ib_inner,  ib_inner], [-ib_inner,  ib_inner]],
+                [[-ib_outer, -ib_outer], [-ib_inner, -ib_inner], [-ib_outer,  ib_outer]],
+                [[-ib_inner, -ib_inner], [-ib_inner,  ib_inner], [-ib_outer,  ib_outer]],
+                [[ ib_outer, -ib_outer], [ ib_inner, -ib_inner], [-ib_outer, -ib_outer]],
+                [[ ib_inner, -ib_inner], [-ib_inner, -ib_inner], [-ib_outer, -ib_outer]],
+            ];
+            for (ti, tri) in inner_tris.iter().enumerate() {
+                for (vi, v) in tri.iter().enumerate() {
+                    let idx = 144 + (ti * 3 + vi) * 6;
+                    border_data[idx] = v[0];
+                    border_data[idx + 1] = v[1];
+                    border_data[idx + 2] = ib_r;
+                    border_data[idx + 3] = ib_g;
+                    border_data[idx + 4] = ib_b;
+                    border_data[idx + 5] = ib_a;
+                }
+            }
+
+            if let Some(ref b_buf) = self.border_vertex_buffer {
+                queue.write_buffer(b_buf, 0, bytemuck::cast_slice(&border_data));
+            }
+        }
+
+        let q_vals = self.math_engine.get_milkdrop_uniforms();
+        if let Some(ref buf) = self.milkdrop_uniform_buffer {
+            queue.write_buffer(buf, 0, bytemuck::cast_slice(&q_vals));
+        }
+
+        let mesh = self.math_engine.generate_warp_mesh(32, 24);
+        self.mesh_vertex_count = mesh.len() as u32;
+        if let Some(ref v_buf) = self.vertex_buffer {
+            queue.write_buffer(v_buf, 0, bytemuck::cast_slice(&mesh));
+        }
+
+        let mut geom_verts = Vec::new();
+        self.geom_draw_calls.clear();
+        self.math_engine.evaluate_custom_geometry(features, &mut geom_verts, &mut self.geom_draw_calls);
+
+        if !geom_verts.is_empty() {
+            if geom_verts.len() > 65536 {
+                geom_verts.truncate(65536);
+                for draw in &mut self.geom_draw_calls {
+                    if draw.vertex_offset >= 65536 {
+                        draw.vertex_count = 0;
+                    } else if draw.vertex_offset + draw.vertex_count > 65536 {
+                        draw.vertex_count = 65536 - draw.vertex_offset;
+                    }
+                }
+            }
+            if let Some(ref g_buf) = self.geom_vertex_buffer {
+                queue.write_buffer(g_buf, 0, bytemuck::cast_slice(&geom_verts));
+            }
+        }
+
+        *self.milkdrop_geom_draw_calls.lock().unwrap_or_else(|e| e.into_inner()) = self.geom_draw_calls.clone();
+        self.milkdrop_warp_vertex_count.store(self.mesh_vertex_count, std::sync::atomic::Ordering::Relaxed);
+
+        self.uniforms.update_with_milkdrop(features, time, dt, resolution, true);
+        queue.write_buffer(
+            self.uniform_buffer.as_ref().unwrap(),
+            0,
+            cast_slice(&[self.uniforms]),
+        );
+        queue.write_buffer(
+            self.storage_buffer.as_ref().unwrap(),
+            0,
+            bytemuck::cast_slice(&features.bins),
+        );
+    }
+
+    fn render(
+        &self,
+        _encoder: &mut wgpu::CommandEncoder,
+        _target_view: &wgpu::TextureView,
+        _intermediate_view: Option<&wgpu::TextureView>,
+        _feedback_view: Option<&wgpu::TextureView>,
+    ) {
+    }
+
+    fn bind_audio_texture(
+        &mut self,
+        device: &wgpu::Device,
+        audio_view: &wgpu::TextureView,
+        _audio_view_isf_fft: &wgpu::TextureView,
+        _audio_view_isf_wave: &wgpu::TextureView,
+    ) {
+        crate::vis::dynamic_effect::recreate_milkdrop_bind_groups(self, device, audio_view);
+    }
+
+    fn bind_textures(
+        &mut self,
+        device: &wgpu::Device,
+        audio_view: &wgpu::TextureView,
+        _audio_view_isf_fft: &wgpu::TextureView,
+        _audio_view_isf_wave: &wgpu::TextureView,
+        feedback_view: &wgpu::TextureView,
+        _intermediate_view: &wgpu::TextureView,
+    ) {
+        crate::vis::dynamic_effect::recreate_milkdrop_bind_groups(self, device, audio_view);
+    }
+
+    fn is_multi_pass(&self) -> bool {
+        true
+    }
+
+    fn is_milkdrop(&self) -> bool {
+        true
+    }
+
+    fn get_fft_attack_decay(&self) -> (f32, f32) {
+        let attack = self.math_engine.get_param_float("fftattack", 0.15) as f32;
+        let decay = self.math_engine.get_param_float("fftdecay", 0.15) as f32;
+        (attack, decay)
+    }
+
+    fn render_graph(&self) -> Option<&RenderGraph> {
+        Some(&self.render_graph)
+    }
+
+    fn render_blurs(&self, encoder: &mut wgpu::CommandEncoder, device: &wgpu::Device) {
+        let pipeline = match self.blur_pipeline.as_ref() {
+            Some(p) => p,
+            None => return,
+        };
+        let sampler = match self.sampler.as_ref() {
+            Some(s) => s,
+            None => return,
+        };
+        let bind_group_layout = match self.bind_group_layout.as_ref() {
+            Some(bgl) => bgl,
+            None => return,
+        };
+
+        let make_blur_bg = |src_view: &wgpu::TextureView| {
+            let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
+            let mut entries = vec![
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.storage_buffer.as_ref().unwrap().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 24,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ];
+
+            if let Some(ref milkdrop_buf) = self.milkdrop_uniform_buffer {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 25,
+                    resource: milkdrop_buf.as_entire_binding(),
+                });
+            }
+
+            for n in 0..10 {
+                let tex_binding = (4 + n * 2) as u32;
+                let samp_binding = (4 + n * 2 + 1) as u32;
+                entries.push(wgpu::BindGroupEntry {
+                    binding: tex_binding,
+                    resource: wgpu::BindingResource::TextureView(&dummy_view),
+                });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: samp_binding,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                });
+            }
+
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Blur Bind Group"),
+                layout: bind_group_layout,
+                entries: &entries,
+            })
+        };
+
+        if let Some((_, blur1_view)) = self.blur_textures[0].as_ref() {
+            let feedback_view = match self.render_graph.feedback_texture_views.get("feedback") {
+                Some((v0, _)) => v0,
+                None => return,
+            };
+            let blur1_bg = make_blur_bg(feedback_view);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Blur1 Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: blur1_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &blur1_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        if let (Some((_, blur1_view)), Some((_, blur2_view))) = (&self.blur_textures[0], &self.blur_textures[1]) {
+            let blur2_bg = make_blur_bg(blur1_view);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Blur2 Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: blur2_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &blur2_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        if let (Some((_, blur2_view)), Some((_, blur3_view))) = (&self.blur_textures[1], &self.blur_textures[2]) {
+            let blur3_bg = make_blur_bg(blur2_view);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Blur3 Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: blur3_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &blur3_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}

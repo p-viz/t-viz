@@ -8,6 +8,10 @@ pub mod isf_uniform;
 pub mod bind_group;
 pub mod geom_pipelines;
 pub mod milkdrop_pipelines;
+pub mod wgsl_effect;
+pub mod shadertoy_effect;
+pub mod isf_effect;
+pub mod milkdrop_effect;
 
 pub use dynamic_effect::DynamicEffect;
 pub use effect_registry::EffectRegistry;

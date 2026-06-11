@@ -1067,7 +1067,7 @@ impl VisualizerApp {
                     };
                     let preset_skipped_reason = if self.cli.dev_mode {
                         let effects = self.gpu_renderer.get_effects_clone();
-                        let mut guard = effects.lock().unwrap();
+                        let mut guard = effects.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(ref mut registry) = *guard {
                             registry.take_preset_skipped_reason()
                         } else {

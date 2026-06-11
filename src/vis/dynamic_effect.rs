@@ -55,7 +55,7 @@ pub struct MilkDropGeometryDraw {
 
 impl RenderGraphDraw for MilkDropGeometryDraw {
     fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
-        let draw_calls = self.geom_draw_calls.lock().unwrap();
+        let draw_calls = self.geom_draw_calls.lock().unwrap_or_else(|e| e.into_inner());
         if draw_calls.is_empty() { return; }
         
         pass.set_vertex_buffer(0, self.geom_vertex_buffer.slice(..));
@@ -1212,7 +1212,7 @@ impl VisualEffect for DynamicEffect {
                 }
             }
 
-            *self.milkdrop_geom_draw_calls.lock().unwrap() = self.geom_draw_calls.clone();
+            *self.milkdrop_geom_draw_calls.lock().unwrap_or_else(|e| e.into_inner()) = self.geom_draw_calls.clone();
             self.milkdrop_warp_vertex_count.store(self.mesh_vertex_count, std::sync::atomic::Ordering::Relaxed);
         }
 

@@ -3,7 +3,7 @@
 
 **t-viz**
 
-GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, WAV, OGG) and renders real-time GPU shader effects in the terminal. Supports ShaderToy GLSL, ISF, and MilkDrop preset formats alongside built-in visualizations.
+GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, WAV, OGG, AAC, MP4, M4A) and renders real-time GPU shader effects in the terminal. Supports ShaderToy GLSL, ISF, and MilkDrop preset formats alongside built-in visualizations.
 
 **Core Value:** Users see real-time GPU-accelerated audio visualization in their terminal from local audio files.
 
@@ -39,12 +39,11 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 |---|---|---|
 | `wgpu` | 22 | WebGPU API — headless GPU rendering, pipeline management, texture operations |
 | `naga` | 22 | GLSL-to-WGSL transpilation (`glsl-in` + `wgsl-out` features) |
-| `bytemuck` | 1.19 | `#[derive(Pod, Zeroable)]` for GPU uniform buffer structs |
-| `bytemuck_derive` | 1.8 | Derive macros for `ShaderUniforms` |
+| `bytemuck` | 1.19 | `#[derive(Pod, Zeroable)]` for GPU uniform buffer structs (using `derive` feature) |
 ### Audio Pipeline
 | Dependency | Version | Purpose |
 |---|---|---|
-| `symphonia` | 0.5 | Audio decoding (features: `mp3`, `flac`, `ogg`, `wav`) |
+| `symphonia` | 0.6 | Audio decoding (features: `mp3`, `flac`, `ogg`, `wav`, `isomp4`, `aac`) |
 | `cpal` | 0.16 | Audio output via system audio device |
 | `rubato` | 2 | Sample rate conversion (FFT-based resampling) |
 | `audioadapter-buffers` | 3 | `InterleavedSlice` for resampler buffer handling |

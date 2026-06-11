@@ -3,7 +3,6 @@ use crate::renderer::pipeline;
 use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, FullscreenQuadDraw};
 use crate::shaders::ShaderToyMetadata;
 use super::VisualEffect;
-use crate::vis::bind_group;
 use bytemuck::cast_slice;
 use bytemuck::Zeroable;
 use std::borrow::Cow;
@@ -269,7 +268,7 @@ impl VisualEffect for ShaderToyEffect {
         audio_view: &wgpu::TextureView,
         _audio_view_isf_fft: &wgpu::TextureView,
         _audio_view_isf_wave: &wgpu::TextureView,
-        feedback_view: &wgpu::TextureView,
+        _feedback_view: &wgpu::TextureView,
         _intermediate_view: &wgpu::TextureView,
     ) {
         crate::vis::dynamic_effect::recreate_shadertoy_bind_groups(

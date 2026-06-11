@@ -4,7 +4,6 @@ use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode
 use crate::shaders::isf::IsfMetadata;
 use crate::vis::isf_uniform;
 use super::VisualEffect;
-use crate::vis::bind_group;
 use bytemuck::cast_slice;
 use bytemuck::Zeroable;
 use std::borrow::Cow;
@@ -19,6 +18,7 @@ pub struct IsfEffect {
     dummy_texture: Option<wgpu::Texture>,
     sampler: Option<wgpu::Sampler>,
     pub(crate) isf_metadata: IsfMetadata,
+    pub(crate) wgsl_source: String,
     isf_uniform_buffer: Option<wgpu::Buffer>,
     isf_uniform_data: Vec<u8>,
     render_graph: RenderGraph,
@@ -28,6 +28,7 @@ impl IsfEffect {
     pub fn new(
         name: impl Into<String>,
         isf_metadata: IsfMetadata,
+        wgsl_source: String,
     ) -> Self {
         Self {
             name: name.into(),
@@ -38,6 +39,7 @@ impl IsfEffect {
             dummy_texture: None,
             sampler: None,
             isf_metadata,
+            wgsl_source,
             isf_uniform_buffer: None,
             isf_uniform_data: Vec::new(),
             render_graph: RenderGraph::new(),
@@ -87,7 +89,8 @@ impl VisualEffect for IsfEffect {
     }
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
-        let layout_entries = crate::vis::dynamic_effect::create_base_layout_entries(true, true, false);
+        let isf_buffer_size = isf_uniform::calculate_isf_buffer_size(&self.isf_metadata.inputs);
+        let layout_entries = crate::vis::dynamic_effect::create_base_layout_entries(true, isf_buffer_size > 0, false);
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(&format!("{} BGL", self.name)),
             entries: &layout_entries,
@@ -110,9 +113,7 @@ impl VisualEffect for IsfEffect {
             }),
         );
 
-        let isf_buffer_size = isf_uniform::calculate_isf_buffer_size(&self.isf_metadata.inputs);
         if isf_buffer_size > 0 {
-            let isf_min_size = wgpu::BufferAddress::from(isf_buffer_size as u32);
             self.isf_uniform_data = isf_uniform::create_isf_uniform_data(&self.isf_metadata.inputs);
             self.isf_uniform_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} ISF Uniforms", self.name)),
@@ -162,9 +163,14 @@ impl VisualEffect for IsfEffect {
                     }
                 }
 
-                for (_other_pass_idx, other_pass) in self.isf_metadata.passes.iter().enumerate() {
+                for (other_pass_idx, other_pass) in self.isf_metadata.passes.iter().enumerate() {
                     if let Some(ref target) = other_pass.target {
-                        node_inputs.push(NodeInput::Feedback(target.clone()));
+                        let node_input = if other_pass_idx >= pass_idx {
+                            NodeInput::Feedback(target.clone())
+                        } else {
+                            NodeInput::Texture(target.clone())
+                        };
+                        node_inputs.push(node_input);
                     }
                 }
 
@@ -275,6 +281,53 @@ impl VisualEffect for IsfEffect {
                     draw_call: Box::new(FullscreenQuadDraw),
                 });
             }
+        } else {
+            let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
+            let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(&format!("{} Shader", self.name)),
+                source: wgpu::ShaderSource::Wgsl(Cow::Owned(self.wgsl_source.clone())),
+            });
+
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(&format!("{} Pipeline", self.name)),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &vs_module,
+                    entry_point: "vs_main",
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &fs_module,
+                    entry_point: "fs_main",
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: config.texture_format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
+            graph.add_node(RenderGraphNode {
+                name: self.name.clone(),
+                pipeline: Some(pipeline),
+                bind_group: None,
+                output: None,
+                inputs: vec![],
+                load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
+                draw_call: Box::new(FullscreenQuadDraw),
+            });
         }
         let _ = graph.compile(device, config);
         self.render_graph = graph;
@@ -335,6 +388,7 @@ impl VisualEffect for IsfEffect {
             audio_view,
             audio_view_isf_fft,
             audio_view_isf_wave,
+            None,
         );
     }
 
@@ -353,6 +407,7 @@ impl VisualEffect for IsfEffect {
             audio_view,
             audio_view_isf_fft,
             audio_view_isf_wave,
+            Some(feedback_view),
         );
     }
 

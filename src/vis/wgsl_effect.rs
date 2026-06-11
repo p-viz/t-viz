@@ -215,7 +215,7 @@ impl VisualEffect for WgslEffect {
 
     fn render(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        _encoder: &mut wgpu::CommandEncoder,
         _target_view: &wgpu::TextureView,
         _intermediate_view: Option<&wgpu::TextureView>,
         _feedback_view: Option<&wgpu::TextureView>,

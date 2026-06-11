@@ -324,7 +324,34 @@ pub fn recreate_isf_bind_groups(
     audio_view: &wgpu::TextureView,
     audio_view_isf_fft: &wgpu::TextureView,
     audio_view_isf_wave: &wgpu::TextureView,
+    feedback_view: Option<&wgpu::TextureView>,
 ) {
+    if effect.isf_metadata.passes.is_empty() {
+        let dummy_view = effect.dummy_texture().as_ref().map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+        let dummy_ref = dummy_view.as_ref().unwrap();
+        let feed_view = feedback_view.unwrap_or(dummy_ref);
+
+        let bg = crate::vis::bind_group::recreate_bind_group(
+            device,
+            effect.bind_group_layout().unwrap(),
+            effect.uniform_buffer().unwrap(),
+            effect.storage_buffer().unwrap(),
+            effect.isf_uniform_buffer(),
+            None,
+            effect.sampler().unwrap(),
+            effect.dummy_texture(),
+            audio_view,
+            feed_view,
+            effect.name(),
+        );
+
+        let rg = effect.render_graph_mut();
+        if !rg.nodes.is_empty() {
+            rg.nodes[0].bind_group = Some(bg);
+        }
+        return;
+    }
+
     let dummy_view = effect.dummy_texture().as_ref().map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
     let dummy_ref = dummy_view.as_ref().unwrap();
     let sampler = effect.sampler().unwrap();
@@ -351,7 +378,11 @@ pub fn recreate_isf_bind_groups(
                 let view = if let Some((v0, v1)) = rg.feedback_texture_views.get(&tex_name) {
                     let sw = *swapped.get(&tex_name).unwrap_or(&false);
                     if is_fb { if sw { v0 } else { v1 } } else { if sw { v1 } else { v0 } }
-                } else { dummy_ref };
+                } else if !is_fb {
+                    rg.texture_views.get(&tex_name).unwrap_or(dummy_ref)
+                } else {
+                    dummy_ref
+                };
 
                 let mut entries = vec![
                     wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
@@ -423,7 +454,11 @@ pub fn recreate_isf_bind_groups(
                         let view = if let Some((v0, v1)) = rg.feedback_texture_views.get(target) {
                             let sw = *swapped.get(target).unwrap_or(&false);
                             if is_fb { if sw { v0 } else { v1 } } else { if sw { v1 } else { v0 } }
-                        } else { dummy_ref };
+                        } else if !is_fb {
+                            rg.texture_views.get(target).unwrap_or(dummy_ref)
+                        } else {
+                            dummy_ref
+                        };
                         channel_views.push((ch, view));
                     }
                 }
@@ -572,7 +607,7 @@ impl DynamicEffect {
                 per_pixel_wgsl_source, has_custom_warp,
             ))
         } else if let Some(metadata) = isf_metadata {
-            DynamicEffect::Isf(IsfEffect::new(name, metadata))
+            DynamicEffect::Isf(IsfEffect::new(name, metadata, _wgsl_source))
         } else if let Some(metadata) = shadertoy_metadata {
             DynamicEffect::ShaderToy(ShaderToyEffect::new(name, metadata))
         } else {

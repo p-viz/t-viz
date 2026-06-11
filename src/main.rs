@@ -33,15 +33,25 @@ fn main() {
         tracing::warn!("[warning] --shader-dir/--shader is deprecated, use --preset instead");
     }
 
-    match t_viz::engine::VisualizerApp::new(cli) {
-        Ok(mut app) => {
-            app.run();
-        }
-        Err(e) => {
-            tracing::error!("Initialization failed: {}", e);
-            std::process::exit(1);
-        }
-    }
+    // Spawn the visualizer application in a separate thread with a larger stack size (4MB).
+    // This prevents stack overflows on Windows in debug mode during Naga's GLSL-to-WGSL transpilation.
+    let handle = std::thread::Builder::new()
+        .name("visualizer-main".to_string())
+        .stack_size(4 * 1024 * 1024)
+        .spawn(move || {
+            match t_viz::engine::VisualizerApp::new(cli) {
+                Ok(mut app) => {
+                    app.run();
+                }
+                Err(e) => {
+                    tracing::error!("Initialization failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        })
+        .expect("Failed to spawn visualizer thread");
+
+    let _ = handle.join();
 }
 
 

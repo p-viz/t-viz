@@ -755,11 +755,10 @@ impl GpuRenderer {
     pub fn readback_pixels(&mut self, dest: &mut [u8]) -> Result<(), GpuError> {
         let read_idx = 1 - self.current_write_buffer_idx;
         
-        let mut attempts = 0;
-        while self.mapped_flags[read_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING && attempts < 100 {
+        // Wait for the GPU to complete the mapping. device.poll(Maintain::Wait) processes
+        // asynchronous mapping callbacks. A single call is sufficient.
+        if self.mapped_flags[read_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING {
             self.device.poll(wgpu::Maintain::Wait);
-            std::thread::yield_now();
-            attempts += 1;
         }
 
         if self.mapped_flags[read_idx].load(Ordering::SeqCst) != BUFFER_STATE_MAPPED {

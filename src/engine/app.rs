@@ -28,7 +28,7 @@ use crate::vis::{EffectRegistry, PresetSource};
 /// Convert seconds since the Unix epoch (1970-01-01 00:00:00 UTC) to a UTC
 /// (year, month, day) triple. Uses Howard Hinnant's `days_from_civil` algorithm
 /// in reverse so we don't pull in `chrono`/`time` for one calendar conversion.
-fn unix_epoch_to_utc_date(secs: i64) -> (i64, u32, u32) {
+pub(crate) fn unix_epoch_to_utc_date(secs: i64) -> (i64, u32, u32) {
     const SECS_PER_DAY: i64 = 86_400;
     let days = secs.div_euclid(SECS_PER_DAY);
     let z = days + 719_468;
@@ -1170,5 +1170,32 @@ impl VisualizerApp {
         if let Err(err) = result {
             eprintln!("Application panicked: {:?}", err);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unix_epoch_to_utc_date;
+
+    #[test]
+    fn test_unix_epoch_to_utc_date_epoch() {
+        assert_eq!(unix_epoch_to_utc_date(0), (1970, 1, 1));
+    }
+
+    #[test]
+    fn test_unix_epoch_to_utc_date_known_dates() {
+        assert_eq!(unix_epoch_to_utc_date(946_684_800), (2000, 1, 1));
+        assert_eq!(unix_epoch_to_utc_date(1_709_205_296), (2024, 2, 29));
+        assert_eq!(unix_epoch_to_utc_date(1_780_434_600), (2026, 6, 2));
+    }
+
+    #[test]
+    fn test_unix_epoch_to_utc_date_rollover_boundaries() {
+        assert_eq!(unix_epoch_to_utc_date(1_709_164_799), (2024, 2, 28));
+        assert_eq!(unix_epoch_to_utc_date(1_709_164_800), (2024, 2, 29));
+        assert_eq!(unix_epoch_to_utc_date(1_709_251_199), (2024, 2, 29));
+        assert_eq!(unix_epoch_to_utc_date(1_709_251_200), (2024, 3, 1));
+        assert_eq!(unix_epoch_to_utc_date(1_735_689_599), (2024, 12, 31));
+        assert_eq!(unix_epoch_to_utc_date(1_735_689_600), (2025, 1, 1));
     }
 }

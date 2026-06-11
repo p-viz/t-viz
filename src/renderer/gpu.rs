@@ -680,11 +680,12 @@ impl GpuRenderer {
             );
         }
 
+        drop(registry_guard);
+
         if use_multi_pass {
             std::mem::swap(&mut self.feedback_target, &mut self.intermediate_target);
         }
 
-        drop(registry_guard);
         self.queue.submit(std::iter::once(encoder.finish()));
         Ok(())
     }

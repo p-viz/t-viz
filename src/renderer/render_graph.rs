@@ -177,7 +177,7 @@ impl RenderGraph {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
-        external_textures: &HashMap<String, &wgpu::TextureView>,
+external_textures: &[(String, &wgpu::TextureView)],
         features: &AudioFeatures,
     ) {
         self.execute_with_callback(encoder, target_view, external_textures, features, |_, _| {});
@@ -189,7 +189,7 @@ impl RenderGraph {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
-        _external_textures: &HashMap<String, &wgpu::TextureView>,
+        _external_textures: &[(String, &wgpu::TextureView)],
         features: &AudioFeatures,
         mut pre_node_callback: impl FnMut(&mut wgpu::CommandEncoder, &str),
     ) {
@@ -254,11 +254,11 @@ impl RenderGraph {
     pub fn get_input_view<'a>(
         &'a self,
         input: &NodeInput,
-        external_textures: &HashMap<String, &'a wgpu::TextureView>,
+        external_textures: &[(String, &'a wgpu::TextureView)],
     ) -> Result<&'a wgpu::TextureView, String> {
         match input {
             NodeInput::External(ext_name) => {
-                external_textures.get(ext_name).copied().ok_or_else(|| {
+                external_textures.iter().find(|(k, _)| k == ext_name).map(|(_, v)| *v).ok_or_else(|| {
                     format!("External texture '{}' not found in arguments", ext_name)
                 })
             }

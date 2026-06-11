@@ -1,6 +1,5 @@
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::collections::HashMap;
 
 use crate::fft::features::AudioFeatures;
 use crate::engine::state::EngineState;
@@ -389,8 +388,7 @@ impl GpuRenderer {
                     old_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
                     old_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                     if let Some(graph) = old_effect.render_graph() {
-                        let mut external_textures = HashMap::new();
-                        external_textures.insert("audio".to_string(), at_view);
+                        let external_textures = [("audio".to_string(), at_view)];
                         graph.execute_with_callback(&mut encoder, &old_view, &external_textures, features, |enc, node_name| {
                             if node_name == "Composite Pass" && old_effect.is_milkdrop() {
                                 old_effect.render_blurs(enc, &self.device);
@@ -420,8 +418,7 @@ impl GpuRenderer {
                     new_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
                     new_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                     if let Some(graph) = new_effect.render_graph() {
-                        let mut external_textures = HashMap::new();
-                        external_textures.insert("audio".to_string(), at_view);
+                        let external_textures = [("audio".to_string(), at_view)];
                         graph.execute_with_callback(&mut encoder, &new_view, &external_textures, features, |enc, node_name| {
                             if node_name == "Composite Pass" && new_effect.is_milkdrop() {
                                 new_effect.render_blurs(enc, &self.device);
@@ -469,8 +466,7 @@ impl GpuRenderer {
                         target_active_idx = Some(crossfade.new_effect_index);
                         clear_crossfade = true;
                         if let Some(graph) = new_effect.render_graph() {
-                            let mut external_textures = HashMap::new();
-                            external_textures.insert("audio".to_string(), at_view);
+                            let external_textures = [("audio".to_string(), at_view)];
                             graph.execute_with_callback(&mut encoder, &self.render_target.view, &external_textures, features, |enc, node_name| {
                                 if node_name == "Composite Pass" && new_effect.is_milkdrop() {
                                     new_effect.render_blurs(enc, &self.device);
@@ -504,8 +500,7 @@ impl GpuRenderer {
                         old_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
                         old_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                         if let Some(graph) = old_effect.render_graph() {
-                            let mut external_textures = HashMap::new();
-                            external_textures.insert("audio".to_string(), at_view);
+                            let external_textures = [("audio".to_string(), at_view)];
                             graph.execute_with_callback(&mut encoder, &self.render_target.view, &external_textures, features, |enc, node_name| {
                                 if node_name == "Composite Pass" && old_effect.is_milkdrop() {
                                     old_effect.render_blurs(enc, &self.device);
@@ -522,8 +517,7 @@ impl GpuRenderer {
                                 self.last_successful_index = Some(eq_idx);
                                 eq_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
                                 if let Some(graph) = eq_effect.render_graph() {
-                                    let mut external_textures = HashMap::new();
-                                    external_textures.insert("audio".to_string(), at_view);
+                                    let external_textures = [("audio".to_string(), at_view)];
                                     graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
                                 } else {
                                     eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
@@ -548,8 +542,7 @@ impl GpuRenderer {
                     );
                     active_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                     if let Some(graph) = active_effect.render_graph() {
-                        let mut external_textures = HashMap::new();
-                        external_textures.insert("audio".to_string(), at_view);
+                        let external_textures = [("audio".to_string(), at_view)];
                         graph.execute_with_callback(&mut encoder, &self.render_target.view, &external_textures, features, |enc, node_name| {
                             if node_name == "Composite Pass" && active_effect.is_milkdrop() {
                                 active_effect.render_blurs(enc, &self.device);
@@ -588,8 +581,7 @@ impl GpuRenderer {
                                 );
                                 prev_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
                                 if let Some(graph) = prev_effect.render_graph() {
-                                    let mut external_textures = HashMap::new();
-                                    external_textures.insert("audio".to_string(), at_view);
+                                    let external_textures = [("audio".to_string(), at_view)];
                                     graph.execute_with_callback(&mut encoder, &self.render_target.view, &external_textures, features, |enc, node_name| {
                                         if node_name == "Composite Pass" && prev_effect.is_milkdrop() {
                                             prev_effect.render_blurs(enc, &self.device);
@@ -617,8 +609,7 @@ impl GpuRenderer {
                                     (self.config.width, self.config.height),
                                 );
                                 if let Some(graph) = eq_effect.render_graph() {
-                                    let mut external_textures = HashMap::new();
-                                    external_textures.insert("audio".to_string(), at_view);
+                                    let external_textures = [("audio".to_string(), at_view)];
                                     graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
                                 } else {
                                     eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));

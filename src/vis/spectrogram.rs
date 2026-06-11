@@ -5,7 +5,6 @@ use super::VisualEffect;
 use bytemuck::cast_slice;
 use bytemuck::Zeroable;
 use wgpu::util::DeviceExt;
-use std::collections::HashMap;
 
 pub struct SpectrogramEffect {
     name: String,
@@ -283,7 +282,7 @@ impl VisualEffect for SpectrogramEffect {
         _intermediate_view: Option<&wgpu::TextureView>,
         _feedback_view: Option<&wgpu::TextureView>,
     ) {
-        let external_textures = HashMap::new();
+        let external_textures: [(String, &wgpu::TextureView); 0] = [];
         self.render_graph.execute(encoder, target_view, &external_textures, &AudioFeatures::default());
     }
 

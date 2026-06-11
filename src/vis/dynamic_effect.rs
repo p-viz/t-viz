@@ -1250,7 +1250,7 @@ impl VisualEffect for DynamicEffect {
         _feedback_view: Option<&wgpu::TextureView>,
     ) {
         if !self.render_graph.nodes.is_empty() {
-            let external_textures = std::collections::HashMap::new();
+            let external_textures: [(String, &wgpu::TextureView); 0] = [];
             let dummy_features = AudioFeatures::default();
             self.render_graph.execute(encoder, target_view, &external_textures, &dummy_features);
             return;
@@ -1851,8 +1851,7 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
         let dummy_view = self.dummy_texture.as_ref().unwrap().create_view(&wgpu::TextureViewDescriptor::default());
         let sampler = self.sampler.as_ref().unwrap();
 
-        let mut external_textures = std::collections::HashMap::new();
-        external_textures.insert("audio".to_string(), audio_view);
+        let external_textures = [("audio".to_string(), audio_view)];
 
         if self.math_engine.is_some() {
             for node in &mut self.render_graph.nodes {
@@ -2028,7 +2027,7 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
 
                                 match &node_input {
                                     NodeInput::External(ext_name) => {
-                                        external_textures.get(ext_name).copied().unwrap_or(&dummy_view)
+                                        external_textures.iter().find(|(k, _)| k == ext_name).map(|(_, v)| *v).unwrap_or(&dummy_view)
                                     }
                                     NodeInput::Texture(name) => {
                                         if self.render_graph.feedback_texture_views.contains_key(name) {
@@ -2230,7 +2229,7 @@ fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_l
 
                             let view = match &node_input {
                                 NodeInput::External(ext_name) => {
-                                    external_textures.get(ext_name).copied().unwrap_or(&dummy_view)
+                                    external_textures.iter().find(|(k, _)| k == ext_name).map(|(_, v)| *v).unwrap_or(&dummy_view)
                                 }
                                 NodeInput::Texture(name) => {
                                     if self.render_graph.feedback_texture_views.contains_key(name) {

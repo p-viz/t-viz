@@ -1897,7 +1897,6 @@ version = "0.0.8"
 dependencies = [
  "audioadapter-buffers",
  "bytemuck",
- "bytemuck_derive",
  "clap",
  "cpal",
  "crossterm",

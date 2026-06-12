@@ -185,12 +185,20 @@ impl VisualizerApp {
             self.linear_centers = LinearBinCenters::new(sample_rate, sample_rate / 4.0);
         }
 
-        let fft_buf = self.audio.player_fft_buffer();
+        // Drain the FFT ring buffer if the decode thread requested a clear (EOF/error)
+        if self.audio.take_fft_clear_flag() {
+            self.audio.fft_consumer_drain();
+        }
+
+        let available = self.audio.fft_consumer_len();
+        if available == 0 {
+            return None;
+        }
 
         let (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r) = {
-            let guard = fft_buf.lock().unwrap_or_else(|e| e.into_inner());
+            let mut read_buf = vec![0.0f32; available.min(FFT_SIZE * 2)];
+            let n = self.audio.fft_consumer_pop(&mut read_buf);
             let channels = self.audio.channels() as usize;
-            let n = guard.len();
 
             let mut left_samples = [0.0f32; FFT_SIZE];
             let mut right_samples = [0.0f32; FFT_SIZE];
@@ -200,15 +208,15 @@ impl VisualizerApp {
                 let start_idx = n.saturating_sub(to_copy);
                 let pairs = (to_copy / 2).min(FFT_SIZE);
                 for i in 0..pairs {
-                    left_samples[i] = guard[start_idx + i * 2];
-                    right_samples[i] = guard[start_idx + i * 2 + 1];
+                    left_samples[i] = read_buf[start_idx + i * 2];
+                    right_samples[i] = read_buf[start_idx + i * 2 + 1];
                 }
             } else {
                 let to_copy = n.min(FFT_SIZE);
                 let start_idx = n.saturating_sub(to_copy);
                 for i in 0..to_copy {
-                    left_samples[i] = guard[start_idx + i];
-                    right_samples[i] = guard[start_idx + i];
+                    left_samples[i] = read_buf[start_idx + i];
+                    right_samples[i] = read_buf[start_idx + i];
                 }
             }
 
@@ -221,34 +229,33 @@ impl VisualizerApp {
                 let start_idx = n.saturating_sub(to_copy);
                 let pairs = (to_copy / 2).min(512);
                 for i in 0..pairs {
-                    left_waveform[i] = guard[start_idx + i * 2];
-                    right_waveform[i] = guard[start_idx + i * 2 + 1];
+                    left_waveform[i] = read_buf[start_idx + i * 2];
+                    right_waveform[i] = read_buf[start_idx + i * 2 + 1];
                     waveform[i] = (left_waveform[i] + right_waveform[i]) * 0.5;
                 }
             } else {
                 let to_copy = n.min(512);
                 let start_idx = n.saturating_sub(to_copy);
                 for i in 0..to_copy {
-                    left_waveform[i] = guard[start_idx + i];
-                    right_waveform[i] = guard[start_idx + i];
-                    waveform[i] = guard[start_idx + i];
+                    left_waveform[i] = read_buf[start_idx + i];
+                    right_waveform[i] = read_buf[start_idx + i];
+                    waveform[i] = read_buf[start_idx + i];
                 }
             }
 
-            let sample_len = guard.len();
-            let (rms_l, rms_r) = if sample_len >= 2 {
-                let count = sample_len / 2;
+            let (rms_l, rms_r) = if n >= 2 {
+                let count = n / 2;
                 let mut sum_l = 0.0f32;
                 let mut sum_r = 0.0f32;
                 for i in 0..count {
-                    sum_l += guard[i * 2] * guard[i * 2];
-                    sum_r += guard[i * 2 + 1] * guard[i * 2 + 1];
+                    sum_l += read_buf[i * 2] * read_buf[i * 2];
+                    sum_r += read_buf[i * 2 + 1] * read_buf[i * 2 + 1];
                 }
                 ((sum_l / count as f32).sqrt(), (sum_r / count as f32).sqrt())
             } else {
-                let sum: f32 = guard.iter().map(|s| s * s).sum();
-                let rms = if sample_len > 0 {
-                    (sum / sample_len as f32).sqrt()
+                let sum: f32 = read_buf.iter().map(|s| s * s).sum();
+                let rms = if n > 0 {
+                    (sum / n as f32).sqrt()
                 } else {
                     0.0
                 };

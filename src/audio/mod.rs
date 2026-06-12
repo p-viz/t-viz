@@ -11,24 +11,28 @@ pub use seek::{SeekError, SeekTarget};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ringbuf::HeapRb;
+use ringbuf::{HeapCons, HeapProd, HeapRb, traits::*};
 
 /// Unified audio engine that orchestrates loading, playback, and seeking.
 pub struct AudioEngine {
     loader: AudioLoader,
     player: Option<AudioPlayer>,
     dummy_buffer: Arc<Mutex<HeapRb<f32>>>,
-    dummy_fft_buffer: Arc<Mutex<Vec<f32>>>,
+    _dummy_fft_prod: Arc<Mutex<HeapProd<f32>>>,
+    dummy_fft_cons: Option<HeapCons<f32>>,
 }
 
 impl AudioEngine {
     /// Create a new empty AudioEngine.
     pub fn new() -> Self {
+        let fft_rb = HeapRb::<f32>::new(4096);
+        let (dummy_fft_prod, dummy_fft_cons) = fft_rb.split();
         Self {
             loader: AudioLoader::new(),
             player: None,
             dummy_buffer: Arc::new(Mutex::new(HeapRb::<f32>::new(4096))),
-            dummy_fft_buffer: Arc::new(Mutex::new(Vec::new())),
+            _dummy_fft_prod: Arc::new(Mutex::new(dummy_fft_prod)),
+            dummy_fft_cons: Some(dummy_fft_cons),
         }
     }
 
@@ -110,15 +114,16 @@ impl AudioEngine {
         let channels = 2;
         let capacity = 65536;
         let ring_buffer = Arc::new(Mutex::new(HeapRb::<f32>::new(capacity)));
-        let fft_buffer = Arc::new(Mutex::new(Vec::new()));
-        let fft_buffer_size = crate::fft::eq_bins::FFT_SIZE * 2;
+        let fft_rb = HeapRb::<f32>::new(crate::fft::eq_bins::FFT_SIZE * 2);
+        let (fft_prod, fft_cons) = fft_rb.split();
+        let fft_prod = Arc::new(Mutex::new(fft_prod));
 
         let loopback_player = AudioPlayer::new_for_loopback(
             sample_rate,
             channels,
             ring_buffer,
-            fft_buffer,
-            fft_buffer_size,
+            fft_prod,
+            fft_cons,
         );
 
         self.player = Some(loopback_player);
@@ -188,13 +193,47 @@ impl AudioEngine {
             .unwrap_or(false)
     }
 
-    /// Expose FFT snapshot buffer (dedicated — not shared with cpal).
-    /// Falls back to an empty dummy buffer when no audio is loaded.
-    pub fn player_fft_buffer(&self) -> Arc<Mutex<Vec<f32>>> {
+    /// Get the number of samples available in the FFT ring buffer.
+    /// Falls back to 0 when no audio is loaded.
+    pub fn fft_consumer_len(&self) -> usize {
         self.player
             .as_ref()
-            .map(|p| p.fft_buffer())
-            .unwrap_or_else(|| self.dummy_fft_buffer.clone())
+            .map(|p| p.fft_consumer_len())
+            .unwrap_or_else(|| {
+                self.dummy_fft_cons
+                    .as_ref()
+                    .map(|c| c.occupied_len())
+                    .unwrap_or(0)
+            })
+    }
+
+    /// Pop samples from the FFT ring buffer into the provided slice.
+    /// Returns the number of samples actually popped.
+    pub fn fft_consumer_pop(&mut self, buf: &mut [f32]) -> usize {
+        if let Some(ref mut player) = self.player {
+            player.fft_consumer_pop(buf)
+        } else if let Some(ref mut cons) = self.dummy_fft_cons {
+            cons.pop_slice(buf)
+        } else {
+            0
+        }
+    }
+
+    /// Drain all samples from the FFT ring buffer.
+    pub fn fft_consumer_drain(&mut self) {
+        if let Some(ref mut player) = self.player {
+            player.fft_consumer_drain();
+        } else if let Some(ref mut cons) = self.dummy_fft_cons {
+            cons.clear();
+        }
+    }
+
+    /// Check if the decode thread requested an FFT buffer clear.
+    pub fn take_fft_clear_flag(&self) -> bool {
+        self.player
+            .as_ref()
+            .map(|p| p.take_fft_clear_flag())
+            .unwrap_or(false)
     }
 
     /// Get the track metadata of the currently loaded audio.

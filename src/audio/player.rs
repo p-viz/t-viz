@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use audioadapter_buffers::direct::InterleavedSlice;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use ringbuf::{HeapRb, traits::*};
+use ringbuf::{HeapCons, HeapProd, HeapRb, traits::*};
 use rubato::{Fft, FixedSync, Resampler};
 
 use crate::audio::loader::{LoadedAudio, TrackMeta, decode_packet_to_f32};
@@ -47,7 +47,9 @@ impl std::error::Error for PlayerError {
 pub struct AudioPlayer {
     stream: Option<cpal::Stream>,
     ring_buffer: Arc<Mutex<HeapRb<f32>>>,
-    fft_buffer: Arc<Mutex<Vec<f32>>>,
+    fft_prod: Arc<Mutex<HeapProd<f32>>>,
+    fft_cons: HeapCons<f32>,
+    fft_clear_flag: Arc<AtomicBool>,
     loaded_audio: Option<Arc<Mutex<LoadedAudio>>>,
     sample_rate: u32,
     channels: u16,
@@ -58,7 +60,6 @@ pub struct AudioPlayer {
     pause_flag: Arc<AtomicBool>,
     paused_ack: Arc<AtomicBool>,
     decode_handle: Option<thread::JoinHandle<()>>,
-    fft_buffer_size: usize,
     track_meta: Option<TrackMeta>,
     pub track_ended: Arc<AtomicBool>,
 }
@@ -69,13 +70,15 @@ impl AudioPlayer {
         sample_rate: u32,
         channels: u16,
         ring_buffer: Arc<Mutex<HeapRb<f32>>>,
-        fft_buffer: Arc<Mutex<Vec<f32>>>,
-        fft_buffer_size: usize,
+        fft_prod: Arc<Mutex<HeapProd<f32>>>,
+        fft_cons: HeapCons<f32>,
     ) -> Self {
         Self {
             stream: None,
             ring_buffer,
-            fft_buffer,
+            fft_prod,
+            fft_cons,
+            fft_clear_flag: Arc::new(AtomicBool::new(false)),
             loaded_audio: None,
             sample_rate,
             channels,
@@ -86,7 +89,6 @@ impl AudioPlayer {
             pause_flag: Arc::new(AtomicBool::new(false)),
             paused_ack: Arc::new(AtomicBool::new(false)),
             decode_handle: None,
-            fft_buffer_size,
             track_meta: None,
             track_ended: Arc::new(AtomicBool::new(false)),
         }
@@ -110,14 +112,18 @@ impl AudioPlayer {
         let capacity = 65536;
         let ring_buffer = Arc::new(Mutex::new(HeapRb::<f32>::new(capacity)));
 
-        // FFT snapshot buffer — updated by decode thread each cycle
-        let fft_buffer = Arc::new(Mutex::new(Vec::new()));
-        let fft_buffer_size = FFT_SIZE * 2;
+        // FFT snapshot ring buffer — lock-free SPSC.
+        // Producer: cpal callback pushes resampled output.
+        // Consumer: main loop pops for FFT analysis.
+        let fft_rb = HeapRb::<f32>::new(FFT_SIZE * 2);
+        let (fft_prod, fft_cons) = fft_rb.split();
 
         Ok(Self {
             stream: None,
             ring_buffer,
-            fft_buffer,
+            fft_prod: Arc::new(Mutex::new(fft_prod)),
+            fft_cons,
+            fft_clear_flag: Arc::new(AtomicBool::new(false)),
             loaded_audio: Some(Arc::new(Mutex::new(loaded))),
             sample_rate,
             channels: 2,
@@ -128,7 +134,6 @@ impl AudioPlayer {
             pause_flag: Arc::new(AtomicBool::new(false)),
             paused_ack: Arc::new(AtomicBool::new(false)),
             decode_handle: None,
-            fft_buffer_size,
             track_meta,
             track_ended: Arc::new(AtomicBool::new(false)),
         })
@@ -165,19 +170,14 @@ impl AudioPlayer {
 
         let sample_rate = config.sample_rate.0;
         let channels = config.channels;
-        let fft_buf_cb = self.fft_buffer.clone();
-        let fft_buf_size_cb = self.fft_buffer_size;
+        let fft_prod_cb = self.fft_prod.clone();
 
         let stream = device
             .build_input_stream::<f32, _, _>(
                 &config,
                 move |input: &[f32], _: &cpal::InputCallbackInfo| {
-                    if let Ok(mut fb) = fft_buf_cb.lock() {
-                        fb.extend_from_slice(input);
-                        if fb.len() > fft_buf_size_cb {
-                            let drain_len = fb.len() - fft_buf_size_cb;
-                            fb.drain(..drain_len);
-                        }
+                    if let Ok(mut prod) = fft_prod_cb.lock() {
+                        let _ = prod.push_slice(input);
                     }
                 },
                 on_error,
@@ -247,20 +247,15 @@ impl AudioPlayer {
 
         let (stream, device_rate) = {
             let rb = self.ring_buffer.clone();
-            let fft_buf_cb = self.fft_buffer.clone();
-            let fft_buf_size_cb = self.fft_buffer_size;
+            let fft_prod_cb = self.fft_prod.clone();
             let cb = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 if let Ok(mut g) = rb.lock() {
                     for sample in data.iter_mut() {
                         *sample = g.try_pop().unwrap_or(0.0);
                     }
                 }
-                if let Ok(mut fb) = fft_buf_cb.lock() {
-                    fb.extend_from_slice(data);
-                    if fb.len() > fft_buf_size_cb {
-                        let drain_len = fb.len() - fft_buf_size_cb;
-                        fb.drain(..drain_len);
-                    }
+                if let Ok(mut prod) = fft_prod_cb.lock() {
+                    let _ = prod.push_slice(data);
                 }
             };
             match device.build_output_stream::<f32, _, _>(&config, cb, on_error, None) {
@@ -280,20 +275,15 @@ impl AudioPlayer {
                     );
                     let dr = default_cfg.sample_rate.0;
                     let rb2 = self.ring_buffer.clone();
-                    let fft_buf_cb2 = self.fft_buffer.clone();
-                    let fft_buf_size_cb2 = self.fft_buffer_size;
+                    let fft_prod_cb2 = self.fft_prod.clone();
                     let cb2 = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                         if let Ok(mut g) = rb2.lock() {
                             for sample in data.iter_mut() {
                                 *sample = g.try_pop().unwrap_or(0.0);
                             }
                         }
-                        if let Ok(mut fb) = fft_buf_cb2.lock() {
-                            fb.extend_from_slice(data);
-                            if fb.len() > fft_buf_size_cb2 {
-                                let drain_len = fb.len() - fft_buf_size_cb2;
-                                fb.drain(..drain_len);
-                            }
+                        if let Ok(mut prod) = fft_prod_cb2.lock() {
+                            let _ = prod.push_slice(data);
                         }
                     };
                     let s = device
@@ -312,8 +302,7 @@ impl AudioPlayer {
         // Takes Arc clones of ring buffer, loaded_audio, and atomics for thread safety.
         // Thread lifecycle: runs while stop_flag is false; pauses when pause_flag is true.
         let rb = self.ring_buffer.clone();
-        let fft_buf = self.fft_buffer.clone();
-        let _fft_buf_size = self.fft_buffer_size;
+        let fft_clear = self.fft_clear_flag.clone();
         let loaded = self
             .loaded_audio
             .as_ref()
@@ -402,9 +391,7 @@ impl AudioPlayer {
                         Ok(Some(pkt)) => Some(pkt),
                         Ok(None) => {
                             track_ended_flag.store(true, Ordering::SeqCst);
-                            if let Ok(mut fb) = fft_buf.lock() {
-                                fb.clear();
-                            }
+                            fft_clear.store(true, Ordering::Release);
                             None // End of stream — exit decode loop
                         }
                         Err(symphonia::core::errors::Error::ResetRequired) => {
@@ -426,9 +413,7 @@ impl AudioPlayer {
                             );
                             tracing::error!("Decode error: {}", e);
                             track_ended_flag.store(true, Ordering::Release);
-                            if let Ok(mut fb) = fft_buf.lock() {
-                                fb.clear();
-                            }
+                            fft_clear.store(true, Ordering::Release);
                             None
                         }
                     }
@@ -588,10 +573,8 @@ impl AudioPlayer {
             self.is_paused = true;
             self.is_playing = false;
 
-            // Clear FFT snapshot buffer on pause
-            if let Ok(mut fft_buf) = self.fft_buffer.lock() {
-                fft_buf.clear();
-            }
+            // Clear FFT snapshot ring buffer on pause
+            self.fft_cons.clear();
         }
     }
 
@@ -619,10 +602,8 @@ impl AudioPlayer {
             rb.clear();
         }
 
-        // Clear FFT snapshot buffer on stop
-        if let Ok(mut fft_buf) = self.fft_buffer.lock() {
-            fft_buf.clear();
-        }
+        // Clear FFT snapshot ring buffer on stop
+        self.fft_cons.clear();
 
         self.is_playing = false;
         self.is_paused = false;
@@ -653,12 +634,26 @@ impl AudioPlayer {
         self.ring_buffer.clone()
     }
 
-    /// Return reference to FFT snapshot buffer.
-    /// Updated by decode thread each cycle with the latest resampled output.
-    /// Main loop reads from this instead of the ring buffer to avoid
-    /// stealing samples from the cpal playback callback.
-    pub fn fft_buffer(&self) -> Arc<Mutex<Vec<f32>>> {
-        self.fft_buffer.clone()
+    /// Return reference to FFT snapshot ring buffer consumer.
+    /// The main loop reads from this for FFT analysis.
+    pub fn fft_consumer_len(&self) -> usize {
+        self.fft_cons.occupied_len()
+    }
+
+    /// Pop samples from the FFT ring buffer into the provided slice.
+    /// Returns the number of samples actually popped.
+    pub fn fft_consumer_pop(&mut self, buf: &mut [f32]) -> usize {
+        self.fft_cons.pop_slice(buf)
+    }
+
+    /// Drain all samples from the FFT ring buffer.
+    pub fn fft_consumer_drain(&mut self) {
+        self.fft_cons.clear();
+    }
+
+    /// Check if the decode thread requested an FFT buffer clear.
+    pub fn take_fft_clear_flag(&self) -> bool {
+        self.fft_clear_flag.swap(false, Ordering::Acquire)
     }
 
     /// Check if the track has ended (EOF or decode error).
@@ -963,11 +958,13 @@ mod tests {
 
     #[test]
     fn test_stop_clears_pause_state() {
-        use ringbuf::HeapRb;
+        use ringbuf::{HeapRb, traits::*};
         use std::sync::atomic::Ordering;
         let ring = Arc::new(Mutex::new(HeapRb::<f32>::new(4096)));
-        let fft_buf = Arc::new(Mutex::new(Vec::new()));
-        let mut player = AudioPlayer::new_for_loopback(48000, 2, ring, fft_buf, 4096);
+        let fft_rb = HeapRb::<f32>::new(4096);
+        let (fft_prod, fft_cons) = fft_rb.split();
+        let fft_prod = Arc::new(Mutex::new(fft_prod));
+        let mut player = AudioPlayer::new_for_loopback(48000, 2, ring, fft_prod, fft_cons);
         player.pause_flag.store(true, Ordering::Release);
         player.paused_ack.store(true, Ordering::Release);
         player.stop();

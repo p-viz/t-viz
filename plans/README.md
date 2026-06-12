@@ -37,7 +37,7 @@ your row in the "Status" column when done.
 
 | Plan | Title | Category | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
-| 017  | Replace fft_buffer Mutex with lock-free ring buffer | bug+perf | M | — | TODO |
+| 017  | Replace fft_buffer Mutex with lock-free ring buffer | bug+perf | M | — | DONE |
 | 018  | Add characterization tests for `frame.rs::process_frame` | tests | L | — | TODO |
 
 ### Batch 4 — Architecture (planned)

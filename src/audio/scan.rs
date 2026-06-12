@@ -133,10 +133,11 @@ pub fn parse_m3u(path: &Path) -> Vec<String> {
         };
 
         if let Some(ref pc) = parent_canon_opt
-            && !resolved_canon.starts_with(pc) {
-                tracing::warn!("Skipping playlist entry outside parent dir: {}", trimmed);
-                continue;
-            }
+            && !resolved_canon.starts_with(pc)
+        {
+            tracing::warn!("Skipping playlist entry outside parent dir: {}", trimmed);
+            continue;
+        }
 
         let ext = resolved_canon
             .extension()

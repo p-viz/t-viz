@@ -325,12 +325,13 @@ mod tests {
     use super::*;
 
     fn make_features(energy: f32) -> AudioFeatures {
-        let mut f = AudioFeatures::default();
-        f.total_energy = energy;
-        f.bass = energy * 0.5;
-        f.mid = energy * 0.3;
-        f.treble = energy * 0.2;
-        f
+        AudioFeatures {
+            total_energy: energy,
+            bass: energy * 0.5,
+            mid: energy * 0.3,
+            treble: energy * 0.2,
+            ..Default::default()
+        }
     }
 
     #[test]

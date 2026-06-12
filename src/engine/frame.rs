@@ -51,15 +51,16 @@ pub fn process_frame(ctx: FrameContext) -> bool {
     }
 
     if app.state.is_visualizing()
-        && let Some(features) = app.process_audio_frame(dt) {
-            let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                app.render_frame(&features, dt);
-                app.downsample_and_output(&features, hot_reload_error);
-            }));
-            if let Err(panic_err) = frame_result {
-                tracing::error!("Frame processing panicked: {:?}", panic_err);
-            }
+        && let Some(features) = app.process_audio_frame(dt)
+    {
+        let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            app.render_frame(&features, dt);
+            app.downsample_and_output(&features, hot_reload_error);
+        }));
+        if let Err(panic_err) = frame_result {
+            tracing::error!("Frame processing panicked: {:?}", panic_err);
         }
+    }
 
     true
 }
@@ -123,32 +124,29 @@ impl VisualizerApp {
 
     fn sync_effects_state(&mut self) {
         if let Ok(mut s) = self.shared_state.lock()
-            && s.transient.effects_dirty {
-                s.transient.effects_dirty = false;
-                self.state.preset.total_presets = self.gpu_renderer.effect_count();
-                if self.state.preset.current_preset >= self.state.preset.total_presets {
-                    self.state.preset.current_preset = 0;
-                }
-                self.gpu_renderer
-                    .activate_effect(self.state.preset.current_preset);
-
-                if self.state.preset.preset_shuffle {
-                    self.state.preset.preset_shuffle_order =
-                        (0..self.state.preset.total_presets).collect();
-                    use rand::seq::SliceRandom;
-                    self.state
-                        .preset
-                        .preset_shuffle_order
-                        .shuffle(&mut rand::thread_rng());
-                }
-
-                let _ = self.gpu_renderer.clear_crossfade();
-                Self::trigger_prefetch_for_current(
-                    &self.gpu_renderer,
-                    &self.state,
-                    &self.shared_state,
-                );
+            && s.transient.effects_dirty
+        {
+            s.transient.effects_dirty = false;
+            self.state.preset.total_presets = self.gpu_renderer.effect_count();
+            if self.state.preset.current_preset >= self.state.preset.total_presets {
+                self.state.preset.current_preset = 0;
             }
+            self.gpu_renderer
+                .activate_effect(self.state.preset.current_preset);
+
+            if self.state.preset.preset_shuffle {
+                self.state.preset.preset_shuffle_order =
+                    (0..self.state.preset.total_presets).collect();
+                use rand::seq::SliceRandom;
+                self.state
+                    .preset
+                    .preset_shuffle_order
+                    .shuffle(&mut rand::thread_rng());
+            }
+
+            let _ = self.gpu_renderer.clear_crossfade();
+            Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.shared_state);
+        }
     }
 
     pub fn decrement_hot_reload_timer(&mut self) -> Option<String> {
@@ -225,8 +223,10 @@ impl VisualizerApp {
             } else {
                 let to_copy = n.min(FFT_SIZE);
                 let start_idx = n.saturating_sub(to_copy);
-                left_samples[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-                right_samples[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
+                left_samples[..to_copy]
+                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
+                right_samples[..to_copy]
+                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
             }
 
             let mut waveform = [0.0f32; 512];
@@ -245,8 +245,10 @@ impl VisualizerApp {
             } else {
                 let to_copy = n.min(512);
                 let start_idx = n.saturating_sub(to_copy);
-                left_waveform[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-                right_waveform[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
+                left_waveform[..to_copy]
+                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
+                right_waveform[..to_copy]
+                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
                 waveform[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
             }
 

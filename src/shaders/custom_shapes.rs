@@ -79,10 +79,12 @@ pub fn evaluate_shapes(
 
             // Clear standard read-only inputs so they don't shadow updates from parent context
             local_vars.retain(|k, _| {
-                if k.len() > 1 && k.as_bytes()[0] == b'q'
-                    && let Ok(n) = k[1..].parse::<u32>() {
-                        return !(1..=32).contains(&n);
-                    }
+                if k.len() > 1
+                    && k.as_bytes()[0] == b'q'
+                    && let Ok(n) = k[1..].parse::<u32>()
+                {
+                    return !(1..=32).contains(&n);
+                }
                 !matches!(
                     k.as_str(),
                     "time"

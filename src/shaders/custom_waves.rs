@@ -64,10 +64,12 @@ pub fn evaluate_waves(
 
         // Clear standard read-only inputs so they don't shadow updates from parent context
         wave_frame_vars.retain(|k, _| {
-            if k.len() > 1 && k.as_bytes()[0] == b'q'
-                && let Ok(n) = k[1..].parse::<u32>() {
-                    return !(1..=32).contains(&n);
-                }
+            if k.len() > 1
+                && k.as_bytes()[0] == b'q'
+                && let Ok(n) = k[1..].parse::<u32>()
+            {
+                return !(1..=32).contains(&n);
+            }
             !matches!(
                 k.as_str(),
                 "time"
@@ -323,11 +325,12 @@ mod tests {
     use std::collections::HashMap;
 
     fn features_with_waveform(value: f32) -> AudioFeatures {
-        let mut features = AudioFeatures::default();
-        features.waveform = [value; 512];
-        features.waveform_l = [value; 512];
-        features.waveform_r = [value; 512];
-        features
+        AudioFeatures {
+            waveform: [value; 512],
+            waveform_l: [value; 512],
+            waveform_r: [value; 512],
+            ..Default::default()
+        }
     }
 
     fn make_engine_with_smoothing(smoothing: f32) -> MathEngine {

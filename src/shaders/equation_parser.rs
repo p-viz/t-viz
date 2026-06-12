@@ -76,9 +76,10 @@ pub fn split_by_char(elements: &[ExprElement], separator: char) -> Vec<Vec<ExprE
 pub fn contains_char(elements: &[ExprElement], target: char) -> bool {
     for el in elements {
         if let ExprElement::Text(s) = el
-            && s.contains(target) {
-                return true;
-            }
+            && s.contains(target)
+        {
+            return true;
+        }
     }
     false
 }

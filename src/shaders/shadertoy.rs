@@ -716,106 +716,104 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                     }
                 };
 
-                if has_gpu {
-                    if let (Some(dev), Some(q)) = (device.as_ref(), queue.as_ref()) {
-                        let render_config = crate::renderer::RenderConfig {
-                            width: 800,
-                            height: 600,
-                            grid_width: 80,
-                            grid_height: 24,
-                            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                            transition_speed: crate::renderer::TransitionSpeed::Standard,
-                            grid_refresh_rate: 60,
-                        };
-                        match super::super::loader::load_shader_as_effect(
-                            &mut shader_source,
-                            dev,
-                            &render_config,
-                        ) {
-                            Ok(mut effect) => {
-                                println!(
-                                    "Preset: {:?} -> metadata: {:?}",
-                                    path.file_name().unwrap(),
-                                    shader_source.shadertoy_metadata
-                                );
+                if let (true, Some(dev), Some(q)) = (has_gpu, device.as_ref(), queue.as_ref()) {
+                    let render_config = crate::renderer::RenderConfig {
+                        width: 800,
+                        height: 600,
+                        grid_width: 80,
+                        grid_height: 24,
+                        texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                        transition_speed: crate::renderer::TransitionSpeed::Standard,
+                        grid_refresh_rate: 60,
+                    };
+                    match super::super::loader::load_shader_as_effect(
+                        &mut shader_source,
+                        dev,
+                        &render_config,
+                    ) {
+                        Ok(mut effect) => {
+                            println!(
+                                "Preset: {:?} -> metadata: {:?}",
+                                path.file_name().unwrap(),
+                                shader_source.shadertoy_metadata
+                            );
 
-                                let mut features = crate::fft::features::AudioFeatures::default();
-                                features.bass = 1.0;
-                                features.mid = 1.0;
-                                features.treble = 1.0;
-                                features.total_energy = 1.0;
-                                features.bins = [0.5; 512];
-                                features.waveform = [0.5; 512];
+                            let features = crate::fft::features::AudioFeatures {
+                                bass: 1.0,
+                                mid: 1.0,
+                                treble: 1.0,
+                                total_energy: 1.0,
+                                bins: [0.5; 512],
+                                waveform: [0.5; 512],
+                                ..Default::default()
+                            };
 
-                                let audio_texture =
-                                    crate::renderer::texture::create_audio_texture(dev);
-                                audio_texture.write_combined_data(
-                                    q,
-                                    &features.bins,
-                                    &features.bins,
-                                    &features.waveform,
-                                );
+                            let audio_texture = crate::renderer::texture::create_audio_texture(dev);
+                            audio_texture.write_combined_data(
+                                q,
+                                &features.bins,
+                                &features.bins,
+                                &features.waveform,
+                            );
 
-                                effect.update(q, &features, 1.0, 0.016, (800, 600));
-                                effect.bind_audio_texture(
-                                    dev,
-                                    &audio_texture.view,
-                                    &audio_texture.view,
-                                    &audio_texture.view,
-                                );
+                            effect.update(q, &features, 1.0, 0.016, (800, 600));
+                            effect.bind_audio_texture(
+                                dev,
+                                &audio_texture.view,
+                                &audio_texture.view,
+                                &audio_texture.view,
+                            );
 
-                                let render_target = crate::renderer::texture::create_render_texture(
-                                    dev,
-                                    &render_config,
-                                );
-                                let mut encoder =
-                                    dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                                        label: None,
-                                    });
-                                effect.render(&mut encoder, &render_target.view, None, None);
-
-                                let (readback_buffer, padded_bytes_per_row) =
-                                    crate::renderer::texture::create_readback_buffer(dev, 800, 600);
-                                crate::renderer::texture::copy_texture_to_readback_buffer(
-                                    &mut encoder,
-                                    &render_target.texture,
-                                    &readback_buffer,
-                                    800,
-                                    600,
-                                    padded_bytes_per_row,
-                                );
-
-                                q.submit(std::iter::once(encoder.finish()));
-
-                                let buffer_slice = readback_buffer.slice(..);
-                                let (tx, rx) = std::sync::mpsc::channel();
-                                buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
-                                    let _ = tx.send(result);
+                            let render_target = crate::renderer::texture::create_render_texture(
+                                dev,
+                                &render_config,
+                            );
+                            let mut encoder =
+                                dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: None,
                                 });
-                                let _ = dev.poll(wgpu::PollType::Wait {
-                                    submission_index: None,
-                                    timeout: None,
-                                });
-                                rx.recv().unwrap().unwrap();
+                            effect.render(&mut encoder, &render_target.view, None, None);
 
-                                let data = buffer_slice.get_mapped_range();
-                                let mut all_black = true;
-                                for &byte in data.iter() {
-                                    if byte != 0 {
-                                        all_black = false;
-                                        break;
-                                    }
+                            let (readback_buffer, padded_bytes_per_row) =
+                                crate::renderer::texture::create_readback_buffer(dev, 800, 600);
+                            crate::renderer::texture::copy_texture_to_readback_buffer(
+                                &mut encoder,
+                                &render_target.texture,
+                                &readback_buffer,
+                                800,
+                                600,
+                                padded_bytes_per_row,
+                            );
+
+                            q.submit(std::iter::once(encoder.finish()));
+
+                            let buffer_slice = readback_buffer.slice(..);
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
+                                let _ = tx.send(result);
+                            });
+                            let _ = dev.poll(wgpu::PollType::Wait {
+                                submission_index: None,
+                                timeout: None,
+                            });
+                            rx.recv().unwrap().unwrap();
+
+                            let data = buffer_slice.get_mapped_range();
+                            let mut all_black = true;
+                            for &byte in data.iter() {
+                                if byte != 0 {
+                                    all_black = false;
+                                    break;
                                 }
-                                println!(
-                                    "Testing compilation and render of: {:?} -> all_black: {}",
-                                    path.file_name().unwrap(),
-                                    all_black
-                                );
                             }
-                            Err(e) => {
-                                errors
-                                    .push((path.display().to_string(), format!("compile: {}", e)));
-                            }
+                            println!(
+                                "Testing compilation and render of: {:?} -> all_black: {}",
+                                path.file_name().unwrap(),
+                                all_black
+                            );
+                        }
+                        Err(e) => {
+                            errors.push((path.display().to_string(), format!("compile: {}", e)));
                         }
                     }
                 }

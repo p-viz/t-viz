@@ -457,10 +457,11 @@ impl GpuRenderer {
                     .clone();
                     crate::shaders::log_shader_error(&name, &e);
                     if let Some(ref state_arc) = self.engine_state
-                        && let Ok(mut s) = state_arc.lock() {
-                            s.transient.last_hot_reload_error = Some(e.clone());
-                            s.transient.hot_reload_error_frames_remaining = 120;
-                        }
+                        && let Ok(mut s) = state_arc.lock()
+                    {
+                        s.transient.last_hot_reload_error = Some(e.clone());
+                        s.transient.hot_reload_error_frames_remaining = 120;
+                    }
                 }
             }
 
@@ -583,10 +584,11 @@ impl GpuRenderer {
                         e
                     );
                     if let Some(ref state_arc) = self.engine_state
-                        && let Ok(mut s) = state_arc.lock() {
-                            s.transient.last_hot_reload_error = Some(e.clone());
-                            s.transient.hot_reload_error_frames_remaining = 120;
-                        }
+                        && let Ok(mut s) = state_arc.lock()
+                    {
+                        s.transient.last_hot_reload_error = Some(e.clone());
+                        s.transient.hot_reload_error_frames_remaining = 120;
+                    }
 
                     // Abort crossfade, revert active to old_effect_index
                     let old_idx = crossfade.old_effect_index;
@@ -639,33 +641,33 @@ impl GpuRenderer {
                         if let Some(eq_idx) = registry.find_by_name("Equaliser Bars")
                             && let Ok(eq_effect) =
                                 registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
-                            {
-                                target_active_idx = Some(eq_idx);
-                                self.last_successful_index = Some(eq_idx);
-                                eq_effect.update(
-                                    &self.queue,
+                        {
+                            target_active_idx = Some(eq_idx);
+                            self.last_successful_index = Some(eq_idx);
+                            eq_effect.update(
+                                &self.queue,
+                                features,
+                                time_secs,
+                                dt_secs,
+                                (self.config.width, self.config.height),
+                            );
+                            if let Some(graph) = eq_effect.render_graph() {
+                                let external_textures = [("audio".to_string(), at_view)];
+                                graph.execute(
+                                    &mut encoder,
+                                    &self.render_target.view,
+                                    &external_textures,
                                     features,
-                                    time_secs,
-                                    dt_secs,
-                                    (self.config.width, self.config.height),
                                 );
-                                if let Some(graph) = eq_effect.render_graph() {
-                                    let external_textures = [("audio".to_string(), at_view)];
-                                    graph.execute(
-                                        &mut encoder,
-                                        &self.render_target.view,
-                                        &external_textures,
-                                        features,
-                                    );
-                                } else {
-                                    eq_effect.render(
-                                        &mut encoder,
-                                        &self.render_target.view,
-                                        Some(&self.intermediate_target.view),
-                                        Some(&self.feedback_target.view),
-                                    );
-                                }
+                            } else {
+                                eq_effect.render(
+                                    &mut encoder,
+                                    &self.render_target.view,
+                                    Some(&self.intermediate_target.view),
+                                    Some(&self.feedback_target.view),
+                                );
                             }
+                        }
                     }
                 }
             }
@@ -724,10 +726,11 @@ impl GpuRenderer {
                         err
                     );
                     if let Some(ref state_arc) = self.engine_state
-                        && let Ok(mut s) = state_arc.lock() {
-                            s.transient.last_hot_reload_error = Some(err.clone());
-                            s.transient.hot_reload_error_frames_remaining = 120;
-                        }
+                        && let Ok(mut s) = state_arc.lock()
+                    {
+                        s.transient.last_hot_reload_error = Some(err.clone());
+                        s.transient.hot_reload_error_frames_remaining = 120;
+                    }
 
                     // Fallback logic
                     let mut fallback_success = false;
@@ -736,84 +739,82 @@ impl GpuRenderer {
                     // 1. Try last_successful_index
                     if let Some(prev_idx) = self.last_successful_index
                         && prev_idx != active_idx
-                            && let Ok(prev_effect) =
-                                registry.get_or_compile_effect(prev_idx, &self.device, &self.config)
-                            {
-                                prev_effect.update(
-                                    &self.queue,
-                                    features,
-                                    time_secs,
-                                    dt_secs,
-                                    (self.config.width, self.config.height),
-                                );
-                                prev_effect.bind_textures(
-                                    &self.device,
-                                    at_view,
-                                    at_fft_view,
-                                    at_wave_view,
-                                    &self.feedback_target.view,
-                                    &self.intermediate_target.view,
-                                );
-                                if let Some(graph) = prev_effect.render_graph() {
-                                    let external_textures = [("audio".to_string(), at_view)];
-                                    graph.execute_with_callback(
-                                        &mut encoder,
-                                        &self.render_target.view,
-                                        &external_textures,
-                                        features,
-                                        |enc, node_name| {
-                                            if node_name == "Composite Pass"
-                                                && prev_effect.is_milkdrop()
-                                            {
-                                                prev_effect.render_blurs(enc, &self.device);
-                                            }
-                                        },
-                                    );
-                                } else {
-                                    prev_effect.render(
-                                        &mut encoder,
-                                        &self.render_target.view,
-                                        Some(&self.intermediate_target.view),
-                                        Some(&self.feedback_target.view),
-                                    );
-                                }
-                                fallback_active_idx = Some(prev_idx);
-                                fallback_success = true;
-                            }
+                        && let Ok(prev_effect) =
+                            registry.get_or_compile_effect(prev_idx, &self.device, &self.config)
+                    {
+                        prev_effect.update(
+                            &self.queue,
+                            features,
+                            time_secs,
+                            dt_secs,
+                            (self.config.width, self.config.height),
+                        );
+                        prev_effect.bind_textures(
+                            &self.device,
+                            at_view,
+                            at_fft_view,
+                            at_wave_view,
+                            &self.feedback_target.view,
+                            &self.intermediate_target.view,
+                        );
+                        if let Some(graph) = prev_effect.render_graph() {
+                            let external_textures = [("audio".to_string(), at_view)];
+                            graph.execute_with_callback(
+                                &mut encoder,
+                                &self.render_target.view,
+                                &external_textures,
+                                features,
+                                |enc, node_name| {
+                                    if node_name == "Composite Pass" && prev_effect.is_milkdrop() {
+                                        prev_effect.render_blurs(enc, &self.device);
+                                    }
+                                },
+                            );
+                        } else {
+                            prev_effect.render(
+                                &mut encoder,
+                                &self.render_target.view,
+                                Some(&self.intermediate_target.view),
+                                Some(&self.feedback_target.view),
+                            );
+                        }
+                        fallback_active_idx = Some(prev_idx);
+                        fallback_success = true;
+                    }
 
                     // 2. If no success, fall back to "Equaliser Bars"
                     if !fallback_success
                         && let Some(eq_idx) = registry.find_by_name("Equaliser Bars")
-                            && let Ok(eq_effect) =
-                                registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
-                            {
-                                self.last_successful_index = Some(eq_idx);
-                                eq_effect.update(
-                                    &self.queue,
-                                    features,
-                                    time_secs,
-                                    dt_secs,
-                                    (self.config.width, self.config.height),
-                                );
-                                if let Some(graph) = eq_effect.render_graph() {
-                                    let external_textures = [("audio".to_string(), at_view)];
-                                    graph.execute(
-                                        &mut encoder,
-                                        &self.render_target.view,
-                                        &external_textures,
-                                        features,
-                                    );
-                                } else {
-                                    eq_effect.render(
-                                        &mut encoder,
-                                        &self.render_target.view,
-                                        Some(&self.intermediate_target.view),
-                                        Some(&self.feedback_target.view),
-                                    );
-                                }
-                                fallback_active_idx = Some(eq_idx);
-                                fallback_success = true;
-                            }
+                        && let Ok(eq_effect) =
+                            registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
+                    {
+                        self.last_successful_index = Some(eq_idx);
+                        eq_effect.update(
+                            &self.queue,
+                            features,
+                            time_secs,
+                            dt_secs,
+                            (self.config.width, self.config.height),
+                        );
+                        if let Some(graph) = eq_effect.render_graph() {
+                            let external_textures = [("audio".to_string(), at_view)];
+                            graph.execute(
+                                &mut encoder,
+                                &self.render_target.view,
+                                &external_textures,
+                                features,
+                            );
+                        } else {
+                            eq_effect.render(
+                                &mut encoder,
+                                &self.render_target.view,
+                                Some(&self.intermediate_target.view),
+                                Some(&self.feedback_target.view),
+                            );
+                        }
+                        fallback_active_idx = Some(eq_idx);
+                        fallback_success = true;
+                    }
 
                     if let Some(idx) = fallback_active_idx {
                         registry.active = idx;

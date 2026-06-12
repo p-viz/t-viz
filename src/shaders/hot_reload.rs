@@ -23,7 +23,7 @@ pub struct HotReloadHandler {
     config: Arc<Mutex<RenderConfig>>,
     effects: Arc<Mutex<Option<EffectRegistry>>>,
     state: Arc<Mutex<EngineState>>,
-#[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity)]
     write_error: Arc<dyn Fn(&str, &str) + Send + Sync>,
     watch_file: Option<PathBuf>,
 }
@@ -134,15 +134,15 @@ impl HotReloadHandler {
                 let mut hash_matches = false;
                 if let Some(idx) = registry.find_by_name(&shader_source.name)
                     && let Some(ref existing_src) = registry.presets[idx].shader_source
-                        && existing_src.hash == shader_source.hash {
-                            hash_matches = true;
-                            shader_source.cached_wgsl = existing_src.cached_wgsl.clone();
-                            shader_source.cached_warp_wgsl = existing_src.cached_warp_wgsl.clone();
-                            shader_source.cached_comp_wgsl = existing_src.cached_comp_wgsl.clone();
-                            shader_source.shadertoy_metadata =
-                                existing_src.shadertoy_metadata.clone();
-                            shader_source.isf_metadata = existing_src.isf_metadata.clone();
-                        }
+                    && existing_src.hash == shader_source.hash
+                {
+                    hash_matches = true;
+                    shader_source.cached_wgsl = existing_src.cached_wgsl.clone();
+                    shader_source.cached_warp_wgsl = existing_src.cached_warp_wgsl.clone();
+                    shader_source.cached_comp_wgsl = existing_src.cached_comp_wgsl.clone();
+                    shader_source.shadertoy_metadata = existing_src.shadertoy_metadata.clone();
+                    shader_source.isf_metadata = existing_src.isf_metadata.clone();
+                }
                 (is_active_or_cached, hash_matches)
             } else {
                 (false, false)
@@ -206,77 +206,76 @@ impl HotReloadHandler {
 
         // Update the registry and cache
         if let Ok(mut guard) = self.effects.lock()
-            && let Some(registry) = guard.as_mut() {
-                let existing_index = registry.find_by_name(&shader_source.name);
+            && let Some(registry) = guard.as_mut()
+        {
+            let existing_index = registry.find_by_name(&shader_source.name);
 
-                if let Some(effect) = effect_res {
-                    // It was active/cached and compiled successfully
-                    if let Some(idx) = existing_index {
-                        registry.presets[idx].source =
-                            crate::vis::effect_registry::PresetSource::File(
-                                shader_source.path.clone(),
-                                final_format,
-                            );
-                        registry.presets[idx].diagnostic = diagnostic.clone();
-                        registry.presets[idx].shader_source = Some(shader_source.clone());
-                        registry.replace_at(idx, Box::new(effect));
-                        tracing::info!(
-                            "Hot-reload updated active/cached effect: {}",
-                            shader_source.name
-                        );
-                    } else {
-                        registry.register_external(
-                            shader_source.name.clone(),
-                            shader_source.path.clone(),
-                            final_format,
-                            diagnostic.clone(),
-                        );
-                        let idx = registry.presets.len() - 1;
-                        registry.presets[idx].shader_source = Some(shader_source.clone());
-                        registry.replace_at(idx, Box::new(effect));
-                        tracing::info!(
-                            "Hot-reload registered and cached new effect: {}",
-                            shader_source.name
-                        );
-                    }
+            if let Some(effect) = effect_res {
+                // It was active/cached and compiled successfully
+                if let Some(idx) = existing_index {
+                    registry.presets[idx].source = crate::vis::effect_registry::PresetSource::File(
+                        shader_source.path.clone(),
+                        final_format,
+                    );
+                    registry.presets[idx].diagnostic = diagnostic.clone();
+                    registry.presets[idx].shader_source = Some(shader_source.clone());
+                    registry.replace_at(idx, Box::new(effect));
+                    tracing::info!(
+                        "Hot-reload updated active/cached effect: {}",
+                        shader_source.name
+                    );
                 } else {
-                    // Inactive/not cached, update metadata only and evict from cache just in case
-                    if let Some(idx) = existing_index {
-                        registry.presets[idx].source =
-                            crate::vis::effect_registry::PresetSource::File(
-                                shader_source.path.clone(),
-                                final_format,
-                            );
-                        registry.presets[idx].diagnostic = diagnostic.clone();
-                        registry.presets[idx].shader_source = Some(shader_source.clone());
-                        tracing::info!(
-                            "Hot-reload updated metadata for inactive effect: {}",
-                            shader_source.name
-                        );
-                    } else {
-                        registry.register_external(
-                            shader_source.name.clone(),
-                            shader_source.path.clone(),
-                            final_format,
-                            diagnostic.clone(),
-                        );
-                        let idx = registry.presets.len() - 1;
-                        registry.presets[idx].shader_source = Some(shader_source.clone());
-                        tracing::info!(
-                            "Hot-reload registered new inactive effect: {}",
-                            shader_source.name
-                        );
-                    }
+                    registry.register_external(
+                        shader_source.name.clone(),
+                        shader_source.path.clone(),
+                        final_format,
+                        diagnostic.clone(),
+                    );
+                    let idx = registry.presets.len() - 1;
+                    registry.presets[idx].shader_source = Some(shader_source.clone());
+                    registry.replace_at(idx, Box::new(effect));
+                    tracing::info!(
+                        "Hot-reload registered and cached new effect: {}",
+                        shader_source.name
+                    );
+                }
+            } else {
+                // Inactive/not cached, update metadata only and evict from cache just in case
+                if let Some(idx) = existing_index {
+                    registry.presets[idx].source = crate::vis::effect_registry::PresetSource::File(
+                        shader_source.path.clone(),
+                        final_format,
+                    );
+                    registry.presets[idx].diagnostic = diagnostic.clone();
+                    registry.presets[idx].shader_source = Some(shader_source.clone());
+                    tracing::info!(
+                        "Hot-reload updated metadata for inactive effect: {}",
+                        shader_source.name
+                    );
+                } else {
+                    registry.register_external(
+                        shader_source.name.clone(),
+                        shader_source.path.clone(),
+                        final_format,
+                        diagnostic.clone(),
+                    );
+                    let idx = registry.presets.len() - 1;
+                    registry.presets[idx].shader_source = Some(shader_source.clone());
+                    tracing::info!(
+                        "Hot-reload registered new inactive effect: {}",
+                        shader_source.name
+                    );
+                }
 
-                    if let Some(pos) = registry
-                        .cache
-                        .iter()
-                        .position(|(n, _)| n == &shader_source.name)
-                    {
-                        registry.cache.remove(pos);
-                    }
+                if let Some(pos) = registry
+                    .cache
+                    .iter()
+                    .position(|(n, _)| n == &shader_source.name)
+                {
+                    registry.cache.remove(pos);
                 }
             }
+        }
     }
 
     /// Signal that the effect registry has changed (add/remove) so the
@@ -336,16 +335,17 @@ impl HotReloadHandler {
         self.signal_effects_changed();
 
         if let Ok(mut guard) = self.effects.lock()
-            && let Some(registry) = guard.as_mut() {
-                match registry.remove_effect(&name) {
-                    Ok(idx) => {
-                        tracing::info!("Hot-reload removed effect: {} (index {})", name, idx);
-                    }
-                    Err(e) => {
-                        tracing::warn!("Hot-reload remove failed for {}: {}", name, e);
-                    }
+            && let Some(registry) = guard.as_mut()
+        {
+            match registry.remove_effect(&name) {
+                Ok(idx) => {
+                    tracing::info!("Hot-reload removed effect: {} (index {})", name, idx);
+                }
+                Err(e) => {
+                    tracing::warn!("Hot-reload remove failed for {}: {}", name, e);
                 }
             }
+        }
     }
 }
 
@@ -403,21 +403,21 @@ pub fn watch_shader_directory(
                         ) {
                             // Process all paths in the event (not just the first one)
                             for path in &event.paths {
-                                if is_preset_file(path)
-                                    && path.exists() {
-                                        pending = Some(path.clone());
-                                        last_event = Instant::now();
-                                    }
+                                if is_preset_file(path) && path.exists() {
+                                    pending = Some(path.clone());
+                                    last_event = Instant::now();
+                                }
                             }
                         }
                     }
                     Ok(Err(_)) => {}
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         if let Some(ref path) = pending
-                            && last_event.elapsed() >= debounce_duration {
-                                handler_clone.handle_file_change(path);
-                                pending = None;
-                            }
+                            && last_event.elapsed() >= debounce_duration
+                        {
+                            handler_clone.handle_file_change(path);
+                            pending = None;
+                        }
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }

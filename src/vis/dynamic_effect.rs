@@ -642,7 +642,8 @@ pub fn recreate_milkdrop_bind_groups(
         })
         .collect();
     let rand_view = effect
-        .rand_textures().first()
+        .rand_textures()
+        .first()
         .and_then(|o| o.as_ref().map(|(_, v)| v));
 
     // Create bind groups in an immutable-borrow scope

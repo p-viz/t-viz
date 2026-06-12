@@ -174,9 +174,11 @@ impl EffectRegistry {
                     self.presets[idx].shader_source = Some(src);
                 }
                 if let Some(ref src) = self.presets[idx].shader_source
-                    && !src.name.is_empty() && src.name != name {
-                        self.presets[idx].name = src.name.clone();
-                    }
+                    && !src.name.is_empty()
+                    && src.name != name
+                {
+                    self.presets[idx].name = src.name.clone();
+                }
                 let effect_name = self.presets[idx].name.clone();
                 // Drop the shared borrow to self.presets[idx].shader_source
                 let shader_source = self.presets[idx]
@@ -330,10 +332,11 @@ impl EffectRegistry {
                         tracing::debug!("Prefetch compilation failed for '{}': {}", name, e);
                         crate::shaders::log_shader_error(&name, &e);
                         if let Some(ref state_arc) = state
-                            && let Ok(mut s) = state_arc.lock() {
-                                s.transient.last_hot_reload_error = Some(e.clone());
-                                s.transient.hot_reload_error_frames_remaining = 120;
-                            }
+                            && let Ok(mut s) = state_arc.lock()
+                        {
+                            s.transient.last_hot_reload_error = Some(e.clone());
+                            s.transient.hot_reload_error_frames_remaining = 120;
+                        }
                     }
                 }
             })

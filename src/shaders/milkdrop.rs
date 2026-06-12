@@ -149,10 +149,9 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
             let key = trimmed[..eq_pos].trim().to_lowercase();
             let value = trimmed[eq_pos + 1..].trim();
 
-            if (key == "warp_name" || key == "composite_name")
-                && preset.name.is_empty() {
-                    preset.name = value.to_string();
-                }
+            if (key == "warp_name" || key == "composite_name") && preset.name.is_empty() {
+                preset.name = value.to_string();
+            }
 
             if key == "shader_body" {
                 if current_section.contains("warp") {
@@ -189,36 +188,40 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
             } else if is_wave_eq {
                 if let Some(wave_idx_str) = key.split('_').nth(1)
                     && let Ok(wave_idx) = wave_idx_str.parse::<usize>()
-                        && wave_idx < 4 {
-                            let num = get_suffix_num_for_key(&key);
-                            if key.contains("_per_frame") {
-                                temp_wave_per_frame[wave_idx].push((num, value.to_string()));
-                            } else if key.contains("_per_point") {
-                                temp_wave_per_point[wave_idx].push((num, value.to_string()));
-                            } else if key.contains("_init") {
-                                temp_wave_init[wave_idx].push((num, value.to_string()));
-                            }
-                        }
-            } else if is_shape_eq
-                && let Some(shape_idx_str) = key.split('_').nth(1)
-                    && let Ok(shape_idx) = shape_idx_str.parse::<usize>()
-                        && shape_idx < 4 {
-                            let num = get_suffix_num_for_key(&key);
-                            if key.contains("_per_frame") {
-                                temp_shape_per_frame[shape_idx].push((num, value.to_string()));
-                            } else if key.contains("_init") {
-                                temp_shape_init[shape_idx].push((num, value.to_string()));
-                            }
-                        }
-
-            if key.starts_with('q') && key.len() <= 4
-                && let Ok(val) = value.parse::<f32>() {
-                    let suffix = &key[1..];
-                    if suffix.chars().all(|c| c.is_ascii_digit()) {
-                        preset.q_vars.entry(key.to_string()).or_insert(val);
-                        continue;
+                    && wave_idx < 4
+                {
+                    let num = get_suffix_num_for_key(&key);
+                    if key.contains("_per_frame") {
+                        temp_wave_per_frame[wave_idx].push((num, value.to_string()));
+                    } else if key.contains("_per_point") {
+                        temp_wave_per_point[wave_idx].push((num, value.to_string()));
+                    } else if key.contains("_init") {
+                        temp_wave_init[wave_idx].push((num, value.to_string()));
                     }
                 }
+            } else if is_shape_eq
+                && let Some(shape_idx_str) = key.split('_').nth(1)
+                && let Ok(shape_idx) = shape_idx_str.parse::<usize>()
+                && shape_idx < 4
+            {
+                let num = get_suffix_num_for_key(&key);
+                if key.contains("_per_frame") {
+                    temp_shape_per_frame[shape_idx].push((num, value.to_string()));
+                } else if key.contains("_init") {
+                    temp_shape_init[shape_idx].push((num, value.to_string()));
+                }
+            }
+
+            if key.starts_with('q')
+                && key.len() <= 4
+                && let Ok(val) = value.parse::<f32>()
+            {
+                let suffix = &key[1..];
+                if suffix.chars().all(|c| c.is_ascii_digit()) {
+                    preset.q_vars.entry(key.to_string()).or_insert(val);
+                    continue;
+                }
+            }
 
             if let Ok(val) = value.parse::<f32>() {
                 preset.params.entry(key.to_string()).or_insert(val);
@@ -1744,9 +1747,11 @@ void main() {
                     }
                 };
 
-                let mut features = crate::fft::features::AudioFeatures::default();
-                features.bins = [0.5; 512];
-                features.waveform = [0.5; 512];
+                let features = crate::fft::features::AudioFeatures {
+                    bins: [0.5; 512],
+                    waveform: [0.5; 512],
+                    ..Default::default()
+                };
 
                 effect.update(q, &features, 1.0, 0.016, (800, 600));
 
@@ -1909,25 +1914,24 @@ void main() {
     }
 
     fn md_audio_features() -> AudioFeatures {
-        let mut f = AudioFeatures::default();
-        f.bass = 0.5;
-        f.mid = 0.4;
-        f.treble = 0.3;
-        f.bass_att = 0.5;
-        f.mid_att = 0.4;
-        f.treble_att = 0.3;
-        f.bass_rel = 0.5;
-        f.mid_rel = 0.4;
-        f.treble_rel = 0.3;
-        for i in 0..512 {
-            f.bins[i] = 0.5;
-            f.waveform[i] = 0.5;
-            f.waveform_l[i] = 0.5;
-            f.waveform_r[i] = 0.5;
-            f.milkdrop_bins_l[i] = 0.5;
-            f.milkdrop_bins_r[i] = 0.5;
+        AudioFeatures {
+            bass: 0.5,
+            mid: 0.4,
+            treble: 0.3,
+            bass_att: 0.5,
+            mid_att: 0.4,
+            treble_att: 0.3,
+            bass_rel: 0.5,
+            mid_rel: 0.4,
+            treble_rel: 0.3,
+            bins: [0.5; 512],
+            waveform: [0.5; 512],
+            waveform_l: [0.5; 512],
+            waveform_r: [0.5; 512],
+            milkdrop_bins_l: [0.5; 512],
+            milkdrop_bins_r: [0.5; 512],
+            ..Default::default()
         }
-        f
     }
 
     #[test]

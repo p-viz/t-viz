@@ -331,6 +331,7 @@ impl GpuRenderer {
         features: &AudioFeatures,
         time_secs: f32,
         dt_secs: f32,
+        is_milkdrop: bool,
     ) -> Result<(), GpuError> {
         let (at_view, at_fft_view, at_wave_view) = if let (Some(at), Some(at_fft), Some(at_wave)) = (
             &self.audio_texture,
@@ -835,13 +836,7 @@ impl GpuRenderer {
             registry.active = idx;
         }
 
-        let is_milkdrop = if let Ok(active_effect) =
-            registry.get_or_compile_effect(registry.active, &self.device, &self.config)
-        {
-            active_effect.is_milkdrop()
-        } else {
-            false
-        };
+        // is_milkdrop passed from caller to avoid redundant Mutex lock
 
         if let (Some(at), Some(at_fft), Some(at_wave)) = (
             &self.audio_texture,

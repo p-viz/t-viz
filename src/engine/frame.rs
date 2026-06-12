@@ -504,6 +504,8 @@ impl VisualizerApp {
             false
         };
 
+        self.is_milkdrop = is_milkdrop;
+
         let mut features = AudioFeatures::from_band_energy(&bands_energy);
         features.set_bins(bins);
         features.set_linear_bins(left_linear_bins, right_linear_bins);
@@ -539,7 +541,7 @@ impl VisualizerApp {
 
     pub fn render_frame(&mut self, features: &AudioFeatures, dt: f32) {
         let elapsed_secs = self.state.elapsed.as_secs_f32();
-        if let Err(e) = self.gpu_renderer.render_frame(features, elapsed_secs, dt) {
+        if let Err(e) = self.gpu_renderer.render_frame(features, elapsed_secs, dt, self.is_milkdrop) {
             tracing::error!("GPU render error: {:?}", e);
         }
     }

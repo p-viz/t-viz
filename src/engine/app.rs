@@ -79,6 +79,7 @@ pub struct VisualizerApp {
     pub(crate) pixel_buffer: Vec<u8>,
     pub(crate) shared_state: Arc<Mutex<EngineState>>,
     _watcher: Option<notify::RecommendedWatcher>,
+    pub(crate) is_milkdrop: bool,
 }
 
 impl VisualizerApp {
@@ -431,6 +432,7 @@ impl VisualizerApp {
             pixel_buffer,
             shared_state,
             _watcher: watcher,
+            is_milkdrop: false,
         })
     }
 

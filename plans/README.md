@@ -7,6 +7,8 @@ your row in the "Status" column when done.
 
 ## Execution order & status
 
+### Batch 1 — Initial audit (DONE)
+
 | Plan | Title | Priority | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
 | 001  | Canonicalize and confine paths in `.m3u` playlist entries | P1 | S | — | DONE |
@@ -22,125 +24,100 @@ your row in the "Status" column when done.
 | 011  | Remove the `Engine` newtype wrapper, use `AudioEngine` directly | P1 | S | — | DONE |
 | 012  | Reduce per-frame allocations in the info bar and active-preset lookup | P1 | S | — | DONE |
 
-Status values: `TODO` | `IN PROGRESS` | `DONE` | `BLOCKED` (with one-line reason) | `REJECTED` (with one-line rationale — finding fixed independently or approach abandoned)
+### Batch 2 — Quick wins (current)
 
-## Dependency notes
+| Plan | Title | Category | Effort | Depends on | Status |
+|------|-------|----------|--------|------------|--------|
+| 013  | Cache `is_milkdrop` to eliminate duplicate Mutex lock per frame | perf | S | — | DONE |
+| 014  | Sanitize newlines in shader-errors.log to prevent log injection | security | S | 007 | TODO |
+| 015  | Add unit tests for `BeatDetector::detect` | tests | S | — | TODO |
+| 016  | Document the 4 MB stack workaround in main.rs and AGENTS.md | dx | XS | — | TODO |
 
-All 12 plans are independent at the **file** level — none blocks another
-in the "must land first" sense. The recommended order above is by
-leverage: it puts the security and bug fixes first (the cheap wins
-that remove real risk), then the perf and DX changes, then the
-refactors that touch more files.
+### Batch 3 — Medium effort (planned)
 
-Specific notes:
+| Plan | Title | Category | Effort | Depends on | Status |
+|------|-------|----------|--------|------------|--------|
+| 017  | Replace fft_buffer Mutex with lock-free ring buffer | bug+perf | M | — | TODO |
+| 018  | Add characterization tests for `frame.rs::process_frame` | tests | L | — | TODO |
 
-- **Plan 010 (CI)** should land before any plan that introduces new
-  warnings — it sets the lint floor. In practice the lint denies
-  (`unused_imports = "warn"`, `clippy::correctness = "deny"`) are
-  cheap and don't fight any of the 12 plans.
-- **Plan 005 (AudioFeatures setters)** and **Plan 012 (info bar
-  alloc)** both touch `frame.rs` but in different functions. They
-  can be executed in either order; merging them in the same PR
-  would be cleaner.
-- **Plan 011 (Engine wrapper removal)** touches `src/engine/mod.rs`,
-  `src/engine/app.rs`, `src/engine/frame.rs`, and `src/audio/scan.rs`.
-  It does not conflict with any other plan, but the call-site count
-  (24 in app.rs, 3 in frame.rs) means a careful mechanical edit.
-- **Plan 004 (AGENTS.md stale refs)** and **Plan 003 (AGENTS.md CLI
-  table)** both touch the same file but at different line ranges.
-  If executed in the same branch, merge cleanly. If in parallel
-  branches, cherry-pick plan 003 first (smaller diff), then plan 004
-  on top.
+### Batch 4 — Architecture (planned)
 
-## Findings considered and rejected
+| Plan | Title | Category | Effort | Depends on | Status |
+|------|-------|----------|--------|------------|--------|
+| 019  | Decompose VisualizerApp god struct into sub-structs | arch | L | — | TODO |
+| 020  | Decompose EngineState into orthogonal concerns | arch | M | 019 | TODO |
 
-These findings were vetted and intentionally **not** turned into plans
-in this batch. They are recorded here so a future audit doesn't
-re-investigate them. They are not necessarily wrong — the maintainer
-may decide differently in a future run.
+### Batch 5 — Naga upgrade (planned, the big one)
 
-- **wgpu 22 / naga 22 are 4-7 major versions behind (AR-04).** Real
-  finding, but the blast radius (`src/renderer/gpu.rs` and friends,
-  ~900+ lines of graphics API code) and risk (HIGH — no visual
-  regression test suite to catch rendering breakage) make this a
-  separate decision. The right next step is a wgpu-upgrade spike
-  plan, not a build-everything plan.
-- **`pixels_to_grid` per-pixel u64 promotion SIMD behaviour (subagent
-  "Investigate" lead).** Marked LOW-confidence by the subagent because
-  the compiler may already be vectorizing the u64 path. The bounds
-  check and the u64→u32 type change in plan 006 cover the cheap wins
-  regardless.
-- **4 cpal `StreamError` no teardown / resize+readback race /
-  `replace_at` doesn't clear G_MEGABUF / prefetch thread race on
-  resize (subagent "Investigate" items 1-4).** User elected to
-  ignore — LOW likelihood, the user has not seen a manifestation.
-  The first three are foldable into future test plans (especially
-  the frame.rs test plan that audit phase identified as a coverage
-  gap); the fourth is a prefetch correctness question that has not
-  bitten.
-- **No `cargo audit` for known-vulnerable deps.** Folded into plan
-  010's "Maintenance notes" as a follow-up — the deps in `Cargo.toml`
-  are all current-major (per the audit phase), so the win is small.
-- **Configuration underutilized (`src/config/*`).** Plan 004 already
-  strikes the stale `Settings`-in-`settings.rs` claim from
-  `AGENTS.md`. The `MILKDROP_DEFAULTS` constant in `defaults.rs` is
-  used by 56 call sites and is not dead — the original anti-pattern
-  claim was wrong. No further action.
-- **Tests for the largest modules (`src/vis/dynamic_effect.rs` 755
-  lines, `src/vis/milkdrop_effect.rs` 1083 lines, `src/renderer/gpu.rs`
-  906 lines).** Real coverage gap, but each is M-L effort and the
-  wgpu binding is the hard part to mock. Punt to a follow-up batch
-  that introduces a `RenderTarget` test double.
+| Plan | Title | Category | Effort | Depends on | Status |
+|------|-------|----------|--------|------------|--------|
+| 021  | Upgrade wgpu 22 → latest + naga 22 → latest | migration | XL | — | TODO |
+| 022  | Consolidate effects Mutex to 1 lock per frame | perf | L | 021 | TODO |
+| 023  | Replace `.as_ref().unwrap()` with typestate pattern | debt | M | 021 | TODO |
+| 024  | Add bind-group construction tests for dynamic_effect.rs | tests | M | 021 | TODO |
 
-## Verification baseline (one-time, applies to every plan)
+### Batch 6 — Deferred tests (planned)
 
-The repo was recon'd with these working commands:
+| Plan | Title | Category | Effort | Depends on | Status |
+|------|-------|----------|--------|------------|--------|
+| 025  | Add tests for transport/{capabilities,grid,output}.rs | tests | M | — | TODO |
+| 026  | Add tests for milkdrop_effect.rs blur pass construction | tests | M | 024 | TODO |
 
-- Build: `cargo check` — exit 0
-- Tests: `cargo test --lib` — 136 tests pass, 0 warnings (after the
-  one-line fix in plan 010)
-- Compiled: `cargo test --no-run` — produces
-  `target\debug\deps\t_viz-ef872bfe54fda18e.exe` and
-  `target\debug\deps\t_viz-a355bdae58216685.exe`
+Status values: `TODO` | `IN PROGRESS` | `DONE` | `BLOCKED` (with one-line reason) | `REJECTED` (with one-line rationale)
 
-Every plan's "Done criteria" section is a stricter version of these
-three commands plus plan-specific grep assertions. Plans 001-009, 011,
-012 use the baseline; plan 010 upgrades it (CI + stricter lints).
+## Dependency graph
 
-## What was not audited (disclosure from the audit phase)
+```
+Batch 1 (001-012): All DONE, independent.
 
-The following areas were noted but not deeply audited; a future run
-may pick them up:
+Batch 2 (013-016): Quick wins, all independent.
+  014 depends on 007 (log_shader_error wrapper must exist first).
 
-- `src/shaders/{milkdrop, math_engine, transpile, milkdrop_rewriter, isf, shadertoy, math_context}.rs` — the 5K+ LOC of expression-evaluation / GLSL-rewriting code. Treated as reference during the audit, not as audit targets.
-- `src/vis/{milkdrop_pipelines, milkdrop_effect, isf_effect, wgsl_effect, shadertoy_effect}.rs` — large GPU-binding files.
-- `presets/st/`, `presets/isf/`, `presets/milk/` — third-party shader content; the compat-test code at `src/shaders/{isf, shadertoy, milkdrop}.rs` is what we audited, not the preset files themselves.
-- `cargo audit` — not run during this audit; the dependencies in
-  `Cargo.toml` are all current-major versions per the version-pinning
-  in AGENTS.md, so the win is small.
+Batch 3 (017-018): Medium effort, independent of each other.
+  017 (fft_buffer) overlaps with finding #20 (Vec::extend+drain).
+
+Batch 4 (019-020): Architecture.
+  020 (EngineState) depends on 019 (VisualizerApp decomposition).
+
+Batch 5 (021-024): Naga upgrade.
+  021 is the gate; 022-024 are post-upgrade follow-ups.
+
+Batch 6 (025-026): Tests.
+  026 depends on 024 (dynamic_effect tests establish test double pattern).
+```
+
+## Findings rejected from planning
+
+These findings were vetted and intentionally **not** turned into plans.
+Recorded so a future audit doesn't re-investigate them.
+
+- **Finding 15: remove_effect silently shifts active preset.** By design —
+  silent shift is intended for default mode; UI signal only in `--dev-mode`.
+- **Finding 16: Hot-reload updates metadata without evicting cache.**
+  Wrong — cache IS evicted in both paths (`hot_reload.rs:272-278` for
+  inactive, `effect_registry.rs:355-356` via `replace_at()` for active).
+- **Finding 26: state and shared_state are two EngineState instances.**
+  By design — only 3 of 30 fields cross threads. Intentional separation.
+- **Configuration underutilized (`src/config/*`).** The `MILKDROP_DEFAULTS`
+  constant in `defaults.rs` is used by 56 call sites and is not dead.
+- **`pixels_to_grid` per-pixel u64 promotion SIMD behaviour.** LOW-confidence;
+  the u64→u32 type change in plan 006 covers the cheap wins regardless.
+- **4 cpal `StreamError` no teardown / resize+readback race / prefetch
+  thread race on resize.** LOW likelihood; user has not seen a manifestation.
+- **No `cargo audit` for known-vulnerable deps.** Folded into plan 010's
+  maintenance notes; deps are all current-major.
 
 ## Direction findings (kept in the report, not turned into plans)
 
-The user elected not to write plans for any direction findings in this
-batch. The original four were:
+- **A. Preset caching to disk.** Per-file WGSL cache keyed on content hash.
+- **B. Headless render-to-png mode.** `--headless` flag for visual regression tests.
+- **C. Configurable audio source as a strategy.** `--mic` capture path (~80 lines).
+- **D. Reduce `transpile.rs` after a Naga upgrade.** Unknown subset of the
+  1127-line GLSL→WGSL rewriter becomes deletable post-upgrade.
 
-- **A. Preset caching to disk.** Per-file WGSL cache keyed on
-  content hash, surviving across restarts. Grounded in the
-  `cache_capacity() = 15.max(presets.len() / 2)` formula at
-  `src/vis/effect_registry.rs:317-319` and the prefetch's
-  content-hash check at `:266-280`.
-- **B. Headless render-to-png mode.** A `--headless` flag that
-  renders N frames to disk using a synthetic `AudioFeatures`
-  source. Unlocks visual regression tests and example stills
-  for the docs.
-- **C. Configurable audio source as a strategy.** Adding a
-  `--mic` capture path alongside the existing loopback, ~80 lines
-  in `src/audio/player.rs`.
-- **D. Reduce `transpile.rs` after a Naga upgrade.** The
-  character-by-character GLSL→WGSL rewriter (1127 lines) targets
-  Naga 22 limitations; an unknown subset becomes deletable
-  after a Naga upgrade (which is itself the separate decision
-  above).
+## Verification baseline
 
-If the user later decides to act on one or more, treat them as
-design/spike plans, not build-everything plans.
+- Build: `cargo check` — exit 0
+- Tests: `cargo test --lib` — 140 tests pass, 0 warnings
+- Clippy: `cargo clippy --all-targets` — exit 0 (warnings allowed, correctness denied via lints table)
+- Format: `cargo fmt --all -- --check` — exit 0

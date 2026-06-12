@@ -80,12 +80,7 @@ impl FFTProcessor {
 
         // Copy samples into input buffer
         let copy_len = samples.len().min(input_buffer.len());
-        for (s, src) in input_buffer
-            .iter_mut()
-            .zip(samples.iter())
-            .take(copy_len)
-            
-        {
+        for (s, src) in input_buffer.iter_mut().zip(samples.iter()).take(copy_len) {
             *s = *src;
         }
         // Zero-fill remaining

@@ -69,9 +69,10 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         })?;
 
         if let Some(json_name) = json_data.info.as_ref().and_then(|i| i.name.as_ref())
-            && !json_name.is_empty() {
-                name = json_name.clone();
-            }
+            && !json_name.is_empty()
+        {
+            name = json_name.clone();
+        }
 
         let image_pass = json_data
             .renderpass
@@ -128,43 +129,44 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
             let mut passes = Vec::new();
             let mut audio_channel = 0;
             if json_path.exists()
-                && let Ok(json_content) = fs::read_to_string(&json_path) {
-                    #[derive(serde::Deserialize)]
-                    struct ShaderToyJson {
-                        renderpass: Vec<super::shadertoy::ShaderToyPass>,
+                && let Ok(json_content) = fs::read_to_string(&json_path)
+            {
+                #[derive(serde::Deserialize)]
+                struct ShaderToyJson {
+                    renderpass: Vec<super::shadertoy::ShaderToyPass>,
+                }
+
+                if let Ok(json_data) = serde_json::from_str::<ShaderToyJson>(&json_content) {
+                    passes = json_data.renderpass;
+                    let common_pass = passes.iter().find(|p| p.type_ == "common");
+                    if let Some(common) = common_pass {
+                        final_source = format!("{}\n{}", common.code, final_source);
                     }
 
-                    if let Ok(json_data) = serde_json::from_str::<ShaderToyJson>(&json_content) {
-                        passes = json_data.renderpass;
-                        let common_pass = passes.iter().find(|p| p.type_ == "common");
-                        if let Some(common) = common_pass {
-                            final_source = format!("{}\n{}", common.code, final_source);
+                    if let Some(image_pass) = passes.iter().find(|p| p.type_ == "image") {
+                        let mut found_audio = false;
+                        for input in &image_pass.inputs {
+                            if input.type_ == "music"
+                                || input.type_ == "musicstream"
+                                || input.type_ == "mic"
+                            {
+                                audio_channel = input.channel;
+                                found_audio = true;
+                                break;
+                            }
                         }
 
-                        if let Some(image_pass) = passes.iter().find(|p| p.type_ == "image") {
-                            let mut found_audio = false;
+                        if !found_audio {
                             for input in &image_pass.inputs {
-                                if input.type_ == "music"
-                                    || input.type_ == "musicstream"
-                                    || input.type_ == "mic"
-                                {
+                                if input.type_ == "buffer" {
                                     audio_channel = input.channel;
-                                    found_audio = true;
                                     break;
-                                }
-                            }
-
-                            if !found_audio {
-                                for input in &image_pass.inputs {
-                                    if input.type_ == "buffer" {
-                                        audio_channel = input.channel;
-                                        break;
-                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
 
             if passes.is_empty() {
                 let mut inputs = Vec::new();
@@ -223,13 +225,15 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         raw_content.hash(&mut hasher);
         final_source.hash(&mut hasher);
         if let Some(ref st_meta) = shadertoy_metadata
-            && let Ok(json_str) = serde_json::to_string(st_meta) {
-                json_str.hash(&mut hasher);
-            }
+            && let Ok(json_str) = serde_json::to_string(st_meta)
+        {
+            json_str.hash(&mut hasher);
+        }
         if let Some(ref isf_meta) = isf_metadata
-            && let Ok(json_str) = serde_json::to_string(isf_meta) {
-                json_str.hash(&mut hasher);
-            }
+            && let Ok(json_str) = serde_json::to_string(isf_meta)
+        {
+            json_str.hash(&mut hasher);
+        }
         hasher.finish()
     };
 
@@ -557,33 +561,35 @@ fn discover_recursive_with_check(
         let path = entry.path();
         if path.is_dir() {
             if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                && !name.starts_with('.') {
-                    discover_recursive_with_check(&path, results);
-                }
-        } else if path.is_file()
-            && let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                match ext {
-                    "wgsl" | "glsl" | "frag" | "fs" | "milk" | "json" => {
-                        if let Ok(content) = fs::read_to_string(&path) {
-                            let format = detect_format(&path, &content);
-                            let is_isf = super::isf::extract_isf_block(&content).is_some();
-                            let diag = match format {
-                                ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
-                                    super::transpile::check_compatibility(&content, is_isf).err()
-                                }
-                                _ => None,
-                            };
-                            let format = if diag.is_some() {
-                                ShaderFormat::Incompatible
-                            } else {
-                                format
-                            };
-                            results.push((path, format, diag));
-                        }
-                    }
-                    _ => {}
-                }
+                && !name.starts_with('.')
+            {
+                discover_recursive_with_check(&path, results);
             }
+        } else if path.is_file()
+            && let Some(ext) = path.extension().and_then(|e| e.to_str())
+        {
+            match ext {
+                "wgsl" | "glsl" | "frag" | "fs" | "milk" | "json" => {
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        let format = detect_format(&path, &content);
+                        let is_isf = super::isf::extract_isf_block(&content).is_some();
+                        let diag = match format {
+                            ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
+                                super::transpile::check_compatibility(&content, is_isf).err()
+                            }
+                            _ => None,
+                        };
+                        let format = if diag.is_some() {
+                            ShaderFormat::Incompatible
+                        } else {
+                            format
+                        };
+                        results.push((path, format, diag));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 

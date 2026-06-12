@@ -20,12 +20,13 @@ pub fn write_error_entry(preset_name: &str, reason: &str) -> std::io::Result<()>
     // Truncate if log exceeds 1 MB to prevent silent disk fill
     if log_path.exists()
         && let Ok(meta) = fs::metadata(&log_path)
-            && meta.len() > 10_241_024 {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .truncate(true)
-                    .open(&log_path)?;
-            }
+        && meta.len() > 10_241_024
+    {
+        fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&log_path)?;
+    }
 
     let entry = format!("{}\n", entry_line(preset_name, reason));
     fs::OpenOptions::new()

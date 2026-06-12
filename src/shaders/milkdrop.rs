@@ -149,10 +149,9 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
             let key = trimmed[..eq_pos].trim().to_lowercase();
             let value = trimmed[eq_pos + 1..].trim();
 
-            if (key == "warp_name" || key == "composite_name")
-                && preset.name.is_empty() {
-                    preset.name = value.to_string();
-                }
+            if (key == "warp_name" || key == "composite_name") && preset.name.is_empty() {
+                preset.name = value.to_string();
+            }
 
             if key == "shader_body" {
                 if current_section.contains("warp") {
@@ -189,36 +188,40 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
             } else if is_wave_eq {
                 if let Some(wave_idx_str) = key.split('_').nth(1)
                     && let Ok(wave_idx) = wave_idx_str.parse::<usize>()
-                        && wave_idx < 4 {
-                            let num = get_suffix_num_for_key(&key);
-                            if key.contains("_per_frame") {
-                                temp_wave_per_frame[wave_idx].push((num, value.to_string()));
-                            } else if key.contains("_per_point") {
-                                temp_wave_per_point[wave_idx].push((num, value.to_string()));
-                            } else if key.contains("_init") {
-                                temp_wave_init[wave_idx].push((num, value.to_string()));
-                            }
-                        }
-            } else if is_shape_eq
-                && let Some(shape_idx_str) = key.split('_').nth(1)
-                    && let Ok(shape_idx) = shape_idx_str.parse::<usize>()
-                        && shape_idx < 4 {
-                            let num = get_suffix_num_for_key(&key);
-                            if key.contains("_per_frame") {
-                                temp_shape_per_frame[shape_idx].push((num, value.to_string()));
-                            } else if key.contains("_init") {
-                                temp_shape_init[shape_idx].push((num, value.to_string()));
-                            }
-                        }
-
-            if key.starts_with('q') && key.len() <= 4
-                && let Ok(val) = value.parse::<f32>() {
-                    let suffix = &key[1..];
-                    if suffix.chars().all(|c| c.is_ascii_digit()) {
-                        preset.q_vars.entry(key.to_string()).or_insert(val);
-                        continue;
+                    && wave_idx < 4
+                {
+                    let num = get_suffix_num_for_key(&key);
+                    if key.contains("_per_frame") {
+                        temp_wave_per_frame[wave_idx].push((num, value.to_string()));
+                    } else if key.contains("_per_point") {
+                        temp_wave_per_point[wave_idx].push((num, value.to_string()));
+                    } else if key.contains("_init") {
+                        temp_wave_init[wave_idx].push((num, value.to_string()));
                     }
                 }
+            } else if is_shape_eq
+                && let Some(shape_idx_str) = key.split('_').nth(1)
+                && let Ok(shape_idx) = shape_idx_str.parse::<usize>()
+                && shape_idx < 4
+            {
+                let num = get_suffix_num_for_key(&key);
+                if key.contains("_per_frame") {
+                    temp_shape_per_frame[shape_idx].push((num, value.to_string()));
+                } else if key.contains("_init") {
+                    temp_shape_init[shape_idx].push((num, value.to_string()));
+                }
+            }
+
+            if key.starts_with('q')
+                && key.len() <= 4
+                && let Ok(val) = value.parse::<f32>()
+            {
+                let suffix = &key[1..];
+                if suffix.chars().all(|c| c.is_ascii_digit()) {
+                    preset.q_vars.entry(key.to_string()).or_insert(val);
+                    continue;
+                }
+            }
 
             if let Ok(val) = value.parse::<f32>() {
                 preset.params.entry(key.to_string()).or_insert(val);

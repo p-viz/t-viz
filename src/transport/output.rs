@@ -32,17 +32,19 @@ pub fn write_grid(
         let row_offset = y * gw;
 
         if let Some(prev) = previous
-            && prev.height() as usize > y && prev.width() as usize == gw {
-                let prev_row = &prev.cells()[row_offset..row_offset + gw];
-                let cur_row = &grid.cells()[row_offset..row_offset + gw];
-                if prev_row
-                    .iter()
-                    .zip(cur_row.iter())
-                    .all(|(a, b)| a.character == b.character && a.fg == b.fg && a.bg == b.bg)
-                {
-                    continue;
-                }
+            && prev.height() as usize > y
+            && prev.width() as usize == gw
+        {
+            let prev_row = &prev.cells()[row_offset..row_offset + gw];
+            let cur_row = &grid.cells()[row_offset..row_offset + gw];
+            if prev_row
+                .iter()
+                .zip(cur_row.iter())
+                .all(|(a, b)| a.character == b.character && a.fg == b.fg && a.bg == b.bg)
+            {
+                continue;
             }
+        }
 
         stdout.queue(MoveTo(0, y as u16))?;
 

@@ -517,55 +517,55 @@ impl VisualizerApp {
                     if self.state.core.is_loopback {
                         // No-Op
                     } else if self.state.has_playlist()
-                        && let Some(next_path) = self.state.next_track() {
-                            tracing::info!("Next track: {}", next_path);
-                            self.audio.stop();
-                            self.state.playlist.current_file = Some(next_path.clone());
-                            match self.audio.load(&next_path) {
-                                Ok(format) => {
-                                    self.state.playlist.track_duration =
-                                        duration_from_format(&format);
-                                    self.state.playlist.track_format = Some(format);
-                                    self.state.playlist.track_meta = self.audio.get_track_meta();
-                                    self.state.ui.info_scroll = 0;
-                                    self.state.transition(AppState::Playing);
-                                    if let Err(e) = self.audio.play() {
-                                        tracing::error!("Failed to play next track: {}", e);
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::error!("Failed to load next track: {}", e);
-                                    self.state.transition(AppState::Paused);
+                        && let Some(next_path) = self.state.next_track()
+                    {
+                        tracing::info!("Next track: {}", next_path);
+                        self.audio.stop();
+                        self.state.playlist.current_file = Some(next_path.clone());
+                        match self.audio.load(&next_path) {
+                            Ok(format) => {
+                                self.state.playlist.track_duration = duration_from_format(&format);
+                                self.state.playlist.track_format = Some(format);
+                                self.state.playlist.track_meta = self.audio.get_track_meta();
+                                self.state.ui.info_scroll = 0;
+                                self.state.transition(AppState::Playing);
+                                if let Err(e) = self.audio.play() {
+                                    tracing::error!("Failed to play next track: {}", e);
                                 }
                             }
+                            Err(e) => {
+                                tracing::error!("Failed to load next track: {}", e);
+                                self.state.transition(AppState::Paused);
+                            }
                         }
+                    }
                 }
                 KeyEvent::PreviousTrack => {
                     if self.state.core.is_loopback {
                         // No-Op
                     } else if self.state.has_playlist()
-                        && let Some(track_path) = self.state.previous_track() {
-                            tracing::info!("Previous track: {}", track_path);
-                            self.audio.stop();
-                            self.state.playlist.current_file = Some(track_path.clone());
-                            match self.audio.load(&track_path) {
-                                Ok(format) => {
-                                    self.state.playlist.track_duration =
-                                        duration_from_format(&format);
-                                    self.state.playlist.track_format = Some(format);
-                                    self.state.playlist.track_meta = self.audio.get_track_meta();
-                                    self.state.ui.info_scroll = 0;
-                                    self.state.transition(AppState::Playing);
-                                    if let Err(e) = self.audio.play() {
-                                        tracing::error!("Failed to play previous track: {}", e);
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::error!("Failed to load previous track: {}", e);
-                                    self.state.transition(AppState::Paused);
+                        && let Some(track_path) = self.state.previous_track()
+                    {
+                        tracing::info!("Previous track: {}", track_path);
+                        self.audio.stop();
+                        self.state.playlist.current_file = Some(track_path.clone());
+                        match self.audio.load(&track_path) {
+                            Ok(format) => {
+                                self.state.playlist.track_duration = duration_from_format(&format);
+                                self.state.playlist.track_format = Some(format);
+                                self.state.playlist.track_meta = self.audio.get_track_meta();
+                                self.state.ui.info_scroll = 0;
+                                self.state.transition(AppState::Playing);
+                                if let Err(e) = self.audio.play() {
+                                    tracing::error!("Failed to play previous track: {}", e);
                                 }
                             }
+                            Err(e) => {
+                                tracing::error!("Failed to load previous track: {}", e);
+                                self.state.transition(AppState::Paused);
+                            }
                         }
+                    }
                 }
                 KeyEvent::ToggleInfo => {
                     self.state.cycle_info_mode();

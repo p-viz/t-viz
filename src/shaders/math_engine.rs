@@ -577,9 +577,10 @@ impl MathEngine {
         };
         for ln in lookup_names {
             if let Some(val) = self.context.get_value(ln)
-                && let Ok(f) = val_to_f64(val) {
-                    return f;
-                }
+                && let Ok(f) = val_to_f64(val)
+            {
+                return f;
+            }
         }
         self.params.get(name).copied().unwrap_or(default as f32) as f64
     }

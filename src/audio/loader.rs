@@ -153,14 +153,15 @@ impl AudioLoader {
 
         // Fallback to track.duration if total_samples is 0 (useful for formats like M4A/AAC in Symphonia 0.6)
         if total_samples == 0
-            && let (Some(time_base), Some(duration)) = (track.time_base, track.duration) {
-                total_samples = time_base
-                    .calc_time(symphonia::core::units::Timestamp::from(
-                        duration.get() as i64
-                    ))
-                    .map(|time| (time.as_secs_f64() * sample_rate as f64) as u64)
-                    .unwrap_or(0);
-            }
+            && let (Some(time_base), Some(duration)) = (track.time_base, track.duration)
+        {
+            total_samples = time_base
+                .calc_time(symphonia::core::units::Timestamp::from(
+                    duration.get() as i64
+                ))
+                .map(|time| (time.as_secs_f64() * sample_rate as f64) as u64)
+                .unwrap_or(0);
+        }
 
         // Fall back to num_frames if total_samples is still 0
         if total_samples == 0 {

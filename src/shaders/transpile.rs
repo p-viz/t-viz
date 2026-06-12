@@ -162,16 +162,17 @@ fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
             }
         }
         if let Some(end) = end_index
-            && !comma_found {
-                return Some(Diagnostic {
-                    feature: "Matrix Construction from Single Vector".to_string(),
-                    description: format!(
-                        "Constructing a matrix ({}) from a single vector is not supported. Use explicit components (e.g., mat2(val.xy, val.zw)).",
-                        &glsl[mat.start()..mat.end() - 2]
-                    ),
-                    span: Some((mat.start(), end + 1)),
-                });
-            }
+            && !comma_found
+        {
+            return Some(Diagnostic {
+                feature: "Matrix Construction from Single Vector".to_string(),
+                description: format!(
+                    "Constructing a matrix ({}) from a single vector is not supported. Use explicit components (e.g., mat2(val.xy, val.zw)).",
+                    &glsl[mat.start()..mat.end() - 2]
+                ),
+                span: Some((mat.start(), end + 1)),
+            });
+        }
     }
     None
 }
@@ -329,14 +330,13 @@ pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagno
     if let Some(diag) = check_modulo_compatibility(glsl_source) {
         return Err(diag);
     }
-    if is_isf
-        && let Some(mat) = RE_SWIZZLE_OP.find(glsl_source) {
-            return Err(Diagnostic {
+    if is_isf && let Some(mat) = RE_SWIZZLE_OP.find(glsl_source) {
+        return Err(Diagnostic {
                 feature: "Swizzle Operator Assignment".to_string(),
                 description: "In-place operator assignment to swizzles (e.g., p.xz *= rot) is not supported. Use explicit temporary assignments or scalar arithmetic instead.".to_string(),
                 span: Some((mat.start(), mat.end())),
             });
-        }
+    }
     Ok(())
 }
 
@@ -405,34 +405,36 @@ pub fn replace_texture_calls(source: &str) -> String {
                     if let Some(comma_pos) = args_str.find(',') {
                         let first_arg = args_str[..comma_pos].trim();
                         let remaining_args = args_str[comma_pos + 1..].trim();
-                        if first_arg.starts_with("iChannel") && first_arg.len() == 9
+                        if first_arg.starts_with("iChannel")
+                            && first_arg.len() == 9
                             && let Some(ch_char) = first_arg.chars().nth(8)
-                                && ch_char.is_ascii_digit() {
-                                    let ch_num = ch_char.to_digit(10).expect("ichannel digit: ch_char is verified is_ascii_digit() before this call");
-                                    // Replace with helper function call
-                                    match kind {
-                                        "lod" => {
-                                            result.push_str(&format!(
-                                                "ichannel_sample_lod_{}({})",
-                                                ch_num, remaining_args
-                                            ));
-                                        }
-                                        "fetch" => {
-                                            result.push_str(&format!(
-                                                "ichannel_texel_fetch_{}({})",
-                                                ch_num, remaining_args
-                                            ));
-                                        }
-                                        _ => {
-                                            result.push_str(&format!(
-                                                "ichannel_sample_{}({})",
-                                                ch_num, remaining_args
-                                            ));
-                                        }
-                                    }
-                                    idx = end_args + 1;
-                                    continue;
+                            && ch_char.is_ascii_digit()
+                        {
+                            let ch_num = ch_char.to_digit(10).expect("ichannel digit: ch_char is verified is_ascii_digit() before this call");
+                            // Replace with helper function call
+                            match kind {
+                                "lod" => {
+                                    result.push_str(&format!(
+                                        "ichannel_sample_lod_{}({})",
+                                        ch_num, remaining_args
+                                    ));
                                 }
+                                "fetch" => {
+                                    result.push_str(&format!(
+                                        "ichannel_texel_fetch_{}({})",
+                                        ch_num, remaining_args
+                                    ));
+                                }
+                                _ => {
+                                    result.push_str(&format!(
+                                        "ichannel_sample_{}({})",
+                                        ch_num, remaining_args
+                                    ));
+                                }
+                            }
+                            idx = end_args + 1;
+                            continue;
+                        }
                     }
                 }
             }
@@ -476,12 +478,13 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
             }
 
             if let Some(end) = end_index
-                && !comma_found {
-                    let arg: String = chars[start..end].iter().collect();
-                    result.push_str(&format!("mat2(({}).xy, ({}).zw)", arg, arg));
-                    idx = end + 1;
-                    continue;
-                }
+                && !comma_found
+            {
+                let arg: String = chars[start..end].iter().collect();
+                result.push_str(&format!("mat2(({}).xy, ({}).zw)", arg, arg));
+                idx = end + 1;
+                continue;
+            }
         }
 
         result.push(chars[idx]);
@@ -611,18 +614,21 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
                         while j < chars.len() && chars[j].is_whitespace() {
                             j += 1;
                         }
-                        if j < chars.len() && chars[j] == '('
-                            && let Some(close) = find_matching_paren(&chars, j) {
-                                let call_args_str: String = chars[j + 1..close].iter().collect();
-                                let call_args = split_args_balanced(&call_args_str);
-                                if let Some(arg) = call_args.get(idx)
-                                    && arg.starts_with("iChannel") {
-                                        channel_name = arg.clone();
-                                    }
-                                call_positions.push((scan, close + 1));
-                                scan = close + 1;
-                                continue;
+                        if j < chars.len()
+                            && chars[j] == '('
+                            && let Some(close) = find_matching_paren(&chars, j)
+                        {
+                            let call_args_str: String = chars[j + 1..close].iter().collect();
+                            let call_args = split_args_balanced(&call_args_str);
+                            if let Some(arg) = call_args.get(idx)
+                                && arg.starts_with("iChannel")
+                            {
+                                channel_name = arg.clone();
                             }
+                            call_positions.push((scan, close + 1));
+                            scan = close + 1;
+                            continue;
+                        }
                     }
                     scan += 1;
                 }
@@ -852,12 +858,13 @@ pub fn ensure_all_paths_return(source: &str) -> String {
 
         if chars[i] == '{' {
             if brace_level == 0
-                && let Some(func_type) = find_function_return_type(&chars[..i]) {
-                    current_func = Some(FuncInfo {
-                        return_type: func_type,
-                        body_start_idx: result.len() + 1,
-                    });
-                }
+                && let Some(func_type) = find_function_return_type(&chars[..i])
+            {
+                current_func = Some(FuncInfo {
+                    return_type: func_type,
+                    body_start_idx: result.len() + 1,
+                });
+            }
             brace_level += 1;
             result.push('{');
             i += 1;
@@ -867,39 +874,40 @@ pub fn ensure_all_paths_return(source: &str) -> String {
         if chars[i] == '}' {
             brace_level -= 1;
             if brace_level == 0
-                && let Some(ref func) = current_func {
-                    if func.return_type != "void" {
-                        let default_ret = match func.return_type.as_str() {
-                            "float" | "double" => "return 0.0;",
-                            "int" | "uint" => "return 0;",
-                            "bool" => "return false;",
-                            "vec2" => "return vec2(0.0);",
-                            "vec3" => "return vec3(0.0);",
-                            "vec4" => "return vec4(0.0);",
-                            "ivec2" => "return ivec2(0);",
-                            "ivec3" => "return ivec3(0);",
-                            "ivec4" => "return ivec4(0);",
-                            "uvec2" => "return uvec2(0u);",
-                            "uvec3" => "return uvec3(0u);",
-                            "uvec4" => "return uvec4(0u);",
-                            "bvec2" => "return bvec2(false);",
-                            "bvec3" => "return bvec3(false);",
-                            "bvec4" => "return bvec4(false);",
-                            "mat2" => "return mat2(1.0);",
-                            "mat3" => "return mat3(1.0);",
-                            "mat4" => "return mat4(1.0);",
-                            _ => "return 0.0;",
-                        };
+                && let Some(ref func) = current_func
+            {
+                if func.return_type != "void" {
+                    let default_ret = match func.return_type.as_str() {
+                        "float" | "double" => "return 0.0;",
+                        "int" | "uint" => "return 0;",
+                        "bool" => "return false;",
+                        "vec2" => "return vec2(0.0);",
+                        "vec3" => "return vec3(0.0);",
+                        "vec4" => "return vec4(0.0);",
+                        "ivec2" => "return ivec2(0);",
+                        "ivec3" => "return ivec3(0);",
+                        "ivec4" => "return ivec4(0);",
+                        "uvec2" => "return uvec2(0u);",
+                        "uvec3" => "return uvec3(0u);",
+                        "uvec4" => "return uvec4(0u);",
+                        "bvec2" => "return bvec2(false);",
+                        "bvec3" => "return bvec3(false);",
+                        "bvec4" => "return bvec4(false);",
+                        "mat2" => "return mat2(1.0);",
+                        "mat3" => "return mat3(1.0);",
+                        "mat4" => "return mat4(1.0);",
+                        _ => "return 0.0;",
+                    };
 
-                        let body = &result[func.body_start_idx..];
-                        if !body_ends_with_return(body) {
-                            result.push('\n');
-                            result.push_str(default_ret);
-                            result.push('\n');
-                        }
+                    let body = &result[func.body_start_idx..];
+                    if !body_ends_with_return(body) {
+                        result.push('\n');
+                        result.push_str(default_ret);
+                        result.push('\n');
                     }
-                    current_func = None;
                 }
+                current_func = None;
+            }
             result.push('}');
             i += 1;
             continue;
@@ -1026,31 +1034,29 @@ pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
                     && stmt.contains('=')
                     && !stmt.contains("const ");
 
-                if is_decl
-                    && let Some(eq_idx) = stmt.find('=') {
-                        let left = stmt[..eq_idx].trim();
-                        let right = stmt[eq_idx + 1..stmt.len() - 1].trim();
+                if is_decl && let Some(eq_idx) = stmt.find('=') {
+                    let left = stmt[..eq_idx].trim();
+                    let right = stmt[eq_idx + 1..stmt.len() - 1].trim();
 
-                        let parts: Vec<&str> = left.split_whitespace().collect();
-                        if parts.len() == 2 {
-                            let type_name = parts[0];
-                            let var_name = parts[1];
+                    let parts: Vec<&str> = left.split_whitespace().collect();
+                    if parts.len() == 2 {
+                        let type_name = parts[0];
+                        let var_name = parts[1];
 
-                            clean_source.push_str(&format!("{} {};\n", type_name, var_name));
-                            assignments.push_str(&format!("    {} = {};\n", var_name, right));
-                            current_statement.clear();
-                            i += 1;
-                            continue;
-                        }
+                        clean_source.push_str(&format!("{} {};\n", type_name, var_name));
+                        assignments.push_str(&format!("    {} = {};\n", var_name, right));
+                        current_statement.clear();
+                        i += 1;
+                        continue;
                     }
+                }
 
                 clean_source.push_str(&current_statement);
                 current_statement.clear();
-            } else if chars[i] == '\n'
-                && current_statement.trim().starts_with('#') {
-                    clean_source.push_str(&current_statement);
-                    current_statement.clear();
-                }
+            } else if chars[i] == '\n' && current_statement.trim().starts_with('#') {
+                clean_source.push_str(&current_statement);
+                current_statement.clear();
+            }
         } else {
             clean_source.push(chars[i]);
         }

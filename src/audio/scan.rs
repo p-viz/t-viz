@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::audio::AudioFormat;
-use crate::engine::Engine;
+use crate::audio::AudioEngine;
 use crate::engine::state::EngineState;
 
 pub const DEFAULT_MUSIC_FOLDER: &str = "music";
@@ -45,7 +45,7 @@ pub fn scan_audio_files(dir: &Path, recursive: bool) -> Vec<String> {
 
 /// Check for a default `music/` folder and attempt to load audio from it.
 /// Returns `true` if a playlist was successfully loaded, `false` otherwise.
-pub fn load_default_music(state: &mut EngineState, engine: &mut Engine) -> bool {
+pub fn load_default_music(state: &mut EngineState, audio: &mut AudioEngine) -> bool {
     let music_path = std::path::PathBuf::from(DEFAULT_MUSIC_FOLDER);
     if !music_path.is_dir() {
         return false;
@@ -61,13 +61,13 @@ pub fn load_default_music(state: &mut EngineState, engine: &mut Engine) -> bool 
     state.set_playlist(files);
     let first = state.playlist[0].clone();
     state.current_file = Some(first.clone());
-    match engine.load(&first) {
+    match audio.load(&first) {
         Ok(format) => {
             state.track_duration = duration_from_format(&format);
             state.track_format = Some(format);
-            state.track_meta = engine.get_track_meta();
+            state.track_meta = audio.get_track_meta();
             state.transition(crate::engine::state::AppState::Playing);
-            if let Err(e) = engine.play() {
+            if let Err(e) = audio.play() {
                 tracing::error!("Failed to start playback: {}", e);
             }
             tracing::info!(

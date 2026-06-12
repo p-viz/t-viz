@@ -19,7 +19,7 @@ your row in the "Status" column when done.
 | 008  | Demote per-beat `tracing::info!` to `debug!` | P1 | XS | — | DONE |
 | 009  | Initialize `EngineState::total_presets` to `0`, not `3` | P1 | S | — | DONE |
 | 010  | Add CI workflow and tighten Rust lint configuration | P1 | S | — | DONE |
-| 011  | Remove the `Engine` newtype wrapper, use `AudioEngine` directly | P1 | S | — | TODO |
+| 011  | Remove the `Engine` newtype wrapper, use `AudioEngine` directly | P1 | S | — | DONE |
 | 012  | Reduce per-frame allocations in the info bar and active-preset lookup | P1 | S | — | TODO |
 
 Status values: `TODO` | `IN PROGRESS` | `DONE` | `BLOCKED` (with one-line reason) | `REJECTED` (with one-line rationale — finding fixed independently or approach abandoned)

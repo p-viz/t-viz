@@ -178,18 +178,18 @@ impl VisualizerApp {
     }
 
     pub fn process_audio_frame(&mut self, dt: f32) -> Option<AudioFeatures> {
-        let sample_rate = self.engine.sample_rate() as f32;
+        let sample_rate = self.audio.sample_rate() as f32;
         if (sample_rate - self.current_sample_rate).abs() > 1.0 {
             self.current_sample_rate = sample_rate;
             self.band_config = bands::default_band_config(FFT_SIZE, sample_rate);
             self.linear_centers = LinearBinCenters::new(sample_rate, sample_rate / 4.0);
         }
 
-        let fft_buf = self.engine.player_fft_buffer();
+        let fft_buf = self.audio.player_fft_buffer();
 
         let (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r) = {
             let guard = fft_buf.lock().unwrap_or_else(|e| e.into_inner());
-            let channels = self.engine.channels() as usize;
+            let channels = self.audio.channels() as usize;
             let n = guard.len();
 
             let mut left_samples = [0.0f32; FFT_SIZE];

@@ -6,7 +6,7 @@ use crate::audio::{duration_from_format, parse_m3u, scan_audio_files};
 use crate::config::Cli;
 use crate::controls::TerminalGuard;
 use crate::controls::input::{KeyEvent, KeyboardInput};
-use crate::engine::Engine;
+use crate::audio::AudioEngine;
 use crate::engine::frame::{FrameContext, process_frame};
 use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
 use crate::fft::bands;
@@ -45,7 +45,7 @@ pub struct VisualizerApp {
     pub(crate) cli: Cli,
     pub(crate) keyboard: KeyboardInput,
     _guard: TerminalGuard,
-    pub(crate) engine: Engine,
+    pub(crate) audio: AudioEngine,
     pub(crate) state: EngineState,
     pub(crate) fft_processor: FFTProcessor,
     pub(crate) spectrum_copy: Vec<rustfft::num_complex::Complex<f32>>,
@@ -88,7 +88,7 @@ impl VisualizerApp {
         let guard = TerminalGuard::new()?;
 
         // Initialize engine
-        let mut engine = Engine::new();
+        let mut audio = AudioEngine::new();
         let mut state = EngineState::new();
 
         // Preset auto-advance interval (PRES-01)
@@ -116,12 +116,12 @@ impl VisualizerApp {
                 state.set_playlist(files);
                 let first = state.playlist[0].clone();
                 state.current_file = Some(first.clone());
-                let format = engine.load(&first)?;
+                let format = audio.load(&first)?;
                 state.track_duration = duration_from_format(&format);
                 state.track_format = Some(format);
-                state.track_meta = engine.get_track_meta();
+                state.track_meta = audio.get_track_meta();
                 state.transition(AppState::Playing);
-                engine.play()?;
+                audio.play()?;
             } else {
                 let ext = path
                     .extension()
@@ -141,27 +141,27 @@ impl VisualizerApp {
                     state.set_playlist(files);
                     let first = state.playlist[0].clone();
                     state.current_file = Some(first.clone());
-                    let format = engine.load(&first)?;
+                    let format = audio.load(&first)?;
                     state.track_duration = duration_from_format(&format);
                     state.track_format = Some(format);
-                    state.track_meta = engine.get_track_meta();
+                    state.track_meta = audio.get_track_meta();
                     state.transition(AppState::Playing);
-                    engine.play()?;
+                    audio.play()?;
                 } else {
                     let file_path = path.to_string_lossy().to_string();
                     state.set_playlist(vec![file_path.clone()]);
                     state.current_file = Some(file_path.clone());
-                    let format = engine.load(&file_path)?;
+                    let format = audio.load(&file_path)?;
                     state.track_duration = duration_from_format(&format);
                     state.track_format = Some(format);
-                    state.track_meta = engine.get_track_meta();
+                    state.track_meta = audio.get_track_meta();
                     state.transition(AppState::Playing);
-                    engine.play()?;
+                    audio.play()?;
                 }
             }
         } else {
             // Default: loopback capture
-            if let Err(e) = engine.start_loopback() {
+            if let Err(e) = audio.start_loopback() {
                 tracing::error!("Failed to start loopback: {}", e);
                 state.transition(AppState::Playing);
                 state.is_loopback = false;
@@ -180,7 +180,7 @@ impl VisualizerApp {
         let spectrum_copy = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
         let left_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
         let right_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
-        let current_sample_rate = engine.sample_rate() as f32;
+        let current_sample_rate = audio.sample_rate() as f32;
         let band_config = bands::default_band_config(FFT_SIZE, current_sample_rate);
         let beat_detector = BeatDetector::new(0.3, 120);
 
@@ -397,7 +397,7 @@ impl VisualizerApp {
             cli,
             keyboard,
             _guard: guard,
-            engine,
+            audio,
             state,
             fft_processor,
             spectrum_copy,
@@ -503,14 +503,14 @@ impl VisualizerApp {
                     if self.state.is_loopback {
                         // No-Op
                     } else if self.state.app_state == AppState::Playing {
-                        self.engine.pause();
+                        self.audio.pause();
                         self.state.transition(AppState::Paused);
                     } else if self.state.app_state == AppState::Paused {
-                        if self.engine.track_ended() {
-                            let _ = self.engine.seek(Duration::ZERO);
+                        if self.audio.track_ended() {
+                            let _ = self.audio.seek(Duration::ZERO);
                             self.state.elapsed = Duration::ZERO;
                         }
-                        if let Err(e) = self.engine.play() {
+                        if let Err(e) = self.audio.play() {
                             tracing::error!("Failed to resume playback: {}", e);
                         }
                         self.state.transition(AppState::Playing);
@@ -520,13 +520,13 @@ impl VisualizerApp {
                 }
                 KeyEvent::Stop => {
                     if self.state.is_loopback {
-                        self.engine.stop();
+                        self.audio.stop();
                         self.state.is_loopback = false;
                         self.state.is_demo = true;
                         self.state.demo_message_frames_remaining = 60;
                         tracing::info!("Loopback stopped — switching to demo mode");
                     } else {
-                        self.engine.stop();
+                        self.audio.stop();
                         self.state.transition(AppState::Loading);
                     }
                 }
@@ -540,7 +540,7 @@ impl VisualizerApp {
                     } else {
                         let seek_delta = Duration::from_secs(5);
                         let new_pos = self.state.elapsed.saturating_add(seek_delta);
-                        match self.engine.seek(new_pos) {
+                        match self.audio.seek(new_pos) {
                             Err(e) => {
                                 tracing::error!("Seek forward failed: {}", e);
                             }
@@ -561,7 +561,7 @@ impl VisualizerApp {
                     } else {
                         let seek_delta = Duration::from_secs(5);
                         let new_pos = self.state.elapsed.saturating_sub(seek_delta);
-                        match self.engine.seek(new_pos) {
+                        match self.audio.seek(new_pos) {
                             Err(e) => {
                                 tracing::error!("Seek backward failed: {}", e);
                             }
@@ -582,16 +582,16 @@ impl VisualizerApp {
                     } else if self.state.has_playlist() {
                         if let Some(next_path) = self.state.next_track() {
                             tracing::info!("Next track: {}", next_path);
-                            self.engine.stop();
+                            self.audio.stop();
                             self.state.current_file = Some(next_path.clone());
-                            match self.engine.load(&next_path) {
+                            match self.audio.load(&next_path) {
                                 Ok(format) => {
                                     self.state.track_duration = duration_from_format(&format);
                                     self.state.track_format = Some(format);
-                                    self.state.track_meta = self.engine.get_track_meta();
+                                    self.state.track_meta = self.audio.get_track_meta();
                                     self.state.info_scroll = 0;
                                     self.state.transition(AppState::Playing);
-                                    if let Err(e) = self.engine.play() {
+                                    if let Err(e) = self.audio.play() {
                                         tracing::error!("Failed to play next track: {}", e);
                                     }
                                 }
@@ -609,16 +609,16 @@ impl VisualizerApp {
                     } else if self.state.has_playlist() {
                         if let Some(track_path) = self.state.previous_track() {
                             tracing::info!("Previous track: {}", track_path);
-                            self.engine.stop();
+                            self.audio.stop();
                             self.state.current_file = Some(track_path.clone());
-                            match self.engine.load(&track_path) {
+                            match self.audio.load(&track_path) {
                                 Ok(format) => {
                                     self.state.track_duration = duration_from_format(&format);
                                     self.state.track_format = Some(format);
-                                    self.state.track_meta = self.engine.get_track_meta();
+                                    self.state.track_meta = self.audio.get_track_meta();
                                     self.state.info_scroll = 0;
                                     self.state.transition(AppState::Playing);
-                                    if let Err(e) = self.engine.play() {
+                                    if let Err(e) = self.audio.play() {
                                         tracing::error!("Failed to play previous track: {}", e);
                                     }
                                 }
@@ -720,19 +720,19 @@ impl VisualizerApp {
         }
 
         // Auto-advance track
-        if self.state.has_playlist() && self.engine.track_ended() {
+        if self.state.has_playlist() && self.audio.track_ended() {
             tracing::info!("Track ended — advancing to next track");
             if let Some(next_path) = self.state.next_track() {
-                self.engine.stop();
+                self.audio.stop();
                 self.state.current_file = Some(next_path.clone());
-                match self.engine.load(&next_path) {
+                match self.audio.load(&next_path) {
                     Ok(format) => {
                         self.state.track_duration = duration_from_format(&format);
                         self.state.track_format = Some(format);
-                        self.state.track_meta = self.engine.get_track_meta();
+                        self.state.track_meta = self.audio.get_track_meta();
                         self.state.info_scroll = 0;
                         self.state.transition(AppState::Playing);
-                        if let Err(e) = self.engine.play() {
+                        if let Err(e) = self.audio.play() {
                             tracing::error!("Failed to play next track: {}", e);
                         }
                     }
@@ -743,7 +743,7 @@ impl VisualizerApp {
                 }
             } else {
                 tracing::info!("No more tracks in playlist — pausing playback");
-                self.engine.stop();
+                self.audio.stop();
                 self.state.transition(AppState::Paused);
             }
         }

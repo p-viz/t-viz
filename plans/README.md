@@ -63,6 +63,12 @@ your row in the "Status" column when done.
 | 025  | Add tests for transport/{capabilities,grid,output}.rs | tests | M | — | DONE |
 | 026  | Add tests for milkdrop_effect.rs blur pass construction | tests | M | 024 | DONE |
 
+### Batch 7 — Transpile simplification (planned)
+
+| Plan | Title | Category | Effort | Depends on | Status |
+|------|-------|----------|--------|------------|--------|
+| 027  | Characterize and simplify transpile.rs post-Naga 29 upgrade | debt | L | 021 | DONE |
+
 Status values: `TODO` | `IN PROGRESS` | `DONE` | `BLOCKED` (with one-line reason) | `REJECTED` (with one-line rationale)
 
 ## Dependency graph
@@ -84,6 +90,9 @@ Batch 5 (021-024): Naga upgrade.
 
 Batch 6 (025-026): Tests.
   026 depends on 024 (dynamic_effect tests establish test double pattern).
+
+Batch 7 (027): Transpile simplification.
+  027 depends on 021 (naga 29 must be in place to characterize).
 ```
 
 ## Findings rejected from planning

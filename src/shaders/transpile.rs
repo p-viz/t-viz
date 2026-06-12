@@ -84,11 +84,6 @@ static RE_FUNC_DEF_SAMPLER2D: LazyLock<Regex> = LazyLock::new(|| {
         .expect("RE_FUNC_DEF_SAMPLER2D: valid function def with sampler2D pattern")
 });
 
-static RE_CONST_INT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^\s*const\s+int\s+(\w+)\s*=\s*(\d+)\s*;")
-        .expect("RE_CONST_INT: valid const int declaration pattern")
-});
-
 static RE_PRECISION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bprecision\s+\w+\s+\w+\s*;")
         .expect("RE_PRECISION: valid precision statement pattern")
@@ -115,10 +110,6 @@ static RE_ICHANNEL_REF: LazyLock<Regex> = LazyLock::new(|| {
 
 // ── Compatibility-check regexes (moved from shadertoy.rs) ──
 
-static RE_MAT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b(mat[34])\s*\("#).expect("RE_MAT: valid matrix constructor pattern")
-});
-
 static RE_DECL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"\b(ivec[234]|vec[234]|uvec[234])\s+(\w+)\b"#)
         .expect("RE_DECL: valid vector type declaration pattern")
@@ -140,47 +131,6 @@ static RE_UNIFORM_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 // ── Moved from shadertoy.rs: compatibility check helpers ──
-
-fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
-    for mat in RE_MAT.find_iter(glsl) {
-        let start = mat.end();
-        let mut depth = 0;
-        let mut comma_found = false;
-        let mut end_index = None;
-        for (i, c) in glsl[start..].char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => {
-                    if depth == 0 {
-                        end_index = Some(start + i);
-                        break;
-                    } else {
-                        depth -= 1;
-                    }
-                }
-                ',' => {
-                    if depth == 0 {
-                        comma_found = true;
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(end) = end_index {
-            if !comma_found {
-                return Some(Diagnostic {
-                    feature: "Matrix Construction from Single Vector".to_string(),
-                    description: format!(
-                        "Constructing a matrix ({}) from a single vector is not supported. Use explicit components (e.g., mat2(val.xy, val.zw)).",
-                        &glsl[mat.start()..mat.end() - 2]
-                    ),
-                    span: Some((mat.start(), end + 1)),
-                });
-            }
-        }
-    }
-    None
-}
 
 fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
     let mut vec_vars = std::collections::HashSet::new();
@@ -329,9 +279,6 @@ pub fn find_uniform_block_span(glsl_source: &str) -> Option<(usize, usize)> {
 }
 
 pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagnostic> {
-    if let Some(diag) = check_matrix_constructors(glsl_source) {
-        return Err(diag);
-    }
     if let Some(diag) = check_modulo_compatibility(glsl_source) {
         return Err(diag);
     }
@@ -450,54 +397,6 @@ pub fn replace_texture_calls(source: &str) -> String {
         result.push(chars[idx]);
         idx += 1;
     }
-    result
-}
-
-pub fn rewrite_matrix_constructors(glsl: &str) -> String {
-    let mut result = String::new();
-    let chars: Vec<char> = glsl.chars().collect();
-    let mut idx = 0;
-
-    while idx < chars.len() {
-        if idx + 5 < chars.len() && chars[idx..idx + 5].iter().collect::<String>() == "mat2(" {
-            let start = idx + 5;
-            let mut depth = 0;
-            let mut comma_found = false;
-            let mut end_index = None;
-            for i in start..chars.len() {
-                match chars[i] {
-                    '(' => depth += 1,
-                    ')' => {
-                        if depth == 0 {
-                            end_index = Some(i);
-                            break;
-                        } else {
-                            depth -= 1;
-                        }
-                    }
-                    ',' => {
-                        if depth == 0 {
-                            comma_found = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-
-            if let Some(end) = end_index {
-                if !comma_found {
-                    let arg: String = chars[start..end].iter().collect();
-                    result.push_str(&format!("mat2(({}).xy, ({}).zw)", arg, arg));
-                    idx = end + 1;
-                    continue;
-                }
-            }
-        }
-
-        result.push(chars[idx]);
-        idx += 1;
-    }
-
     result
 }
 
@@ -697,13 +596,7 @@ pub fn preprocess_for_naga(glsl: &str) -> String {
 
     // Run new preprocessor transformations
     result = resolve_sampler2d_parameters(&result);
-    result = rewrite_matrix_constructors(&result);
     result = rewrite_amod_swizzle(&result);
-
-    // Convert local const int variables to defines for array sizing compatibility
-    result = RE_CONST_INT
-        .replace_all(&result, "#define $1 $2")
-        .to_string();
 
     // Strip precision statements
     result = RE_PRECISION.replace_all(&result, "").to_string();
@@ -930,162 +823,6 @@ pub fn ensure_all_paths_return(source: &str) -> String {
     result
 }
 
-pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
-    let mut clean_source = String::new();
-    let mut assignments = String::new();
-
-    let chars: Vec<char> = source.chars().collect();
-    let mut i = 0;
-    let mut brace_level = 0;
-    let mut in_line_comment = false;
-    let mut in_block_comment = false;
-
-    let mut current_statement = String::new();
-
-    while i < chars.len() {
-        if in_line_comment {
-            if brace_level == 0 {
-                current_statement.push(chars[i]);
-            } else {
-                clean_source.push(chars[i]);
-            }
-            if chars[i] == '\n' {
-                in_line_comment = false;
-                if brace_level == 0 {
-                    clean_source.push_str(&current_statement);
-                    current_statement.clear();
-                }
-            }
-            i += 1;
-            continue;
-        }
-        if in_block_comment {
-            if brace_level == 0 {
-                current_statement.push(chars[i]);
-            } else {
-                clean_source.push(chars[i]);
-            }
-            if chars[i] == '/' && i > 0 && chars[i - 1] == '*' {
-                in_block_comment = false;
-                if brace_level == 0 {
-                    clean_source.push_str(&current_statement);
-                    current_statement.clear();
-                }
-            }
-            i += 1;
-            continue;
-        }
-
-        if chars[i] == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
-            in_line_comment = true;
-            if brace_level == 0 {
-                current_statement.push('/');
-                current_statement.push('/');
-            } else {
-                clean_source.push('/');
-                clean_source.push('/');
-            }
-            i += 2;
-            continue;
-        }
-        if chars[i] == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
-            in_block_comment = true;
-            if brace_level == 0 {
-                current_statement.push('/');
-                current_statement.push('*');
-            } else {
-                clean_source.push('/');
-                clean_source.push('*');
-            }
-            i += 2;
-            continue;
-        }
-
-        if chars[i] == '{' {
-            if brace_level == 0 {
-                clean_source.push_str(&current_statement);
-                current_statement.clear();
-            }
-            brace_level += 1;
-            clean_source.push('{');
-            i += 1;
-            continue;
-        }
-        if chars[i] == '}' {
-            brace_level -= 1;
-            clean_source.push('}');
-            i += 1;
-            continue;
-        }
-
-        if brace_level == 0 {
-            current_statement.push(chars[i]);
-            if chars[i] == ';' {
-                let stmt = current_statement.trim();
-                let is_decl = (stmt.starts_with("float ")
-                    || stmt.starts_with("double ")
-                    || stmt.starts_with("int ")
-                    || stmt.starts_with("uint ")
-                    || stmt.starts_with("bool ")
-                    || stmt.starts_with("vec2 ")
-                    || stmt.starts_with("vec3 ")
-                    || stmt.starts_with("vec4 ")
-                    || stmt.starts_with("ivec2 ")
-                    || stmt.starts_with("ivec3 ")
-                    || stmt.starts_with("ivec4 ")
-                    || stmt.starts_with("uvec2 ")
-                    || stmt.starts_with("uvec3 ")
-                    || stmt.starts_with("uvec4 ")
-                    || stmt.starts_with("bvec2 ")
-                    || stmt.starts_with("bvec3 ")
-                    || stmt.starts_with("bvec4 ")
-                    || stmt.starts_with("mat2 ")
-                    || stmt.starts_with("mat3 ")
-                    || stmt.starts_with("mat4 "))
-                    && stmt.contains('=')
-                    && !stmt.contains("const ");
-
-                if is_decl {
-                    if let Some(eq_idx) = stmt.find('=') {
-                        let left = stmt[..eq_idx].trim();
-                        let right = stmt[eq_idx + 1..stmt.len() - 1].trim(); // exclude semicolon
-
-                        let parts: Vec<&str> = left.split_whitespace().collect();
-                        if parts.len() == 2 {
-                            let type_name = parts[0];
-                            let var_name = parts[1];
-
-                            clean_source.push_str(&format!("{} {};\n", type_name, var_name));
-                            assignments.push_str(&format!("    {} = {};\n", var_name, right));
-                            current_statement.clear();
-                            i += 1;
-                            continue;
-                        }
-                    }
-                }
-
-                clean_source.push_str(&current_statement);
-                current_statement.clear();
-            } else if chars[i] == '\n' {
-                if current_statement.trim().starts_with('#') {
-                    clean_source.push_str(&current_statement);
-                    current_statement.clear();
-                }
-            }
-        } else {
-            clean_source.push(chars[i]);
-        }
-
-        i += 1;
-    }
-
-    if !current_statement.is_empty() {
-        clean_source.push_str(&current_statement);
-    }
-
-    (clean_source, assignments)
-}
-
 fn strip_comments(s: &str) -> String {
     let mut result = String::new();
     let chars: Vec<char> = s.chars().collect();
@@ -1217,4 +954,110 @@ fn find_function_return_type(chars: &[char]) -> Option<String> {
     }
 
     Some(ret_type)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Characterization tests for Naga 29's GLSL frontend.
+    ///
+    /// Each test feeds a minimal GLSL snippet DIRECTLY to Naga 29 (via `glsl_to_wgsl`)
+    /// without any preprocessing. This determines whether the workaround in
+    /// `preprocess_for_naga()` is still needed.
+    ///
+    /// - `Ok(_)` = Naga 29 handles it natively → workaround can potentially be removed
+    /// - `Err(_)` = Naga 29 rejects it → workaround is still needed
+    ///
+    /// These tests also serve as regression guards for future Naga upgrades.
+
+    // W7: normalize_version — Naga requires #version 440 core (desktop GLSL)
+    #[test]
+    fn naga29_rejects_es_version() {
+        let glsl = "#version 300 es\nvoid main() { gl_FragColor = vec4(1.0); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_err(),
+            "Naga 29 should reject #version 300 es"
+        );
+    }
+
+    // W8: strip precision — precision statements are ES-only
+    #[test]
+    fn naga29_rejects_precision() {
+        let glsl = "precision mediump float;\nvoid main() { gl_FragColor = vec4(1.0); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_err(),
+            "Naga 29 should reject precision statement"
+        );
+    }
+
+    // W9: const int → #define — Naga 29 NOW accepts const int as array size
+    #[test]
+    fn naga29_accepts_const_int_array_size() {
+        let glsl = "#version 440\nconst int N = 3;\nlayout(location = 0) out vec4 fragColor;\nvoid main() { float a[N]; fragColor = vec4(a[0]); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_ok(),
+            "Naga 29 now accepts const int used as array size"
+        );
+    }
+
+    // W6: rewrite_matrix_constructors — Naga 29 NOW accepts mat2(v) single-vector construction
+    #[test]
+    fn naga29_accepts_matrix_from_single_vector() {
+        let glsl = "#version 440\nlayout(location = 0) out vec4 fragColor;\nvoid main() { mat2 m = mat2(vec2(1.0, 0.0)); fragColor = vec4(m[0], 0.0, 1.0); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_ok(),
+            "Naga 29 now accepts mat2(vec2) single-arg construction"
+        );
+    }
+
+    // W4: extract_and_move_global_initializers — Naga 29 NOW accepts global-scope initialized variables
+    #[test]
+    fn naga29_accepts_global_initializer() {
+        let glsl = "#version 440\nfloat x = 1.0;\nlayout(location = 0) out vec4 fragColor;\nvoid main() { fragColor = vec4(x); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_ok(),
+            "Naga 29 now accepts global-scope initialized variable"
+        );
+    }
+
+    // W5: ensure_all_paths_return — non-void function missing return
+    #[test]
+    fn naga29_rejects_missing_return() {
+        let glsl = "#version 440\nlayout(location = 0) out vec4 fragColor;\nfloat foo() { float x = 1.0; }\nvoid main() { fragColor = vec4(foo()); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_err(),
+            "Naga 29 should reject non-void function without return"
+        );
+    }
+
+    // W10: texture2D → texture — legacy texture2D syntax
+    #[test]
+    fn naga29_rejects_texture2d() {
+        let glsl = "#version 440\nlayout(binding = 0) uniform sampler2D tex;\nlayout(location = 0) out vec4 fragColor;\nvoid main() { fragColor = texture2D(tex, vec2(0.0)); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_err(),
+            "Naga 29 should reject texture2D legacy syntax"
+        );
+    }
+
+    // W1/W11: sampler2D in function parameters and standalone declarations
+    #[test]
+    fn naga29_rejects_sampler2d_in_function_param() {
+        let glsl = "#version 440\nlayout(location = 0) out vec4 fragColor;\nvec4 sample_it(sampler2D s, vec2 uv) { return texture(s, uv); }\nvoid main() { fragColor = vec4(1.0); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_err(),
+            "Naga 29 should reject sampler2D as function parameter"
+        );
+    }
+
+    // Sanity check: valid desktop GLSL 440 should work
+    #[test]
+    fn naga29_accepts_valid_glsl440() {
+        let glsl = "#version 440\nlayout(location = 0) out vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_ok(),
+            "Naga 29 should accept valid GLSL 440"
+        );
+    }
 }

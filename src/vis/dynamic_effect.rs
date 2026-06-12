@@ -223,11 +223,11 @@ pub fn recreate_shadertoy_bind_groups(
         .dummy_texture()
         .as_ref()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-    let dummy_ref = dummy_view.as_ref().unwrap();
-    let sampler = effect.sampler().unwrap();
-    let bgl = effect.bind_group_layout().unwrap();
-    let uniform_buffer = effect.uniform_buffer().unwrap();
-    let storage_buffer = effect.storage_buffer().unwrap();
+    let dummy_ref = dummy_view.as_ref().expect("dummy texture view derived from init");
+    let sampler = effect.sampler().expect("sampler set in init()");
+    let bgl = effect.bind_group_layout().expect("bind_group_layout set in init()");
+    let uniform_buffer = effect.uniform_buffer().expect("uniform_buffer set in init()");
+    let storage_buffer = effect.storage_buffer().expect("storage_buffer set in init()");
     let pass_metadata = effect.shadertoy_metadata.passes.clone();
 
     // Create bind groups in an immutable-borrow scope
@@ -357,17 +357,17 @@ pub fn recreate_isf_bind_groups(
             .dummy_texture()
             .as_ref()
             .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-        let dummy_ref = dummy_view.as_ref().unwrap();
+        let dummy_ref = dummy_view.as_ref().expect("dummy texture view derived from init");
         let feed_view = feedback_view.unwrap_or(dummy_ref);
 
         let bg = crate::vis::bind_group::recreate_bind_group(
             device,
-            effect.bind_group_layout().unwrap(),
-            effect.uniform_buffer().unwrap(),
-            effect.storage_buffer().unwrap(),
+            effect.bind_group_layout().expect("bind_group_layout set in init()"),
+            effect.uniform_buffer().expect("uniform_buffer set in init()"),
+            effect.storage_buffer().expect("storage_buffer set in init()"),
             effect.isf_uniform_buffer(),
             None,
-            effect.sampler().unwrap(),
+            effect.sampler().expect("sampler set in init()"),
             effect.dummy_texture(),
             audio_view,
             feed_view,
@@ -385,11 +385,11 @@ pub fn recreate_isf_bind_groups(
         .dummy_texture()
         .as_ref()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-    let dummy_ref = dummy_view.as_ref().unwrap();
-    let sampler = effect.sampler().unwrap();
-    let bgl = effect.bind_group_layout().unwrap();
-    let uniform_buffer = effect.uniform_buffer().unwrap();
-    let storage_buffer = effect.storage_buffer().unwrap();
+    let dummy_ref = dummy_view.as_ref().expect("dummy texture view derived from init");
+    let sampler = effect.sampler().expect("sampler set in init()");
+    let bgl = effect.bind_group_layout().expect("bind_group_layout set in init()");
+    let uniform_buffer = effect.uniform_buffer().expect("uniform_buffer set in init()");
+    let storage_buffer = effect.storage_buffer().expect("storage_buffer set in init()");
     let isf_buf = effect.isf_uniform_buffer();
     let isf_inputs = effect.isf_metadata.inputs.clone();
     let isf_passes = effect.isf_metadata.passes.clone();
@@ -590,11 +590,11 @@ pub fn recreate_milkdrop_bind_groups(
         .dummy_texture()
         .as_ref()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-    let dummy_ref = dummy_view.as_ref().unwrap();
-    let sampler = effect.sampler().unwrap();
-    let bgl = effect.bind_group_layout().unwrap();
-    let uniform_buffer = effect.uniform_buffer().unwrap();
-    let storage_buffer = effect.storage_buffer().unwrap();
+    let dummy_ref = dummy_view.as_ref().expect("dummy texture view derived from init");
+    let sampler = effect.sampler().expect("sampler set in init()");
+    let bgl = effect.bind_group_layout().expect("bind_group_layout set in init()");
+    let uniform_buffer = effect.uniform_buffer().expect("uniform_buffer set in init()");
+    let storage_buffer = effect.storage_buffer().expect("storage_buffer set in init()");
     let md_buf = effect.milkdrop_uniform_buffer();
 
     let noise_lq = effect.noise_textures().as_ref().map(|nt| &nt.lq.1);
@@ -941,5 +941,125 @@ impl VisualEffect for DynamicEffect {
 impl From<WgslEffect> for DynamicEffect {
     fn from(e: WgslEffect) -> Self {
         DynamicEffect::Wgsl(e)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dynamic_effect_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<DynamicEffect>();
+    }
+
+    #[test]
+    fn test_base_layout_entries_binding_0_is_uniform() {
+        let entries = create_base_layout_entries(false, false, false);
+        let entry = &entries[0];
+        assert_eq!(entry.binding, 0);
+        assert_eq!(entry.visibility, wgpu::ShaderStages::FRAGMENT);
+        assert!(matches!(
+            entry.ty,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn test_base_layout_entries_binding_3_is_texture() {
+        let entries = create_base_layout_entries(false, false, false);
+        let entry = &entries[2];
+        assert_eq!(entry.binding, 3);
+        assert!(matches!(
+            entry.ty,
+            wgpu::BindingType::Texture {
+                multisampled: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn test_base_layout_entries_binding_24_is_sampler() {
+        let entries = create_base_layout_entries(false, false, false);
+        let entry = &entries[3];
+        assert_eq!(entry.binding, 24);
+        assert!(matches!(
+            entry.ty,
+            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+        ));
+    }
+
+    #[test]
+    fn test_base_layout_entries_includes_isf_binding_2() {
+        let entries = create_base_layout_entries(false, true, false);
+        let entry = entries.iter().find(|e| e.binding == 2);
+        assert!(entry.is_some());
+        assert!(matches!(
+            entry.expect("entry verified present by assert").ty,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn test_base_layout_entries_includes_milkdrop_binding_25() {
+        let entries = create_base_layout_entries(false, false, true);
+        let entry = entries.iter().find(|e| e.binding == 25);
+        assert!(entry.is_some());
+        assert!(matches!(
+            entry.expect("entry verified present by assert").ty,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn test_base_layout_entries_no_isf_binding_when_false() {
+        let entries = create_base_layout_entries(false, false, false);
+        let entry = entries.iter().find(|e| e.binding == 2);
+        assert!(entry.is_none());
+    }
+
+    #[test]
+    fn test_base_layout_entries_includes_milkdrop_ichannels() {
+        let entries = create_base_layout_entries(true, false, false);
+        let tex_entry = entries.iter().find(|e| e.binding == 4);
+        let samp_entry = entries.iter().find(|e| e.binding == 5);
+        assert!(tex_entry.is_some());
+        assert!(samp_entry.is_some());
+        assert!(matches!(
+            tex_entry.expect("entry verified present by assert").ty,
+            wgpu::BindingType::Texture { .. }
+        ));
+        assert!(matches!(
+            samp_entry.expect("entry verified present by assert").ty,
+            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+        ));
+    }
+
+    #[test]
+    fn test_base_layout_entries_ichannels_binding_spacing() {
+        let entries = create_base_layout_entries(true, false, false);
+        for n in 0..10 {
+            let tex_binding = 4 + n * 2;
+            let samp_binding = 4 + n * 2 + 1;
+            assert!(
+                entries.iter().any(|e| e.binding == tex_binding),
+                "missing tex binding {tex_binding}"
+            );
+            assert!(
+                entries.iter().any(|e| e.binding == samp_binding),
+                "missing samp binding {samp_binding}"
+            );
+        }
     }
 }

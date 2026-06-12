@@ -117,7 +117,7 @@ impl VisualEffect for ShaderToyEffect {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(&format!("{} Pipeline Layout", self.name)),
-            bind_group_layouts: &[Some(self.bind_group_layout.as_ref().unwrap())],
+            bind_group_layouts: &[Some(self.bind_group_layout.as_ref().expect("bind_group_layout set in init()"))],
             immediate_size: 0,
         });
 
@@ -178,7 +178,7 @@ impl VisualEffect for ShaderToyEffect {
                 device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
             let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(&format!("{} Pass Shader: {}", self.name, pass.name)),
-                source: wgpu::ShaderSource::Wgsl(Cow::Owned(pass.wgsl.as_ref().unwrap().clone())),
+                source: wgpu::ShaderSource::Wgsl(Cow::Owned(pass.wgsl.as_ref().expect("pass WGSL source loaded").clone())),
             });
 
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -239,12 +239,12 @@ impl VisualEffect for ShaderToyEffect {
         }
         self.uniforms.update(features, time, dt, resolution);
         queue.write_buffer(
-            self.uniform_buffer.as_ref().unwrap(),
+            self.uniform_buffer.as_ref().expect("uniform_buffer set in init()"),
             0,
             cast_slice(&[self.uniforms]),
         );
         queue.write_buffer(
-            self.storage_buffer.as_ref().unwrap(),
+            self.storage_buffer.as_ref().expect("storage_buffer set in init()"),
             0,
             bytemuck::cast_slice(&features.bins),
         );

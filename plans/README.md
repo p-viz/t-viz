@@ -52,9 +52,9 @@ your row in the "Status" column when done.
 | Plan | Title | Category | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
 | 021  | Upgrade wgpu 22 → latest + naga 22 → latest | migration | XL | — | DONE |
-| 022  | Consolidate effects Mutex to 1 lock per frame | perf | L | 021 | TODO |
-| 023  | Replace `.as_ref().unwrap()` with typestate pattern | debt | M | 021 | TODO |
-| 024  | Add bind-group construction tests for dynamic_effect.rs | tests | M | 021 | TODO |
+| 022  | Consolidate effects Mutex to 1 lock per frame | perf | L | 021 | DONE |
+| 023  | Replace `.as_ref().unwrap()` with typestate pattern | debt | M | 021 | DONE |
+| 024  | Add bind-group construction tests for dynamic_effect.rs | tests | M | 021 | DONE |
 
 ### Batch 6 — Deferred tests (planned)
 

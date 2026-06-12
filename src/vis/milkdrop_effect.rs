@@ -679,12 +679,12 @@ impl VisualEffect for MilkDropEffect {
         let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
         let (warp_bg, comp_bg) = bind_group::recreate_bind_groups_milkdrop(
             device,
-            self.bind_group_layout.as_ref().unwrap(),
-            self.uniform_buffer.as_ref().unwrap(),
-            self.storage_buffer.as_ref().unwrap(),
+            self.bind_group_layout.as_ref().expect("bind_group_layout set in init()"),
+            self.uniform_buffer.as_ref().expect("uniform_buffer set in init()"),
+            self.storage_buffer.as_ref().expect("storage_buffer set in init()"),
             None,
             self.milkdrop_uniform_buffer.as_ref(),
-            self.sampler.as_ref().unwrap(),
+            self.sampler.as_ref().expect("sampler set in init()"),
             &self.dummy_texture,
             &self.blur_textures,
             &self.rand_textures,
@@ -698,7 +698,7 @@ impl VisualEffect for MilkDropEffect {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(&format!("{} Pipeline Layout", self.name)),
-            bind_group_layouts: &[Some(self.bind_group_layout.as_ref().unwrap())],
+            bind_group_layouts: &[Some(self.bind_group_layout.as_ref().expect("bind_group_layout set in init()"))],
             immediate_size: 0,
         });
 
@@ -706,8 +706,8 @@ impl VisualEffect for MilkDropEffect {
             device,
             config.texture_format,
             &pipeline_layout,
-            self.warp_wgsl_source.as_ref().unwrap(),
-            self.composite_wgsl_source.as_ref().unwrap(),
+            self.warp_wgsl_source.as_ref().expect("warp_wgsl_source set in init()"),
+            self.composite_wgsl_source.as_ref().expect("composite_wgsl_source set in init()"),
             self.per_pixel_wgsl_source.as_deref(),
         ));
 
@@ -743,7 +743,7 @@ impl VisualEffect for MilkDropEffect {
                 inputs: vec![NodeInput::Feedback("feedback".to_string())],
                 load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
                 draw_call: Box::new(MilkDropWarpDraw {
-                    vertex_buffer: self.vertex_buffer.as_ref().unwrap().clone(),
+                    vertex_buffer: self.vertex_buffer.as_ref().expect("vertex_buffer set in init()").clone(),
                     vertex_count: Arc::clone(&self.milkdrop_warp_vertex_count),
                 }),
             };
@@ -779,8 +779,8 @@ impl VisualEffect for MilkDropEffect {
                 load_op: PassLoadOp::Load,
                 draw_call: Box::new(MilkDropGeometryDraw {
                     geom_draw_calls: Arc::clone(&self.milkdrop_geom_draw_calls),
-                    geom_pipelines: self.geom_pipelines.as_ref().unwrap().clone(),
-                    geom_vertex_buffer: self.geom_vertex_buffer.as_ref().unwrap().clone(),
+                    geom_pipelines: self.geom_pipelines.as_ref().expect("geom_pipelines set in init()").clone(),
+                    geom_vertex_buffer: self.geom_vertex_buffer.as_ref().expect("geom_vertex_buffer set in init()").clone(),
                 }),
             };
 
@@ -792,7 +792,7 @@ impl VisualEffect for MilkDropEffect {
                 inputs: vec![],
                 load_op: PassLoadOp::Load,
                 draw_call: Box::new(MilkDropBorderDraw {
-                    vertex_buffer: self.border_vertex_buffer.as_ref().unwrap().clone(),
+                    vertex_buffer: self.border_vertex_buffer.as_ref().expect("border_vertex_buffer set in init()").clone(),
                 }),
             };
 
@@ -804,8 +804,8 @@ impl VisualEffect for MilkDropEffect {
                 inputs: vec![NodeInput::Texture("feedback".to_string())],
                 load_op: PassLoadOp::Clear(wgpu::Color::BLACK),
                 draw_call: Box::new(CompositeGridDraw {
-                    vertex_buffer: self.composite_vertex_buffer.as_ref().unwrap().clone(),
-                    index_buffer: self.composite_index_buffer.as_ref().unwrap().clone(),
+                    vertex_buffer: self.composite_vertex_buffer.as_ref().expect("composite_vertex_buffer set in init()").clone(),
+                    index_buffer: self.composite_index_buffer.as_ref().expect("composite_index_buffer set in init()").clone(),
                     index_count: self.composite_index_count,
                 }),
             };
@@ -1120,12 +1120,12 @@ impl VisualEffect for MilkDropEffect {
         self.uniforms
             .update_with_milkdrop(features, time, dt, resolution, true);
         queue.write_buffer(
-            self.uniform_buffer.as_ref().unwrap(),
+            self.uniform_buffer.as_ref().expect("uniform_buffer set in init()"),
             0,
             cast_slice(&[self.uniforms]),
         );
         queue.write_buffer(
-            self.storage_buffer.as_ref().unwrap(),
+            self.storage_buffer.as_ref().expect("storage_buffer set in init()"),
             0,
             bytemuck::cast_slice(&features.bins),
         );
@@ -1199,11 +1199,11 @@ impl VisualEffect for MilkDropEffect {
             let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: self.uniform_buffer.as_ref().unwrap().as_entire_binding(),
+                    resource: self.uniform_buffer.as_ref().expect("uniform_buffer set in init()").as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: self.storage_buffer.as_ref().unwrap().as_entire_binding(),
+                    resource: self.storage_buffer.as_ref().expect("storage_buffer set in init()").as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -1312,5 +1312,16 @@ impl VisualEffect for MilkDropEffect {
             pass.set_bind_group(0, &blur3_bg, &[]);
             pass.draw(0..3, 0..1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_milkdrop_effect_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<MilkDropEffect>();
     }
 }

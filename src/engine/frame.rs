@@ -294,7 +294,7 @@ impl VisualizerApp {
             self.audio_analysis.fft_processor.band_history_mut(),
         );
 
-        let (fft_attack, fft_decay) =
+        let (fft_attack, fft_decay, is_milkdrop) =
             if let Ok(ref mut registry_opt) = self.gpu_renderer.effects.lock() {
                 if let Some(ref mut registry) = **registry_opt {
                     if let Ok(effect) = registry.get_or_compile_effect(
@@ -302,15 +302,16 @@ impl VisualizerApp {
                         &self.gpu_renderer.device,
                         &self.gpu_renderer.config,
                     ) {
-                        effect.get_fft_attack_decay()
+                        let (a, d) = effect.get_fft_attack_decay();
+                        (a, d, effect.is_milkdrop())
                     } else {
-                        (0.15, 0.15)
+                        (0.15, 0.15, false)
                     }
                 } else {
-                    (0.15, 0.15)
+                    (0.15, 0.15, false)
                 }
             } else {
-                (0.15, 0.15)
+                (0.15, 0.15, false)
             };
 
         let attack_coeff = if fft_attack > 0.0 {
@@ -492,24 +493,6 @@ impl VisualizerApp {
             day as f32,
             seconds_since_midnight,
         ];
-
-        let is_milkdrop = if let Ok(ref mut active_effect) = self.gpu_renderer.effects.lock() {
-            if let Some(ref mut registry) = **active_effect {
-                if let Ok(effect) = registry.get_or_compile_effect(
-                    registry.active,
-                    &self.gpu_renderer.device,
-                    &self.gpu_renderer.config,
-                ) {
-                    effect.is_milkdrop()
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
 
         self.audio_analysis.is_milkdrop = is_milkdrop;
 

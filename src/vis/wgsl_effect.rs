@@ -125,12 +125,12 @@ impl VisualEffect for WgslEffect {
         let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
         self.bind_group = Some(bind_group::recreate_bind_group(
             device,
-            self.bind_group_layout.as_ref().unwrap(),
-            self.uniform_buffer.as_ref().unwrap(),
-            self.storage_buffer.as_ref().unwrap(),
+            self.bind_group_layout.as_ref().expect("bind_group_layout set in init()"),
+            self.uniform_buffer.as_ref().expect("uniform_buffer set in init()"),
+            self.storage_buffer.as_ref().expect("storage_buffer set in init()"),
             None,
             None,
-            self.sampler.as_ref().unwrap(),
+            self.sampler.as_ref().expect("sampler set in init()"),
             &self.dummy_texture,
             &dummy_view,
             &dummy_view,
@@ -139,7 +139,7 @@ impl VisualEffect for WgslEffect {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(&format!("{} Pipeline Layout", self.name)),
-            bind_group_layouts: &[Some(self.bind_group_layout.as_ref().unwrap())],
+            bind_group_layouts: &[Some(self.bind_group_layout.as_ref().expect("bind_group_layout set in init()"))],
             immediate_size: 0,
         });
 
@@ -210,12 +210,12 @@ impl VisualEffect for WgslEffect {
         }
         self.uniforms.update(features, time, dt, resolution);
         queue.write_buffer(
-            self.uniform_buffer.as_ref().unwrap(),
+            self.uniform_buffer.as_ref().expect("uniform_buffer set in init()"),
             0,
             cast_slice(&[self.uniforms]),
         );
         queue.write_buffer(
-            self.storage_buffer.as_ref().unwrap(),
+            self.storage_buffer.as_ref().expect("storage_buffer set in init()"),
             0,
             bytemuck::cast_slice(&features.bins),
         );
@@ -240,12 +240,12 @@ impl VisualEffect for WgslEffect {
         let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
         let bg = bind_group::recreate_bind_group(
             device,
-            self.bind_group_layout.as_ref().unwrap(),
-            self.uniform_buffer.as_ref().unwrap(),
-            self.storage_buffer.as_ref().unwrap(),
+            self.bind_group_layout.as_ref().expect("bind_group_layout set in init()"),
+            self.uniform_buffer.as_ref().expect("uniform_buffer set in init()"),
+            self.storage_buffer.as_ref().expect("storage_buffer set in init()"),
             None,
             None,
-            self.sampler.as_ref().unwrap(),
+            self.sampler.as_ref().expect("sampler set in init()"),
             &self.dummy_texture,
             audio_view,
             &dummy_view,
@@ -269,12 +269,12 @@ impl VisualEffect for WgslEffect {
     ) {
         let bg = bind_group::recreate_bind_group(
             device,
-            self.bind_group_layout.as_ref().unwrap(),
-            self.uniform_buffer.as_ref().unwrap(),
-            self.storage_buffer.as_ref().unwrap(),
+            self.bind_group_layout.as_ref().expect("bind_group_layout set in init()"),
+            self.uniform_buffer.as_ref().expect("uniform_buffer set in init()"),
+            self.storage_buffer.as_ref().expect("storage_buffer set in init()"),
             None,
             None,
-            self.sampler.as_ref().unwrap(),
+            self.sampler.as_ref().expect("sampler set in init()"),
             &self.dummy_texture,
             audio_view,
             feedback_view,

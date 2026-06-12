@@ -11,7 +11,7 @@ pub const DEFAULT_MUSIC_FOLDER: &str = "music";
 /// Scan a directory for supported audio files.
 /// Returns files sorted alphabetically, case-insensitive.
 pub fn scan_audio_files(dir: &Path, recursive: bool) -> Vec<String> {
-    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "mp4"];
+    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac"];
     let mut files = Vec::new();
 
     let entries: Vec<_> = match std::fs::read_dir(dir) {

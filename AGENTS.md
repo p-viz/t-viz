@@ -1,4 +1,3 @@
-<!-- GSD:project-start source:PROJECT.md -->
 ## Project
 
 **t-viz**
@@ -14,9 +13,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Threading**: Single-threaded main loop with one background decode thread
 - **Target**: Cross-platform desktop (Windows, Linux, macOS)
 - **Output**: Terminal-only via crossterm (no GUI)
-<!-- GSD:project-end -->
 
-<!-- GSD:stack-start source:codebase/STACK.md -->
 ## Technology Stack
 
 ## Languages
@@ -107,9 +104,8 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - Linux: Vulkan 1.1+, ALSA (via cpal)
 - macOS: Metal support via wgpu backend
 - No cloud deployment target — standalone desktop binary
-<!-- GSD:stack-end -->
 
-<!-- GSD:conventions-start source:CONVENTIONS.md -->
+
 ## Conventions
 
 ## Code Style
@@ -163,9 +159,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - Logs go to stderr, configured in `main.rs`.
 ## Imports
 ## Module Exports
-<!-- GSD:conventions-end -->
 
-<!-- GSD:architecture-start source:ARCHITECTURE.md -->
 ## Architecture
 
 ## System Overview
@@ -323,32 +317,3 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - `GpuRenderer::render_frame()` uses a cascading fallback chain:
 - Audio errors are terminal (app exits) for load failures; non-terminal for seek/playback errors
 ## Cross-Cutting Concerns
-<!-- GSD:architecture-end -->
-
-<!-- GSD:skills-start source:skills/ -->
-## Project Skills
-
-No project skills found. Add skills to any of: `.claude/skills/`, `.agents/skills/`, `.cursor/skills/`, `.github/skills/`, or `.codex/skills/` with a `SKILL.md` index file.
-<!-- GSD:skills-end -->
-
-<!-- GSD:workflow-start source:GSD defaults -->
-## GSD Workflow Enforcement
-
-Before using Edit, Write, or other file-changing tools, start work through a GSD command so planning artifacts and execution context stay in sync.
-
-Use these entry points:
-- `/gsd-quick` for small fixes, doc updates, and ad-hoc tasks
-- `/gsd-debug` for investigation and bug fixing
-- `/gsd-execute-phase` for planned phase work
-
-Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.
-<!-- GSD:workflow-end -->
-
-
-
-<!-- GSD:profile-start -->
-## Developer Profile
-
-> Profile not yet configured. Run `/gsd-profile-user` to generate your developer profile.
-> This section is managed by `generate-claude-profile` -- do not edit manually.
-<!-- GSD:profile-end -->

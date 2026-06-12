@@ -45,7 +45,7 @@ your row in the "Status" column when done.
 | Plan | Title | Category | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
 | 019  | Decompose VisualizerApp god struct into sub-structs | arch | L | — | DONE |
-| 020  | Decompose EngineState into orthogonal concerns | arch | M | 019 | TODO |
+| 020  | Decompose EngineState into orthogonal concerns | arch | M | 019 | DEFERRED |
 
 ### Batch 5 — Naga upgrade (planned, the big one)
 

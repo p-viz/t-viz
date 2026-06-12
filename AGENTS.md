@@ -9,7 +9,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ### Constraints
 
 - **Language**: Rust edition 2024 — entire application
-- **GPU**: wgpu 22 (pinned) — Vulkan 1.1+ / DirectX 12
+- **GPU**: wgpu 29 (pinned) — Vulkan 1.1+ / DirectX 12
 - **Threading**: Single-threaded main loop with one background decode thread
 - **Target**: Cross-platform desktop (Windows, Linux, macOS)
 - **Output**: Terminal-only via crossterm (no GUI)
@@ -34,8 +34,8 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ### GPU Compute
 | Dependency | Version | Purpose |
 |---|---|---|
-| `wgpu` | 22 | WebGPU API — headless GPU rendering, pipeline management, texture operations |
-| `naga` | 22 | GLSL-to-WGSL transpilation (`glsl-in` + `wgsl-out` features) |
+| `wgpu` | 29 | WebGPU API — headless GPU rendering, pipeline management, texture operations |
+| `naga` | 29 | GLSL-to-WGSL transpilation (`glsl-in` + `wgsl-out` features) |
 | `bytemuck` | 1.19 | `#[derive(Pod, Zeroable)]` for GPU uniform buffer structs (using `derive` feature) |
 ### Audio Pipeline
 | Dependency | Version | Purpose |
@@ -74,7 +74,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ## Dependencies
 - **Audio:** symphonia (MP3/FLAC/OGG/WAV decoder), cpal (output), rubato (resampler)
 - **FFT:** rustfft + realfft (4096-point real FFT with Hann window, 512 EQ bins)
-- **GPU:** wgpu 22 + naga 22 (headless rendering, GLSL→WGSL transpilation)
+- **GPU:** wgpu 29 + naga 29 (headless rendering, GLSL→WGSL transpilation)
 - **Terminal:** crossterm 0.29 (cross-platform terminal control)
 - **Shaders:** notify 8 (hot-reload watcher), evalexpr 8.0 (MilkDrop math), regex 1 (HLSL parsing)
 ## Configuration
@@ -111,7 +111,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ## Code Style
 - No `rustfmt.toml` or `clippy.toml` found — standard `rustfmt` defaults assumed.
 - No linting configuration detected (no `.cargo/config.toml` override).
-- Functions range from 1-liners (`src/config/mod.rs` re-exports) to very large (`src/shaders/milkdrop.rs` at ~2010 lines, `src/shaders/math_engine.rs` at ~1190 lines, `src/shaders/transpile.rs` at ~1127 lines).
+- Functions range from 1-liners (`src/config/mod.rs` re-exports) to very large (`src/shaders/milkdrop.rs` at ~2010 lines, `src/shaders/math_engine.rs` at ~1190 lines, `src/shaders/transpile.rs` at ~1298 lines).
 - Complex parsing/transpilation functions use character-level iteration with state machines (`src/shaders/transpile.rs`).
 ## Naming Conventions
 - `snake_case.rs` for all Rust source files. Examples: `eq_bins.rs`, `effect_registry.rs`, `hot_reload.rs`.
@@ -127,7 +127,8 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ## Design Patterns
 ### Struct-with-impl Pattern
 ### Default Implementations
-### Builder Pattern for AudioFeatures
+### Builder Pattern for AudioFeatures (REMOVED)
+- Replaced with single constructor `from_band_energy()` + mutable setters (plan 005)
 ### Trait-based Polymorphism
 - `src/vis/equaliser_bars.rs` — built-in equaliser bars effect
 - `src/vis/spectrogram.rs` — built-in spectrogram effect
@@ -167,8 +168,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ## Component Responsibilities
 | Component | Responsibility | File |
 |-----------|----------------|------|
-| `Engine` | Audio engine orchestration — wraps `AudioEngine` | `src/engine/mod.rs` |
-| `EngineState` | State machine (Loading/Playing/Paused/Quitting), preset cycling, playlist, elapsed time | `src/engine/state.rs` |
+| `EngineState` | State machine with 5 sub-structs: `PlaylistState`, `PresetState`, `UIState`, `TransientState`, `AppStateInner` | `src/engine/state.rs` |
 | `AudioEngine` | Load, play, pause, stop, seek audio via symphonia+cpal | `src/audio/mod.rs` |
 | `AudioLoader` | File probe, format detection, decode setup via symphonia | `src/audio/loader.rs` |
 | `AudioPlayer` | cpal output stream, decode thread, ring buffer, FFT snapshot | `src/audio/player.rs` |
@@ -189,14 +189,13 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **On-demand shader compilation** — effects are compiled lazily and cached in an LRU (max 10)
 - **Background prefetch** — adjacent presets are compiled ahead of time via `std::thread::spawn`
 - **Module layering** — each `src/*` directory exposes a `mod.rs` that re-exports public types; `src/lib.rs` re-exports all modules for testability
-- **Builder pattern** for `AudioFeatures` construction (`.with_bins()`, `.with_waveform()`, etc.)
 ## Layers
 ### Audio Layer (`src/audio/`)
 - **Purpose:** Load, decode, and play audio files
 - **Location:** `src/audio/`
 - **Contains:** `AudioEngine`, `AudioLoader`, `AudioPlayer`, seek logic
 - **Dependencies:** `symphonia` (decode), `cpal` (output), `ringbuf`, `rubato` (resample)
-- **Used by:** `Engine` (`src/engine/mod.rs`)
+- **Used by:** `VisualizerApp` (`src/engine/app.rs`)
 ### FFT Analysis Layer (`src/fft/`)
 - **Purpose:** Transform raw audio samples into perceptual features for shaders
 - **Location:** `src/fft/`
@@ -246,7 +245,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - Application state is managed by `EngineState` (`src/engine/state.rs`) — a single struct with all mutable state
 - `EngineState` is shared via `Arc<Mutex<EngineState>>` between main loop and hot-reload thread
 - `EffectRegistry` is shared via `Arc<Mutex<Option<EffectRegistry>>>` between main loop, `GpuRenderer`, and hot-reload thread
-- Audio state lives in `AudioEngine` → `AudioPlayer` — owned by `Engine` in main loop
+- Audio state lives in `AudioEngine` → `AudioPlayer` — owned by `VisualizerApp` in main loop
 - GPU state lives in `GpuRenderer` — owned by main loop
 - Transport state lives in `Transport` — owned by main loop
 ## Key Abstractions
@@ -272,9 +271,10 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Purpose:** Data transfer object carrying all audio-derived values from FFT layer to GPU
 - **Fields:** `bass`, `mid`, `treble`, `bass_rel`, `mid_rel`, `treble_rel`, `total_energy`, `spectral_flux`, `beat`, `bins[512]`, `waveform[512]`, `i_audio_level[2]`, `i_date[4]`
 ### `EngineState` (`src/engine/state.rs`)
-- **Purpose:** Central application state — state machine, playlist, preset cycling, elapsed time, info mode
+- **Purpose:** Central application state — composed of 5 sub-structs for orthogonal concerns
+- **Sub-structs:** `PlaylistState` (file, track metadata, playlist order, repeat/shuffle), `PresetState` (current preset, cycling, auto-advance), `UIState` (info bar mode, scroll, demo message), `TransientState` (hot-reload errors, effects_dirty — shared across threads), `AppStateInner` (state machine, elapsed time, mode flags)
 - **State machine:** `Loading → Playing ↔ Paused → Quitting`
-- **Sub-modes:** `InfoBarMode`, `RepeatMode`, `PresetRepeatMode`
+- **Delegation methods:** `cycle_preset()`, `next_track()`, `previous_track()` etc. delegate to sub-structs
 ### `ShaderUniforms` (`src/renderer/uniform.rs`)
 - **Purpose:** GPU uniform buffer data for all preset types
 - **Contains:** ShaderToy uniforms (`iResolution`, `iTime`, `iDate`, etc.), audio variables, MilkDrop beat/energy values
@@ -287,7 +287,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ### `src/main.rs` (binary entry point)
 - **Triggers:** `cargo run` / binary execution
 - **Responsibilities:** CLI arg parsing, engine initialization, main loop (poll→process→render→output), cleanup
-- **Key initialization order:** Engine → FFT processor → GPU renderer → Transport → Effect registry → Preset loading → Hot-reload watcher → Main loop
+- **Key initialization order:** AudioEngine → FFT processor → GPU renderer → Transport → Effect registry → Preset loading → Hot-reload watcher → Main loop
 ### `src/lib.rs` (library entry point)
 - **Purpose:** Re-exports all public modules for integration testing
 - **Exports:** `pub mod audio, config, controls, engine, fft, renderer, shaders, transport, vis`
@@ -300,10 +300,9 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Ring buffer:** 65536 frames for cpal playback (~1.37s at 48000Hz stereo).
 - **Effect cache:** Max 10 compiled effects in LRU cache.
 ## Anti-Patterns
-### Engine wraps AudioEngine with thin delegation
-- **What happens:** `Engine` (`src/engine/mod.rs`) is a thin wrapper around `AudioEngine` with no additional orchestration logic.
-- **Why it's wrong:** Every method on Engine delegates directly to AudioEngine, adding an unnecessary indirection layer.
-- **Do this instead:** Either collapse Engine and AudioEngine, or add real orchestration logic.
+### Engine wraps AudioEngine with thin delegation (REMOVED)
+- **What happened:** `Engine` was a thin wrapper around `AudioEngine` with no additional orchestration logic.
+- **Resolution:** Plan 011 removed `Engine`; `AudioEngine` is used directly in `VisualizerApp`.
 
 ## Error Handling
 - `GpuRenderer::render_frame()` uses a cascading fallback chain:

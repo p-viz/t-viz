@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 
 use super::transpile::normalize_version;
 use super::transpile::{
-    WGSL_ICANAL_PREAMBLE, ensure_all_paths_return, glsl_to_wgsl, postprocess_wgsl,
-    preprocess_for_naga,
+    WGSL_ICANAL_PREAMBLE, ensure_all_paths_return, extract_and_move_global_initializers,
+    glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga,
 };
 
 /// ISF input parameter (uniform)
@@ -73,6 +73,11 @@ static RE_UNIFORM: LazyLock<Regex> = LazyLock::new(|| {
 static RE_INPUTS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^\s*(varying|in)\s+[^;]+;\s*\n?")
         .expect("RE_INPUTS: valid varying/in declaration pattern")
+});
+
+static RE_MAIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)\bvoid\s+main\s*\(\s*[^)]*\)\s*\{")
+        .expect("RE_MAIN: valid void main function pattern")
 });
 
 /// Extract the SHADERDATA block or standard ISF metadata block from GLSL shader source.
@@ -381,6 +386,10 @@ pub fn transpile_isf_pass(
     // 4. Strip input variable declarations (varying / in)
     clean_source = RE_INPUTS.replace_all(&clean_source, "").to_string();
 
+    // Extract and move non-constant global initializers to main()
+    // (Naga 29 accepts constant initializers at global scope but rejects runtime ones)
+    let (mut clean_source, assignments) = extract_and_move_global_initializers(&clean_source);
+
     // Map boolean variables inside IsfUniformBlock (which are int in WebGPU) to global defines
     let mut bool_defines = String::new();
     for param in &metadata.inputs {
@@ -391,6 +400,9 @@ pub fn transpile_isf_pass(
             ));
         }
     }
+
+    let replacement = format!("void main() {{\n{}", assignments);
+    clean_source = RE_MAIN.replace(&clean_source, &replacement).to_string();
 
     // Ensure all control paths in non-void functions return a value
     clean_source = ensure_all_paths_return(&clean_source);

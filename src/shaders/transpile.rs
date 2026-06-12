@@ -823,6 +823,162 @@ pub fn ensure_all_paths_return(source: &str) -> String {
     result
 }
 
+pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
+    let mut clean_source = String::new();
+    let mut assignments = String::new();
+
+    let chars: Vec<char> = source.chars().collect();
+    let mut i = 0;
+    let mut brace_level = 0;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+
+    let mut current_statement = String::new();
+
+    while i < chars.len() {
+        if in_line_comment {
+            if brace_level == 0 {
+                current_statement.push(chars[i]);
+            } else {
+                clean_source.push(chars[i]);
+            }
+            if chars[i] == '\n' {
+                in_line_comment = false;
+                if brace_level == 0 {
+                    clean_source.push_str(&current_statement);
+                    current_statement.clear();
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if in_block_comment {
+            if brace_level == 0 {
+                current_statement.push(chars[i]);
+            } else {
+                clean_source.push(chars[i]);
+            }
+            if chars[i] == '/' && i > 0 && chars[i - 1] == '*' {
+                in_block_comment = false;
+                if brace_level == 0 {
+                    clean_source.push_str(&current_statement);
+                    current_statement.clear();
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        if chars[i] == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            in_line_comment = true;
+            if brace_level == 0 {
+                current_statement.push('/');
+                current_statement.push('/');
+            } else {
+                clean_source.push('/');
+                clean_source.push('/');
+            }
+            i += 2;
+            continue;
+        }
+        if chars[i] == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            in_block_comment = true;
+            if brace_level == 0 {
+                current_statement.push('/');
+                current_statement.push('*');
+            } else {
+                clean_source.push('/');
+                clean_source.push('*');
+            }
+            i += 2;
+            continue;
+        }
+
+        if chars[i] == '{' {
+            if brace_level == 0 {
+                clean_source.push_str(&current_statement);
+                current_statement.clear();
+            }
+            brace_level += 1;
+            clean_source.push('{');
+            i += 1;
+            continue;
+        }
+        if chars[i] == '}' {
+            brace_level -= 1;
+            clean_source.push('}');
+            i += 1;
+            continue;
+        }
+
+        if brace_level == 0 {
+            current_statement.push(chars[i]);
+            if chars[i] == ';' {
+                let stmt = current_statement.trim();
+                let is_decl = (stmt.starts_with("float ")
+                    || stmt.starts_with("double ")
+                    || stmt.starts_with("int ")
+                    || stmt.starts_with("uint ")
+                    || stmt.starts_with("bool ")
+                    || stmt.starts_with("vec2 ")
+                    || stmt.starts_with("vec3 ")
+                    || stmt.starts_with("vec4 ")
+                    || stmt.starts_with("ivec2 ")
+                    || stmt.starts_with("ivec3 ")
+                    || stmt.starts_with("ivec4 ")
+                    || stmt.starts_with("uvec2 ")
+                    || stmt.starts_with("uvec3 ")
+                    || stmt.starts_with("uvec4 ")
+                    || stmt.starts_with("bvec2 ")
+                    || stmt.starts_with("bvec3 ")
+                    || stmt.starts_with("bvec4 ")
+                    || stmt.starts_with("mat2 ")
+                    || stmt.starts_with("mat3 ")
+                    || stmt.starts_with("mat4 "))
+                    && stmt.contains('=')
+                    && !stmt.contains("const ");
+
+                if is_decl {
+                    if let Some(eq_idx) = stmt.find('=') {
+                        let left = stmt[..eq_idx].trim();
+                        let right = stmt[eq_idx + 1..stmt.len() - 1].trim();
+
+                        let parts: Vec<&str> = left.split_whitespace().collect();
+                        if parts.len() == 2 {
+                            let type_name = parts[0];
+                            let var_name = parts[1];
+
+                            clean_source.push_str(&format!("{} {};\n", type_name, var_name));
+                            assignments.push_str(&format!("    {} = {};\n", var_name, right));
+                            current_statement.clear();
+                            i += 1;
+                            continue;
+                        }
+                    }
+                }
+
+                clean_source.push_str(&current_statement);
+                current_statement.clear();
+            } else if chars[i] == '\n' {
+                if current_statement.trim().starts_with('#') {
+                    clean_source.push_str(&current_statement);
+                    current_statement.clear();
+                }
+            }
+        } else {
+            clean_source.push(chars[i]);
+        }
+
+        i += 1;
+    }
+
+    if !current_statement.is_empty() {
+        clean_source.push_str(&current_statement);
+    }
+
+    (clean_source, assignments)
+}
+
 fn strip_comments(s: &str) -> String {
     let mut result = String::new();
     let chars: Vec<char> = s.chars().collect();
@@ -1048,6 +1204,18 @@ mod tests {
         assert!(
             glsl_to_wgsl(glsl).is_err(),
             "Naga 29 should reject sampler2D as function parameter"
+        );
+    }
+
+    // W4: Naga 29 accepts both constant AND runtime initializers at global scope
+    // (The extract_and_move_global_initializers function is still needed for ISF
+    // because the validation stage rejects the IR in certain patterns, not parse)
+    #[test]
+    fn naga29_accepts_runtime_global_initializer() {
+        let glsl = "#version 440\nlayout(binding = 0) uniform AudioBlock { float time; };\nfloat tt = time;\nlayout(location = 0) out vec4 fragColor;\nvoid main() { fragColor = vec4(tt); }";
+        assert!(
+            glsl_to_wgsl(glsl).is_ok(),
+            "Naga 29 accepts global-scope initializer that references a runtime uniform"
         );
     }
 

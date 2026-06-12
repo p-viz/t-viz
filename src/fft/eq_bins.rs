@@ -270,6 +270,27 @@ mod tests {
     use rustfft::num_complex::Complex;
 
     #[test]
+    fn test_eq_bin_centers_are_logarithmic() {
+        let centers = EqBinCenters::new();
+        // First bin should be near 20Hz
+        assert!(centers.centers[0] >= 15.0 && centers.centers[0] <= 25.0,
+            "first bin {:?} not near 20Hz", centers.centers[0]);
+        // Last bin should be near 16kHz
+        assert!(centers.centers[511] >= 15000.0 && centers.centers[511] <= 20000.0,
+            "last bin {:?} not near 16kHz", centers.centers[511]);
+        // Bins should be monotonically increasing
+        for w in centers.centers.windows(2) {
+            assert!(w[0] < w[1], "bins not monotonically increasing: {} >= {}", w[0], w[1]);
+        }
+    }
+
+    #[test]
+    fn test_eq_bin_centers_count() {
+        let centers = EqBinCenters::new();
+        assert_eq!(centers.centers.len(), NUM_EQ_BINS);
+    }
+
+    #[test]
     fn test_linear_bin_centers_spacing() {
         let sample_rate = 44100.0;
         let max_freq = sample_rate / 4.0;

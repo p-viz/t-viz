@@ -375,4 +375,49 @@ mod tests {
         // Sustained energy should produce very few beats (threshold adapts)
         assert!(beat_count <= 2, "expected ≤2 beats on sustained energy, got {}", beat_count);
     }
+
+    #[test]
+    fn test_from_band_energy_populates_fields() {
+        let bands = BandEnergy {
+            bass: 10.0,
+            mid: 20.0,
+            treble: 30.0,
+            bass_rel: 0.5,
+            mid_rel: 0.6,
+            treble_rel: 0.7,
+        };
+        let features = AudioFeatures::from_band_energy(&bands);
+        assert_eq!(features.bass, 10.0);
+        assert_eq!(features.mid, 20.0);
+        assert_eq!(features.treble, 30.0);
+        assert_eq!(features.total_energy, 60.0);
+        assert_eq!(features.bass_rel, 0.5);
+        assert_eq!(features.mid_rel, 0.6);
+        assert_eq!(features.treble_rel, 0.7);
+        assert_eq!(features.total_energy_rel, 1.8);
+        // Attenuation fields default to absolute values
+        assert_eq!(features.bass_att, 10.0);
+        assert_eq!(features.mid_att, 20.0);
+        assert_eq!(features.treble_att, 30.0);
+    }
+
+    #[test]
+    fn test_milkdrop_setters_override_abs_values() {
+        let bands = BandEnergy { bass: 10.0, mid: 20.0, treble: 30.0, ..Default::default() };
+        let mut features = AudioFeatures::from_band_energy(&bands);
+        // Simulate MilkDrop path: override attenuation with relative values
+        features.bass_rel = 0.8;
+        features.mid_rel = 0.9;
+        features.treble_rel = 1.0;
+        features.total_energy_rel = 2.7;
+        features.set_milkdrop_attenuation(5.0, 6.0, 7.0, 18.0);
+        assert_eq!(features.bass_att, 5.0);
+        assert_eq!(features.mid_att, 6.0);
+        assert_eq!(features.treble_att, 7.0);
+        assert_eq!(features.total_energy_att, 18.0);
+        // Original absolute values unchanged
+        assert_eq!(features.bass, 10.0);
+        assert_eq!(features.mid, 20.0);
+        assert_eq!(features.treble, 30.0);
+    }
 }

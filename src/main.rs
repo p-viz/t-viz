@@ -33,8 +33,10 @@ fn main() {
         tracing::warn!("[warning] --shader-dir/--shader is deprecated, use --preset instead");
     }
 
-    // Spawn the visualizer application in a separate thread with a larger stack size (4MB).
-    // This prevents stack overflows on Windows in debug mode during Naga's GLSL-to-WGSL transpilation.
+    // 4 MB stack: the MilkDrop math engine and GLSL transpiler use deep
+    // recursion that overflows the default 2 MB thread stack during
+    // shader compilation. Do not remove or reduce without testing with
+    // a full MilkDrop preset load.
     let handle = std::thread::Builder::new()
         .name("visualizer-main".to_string())
         .stack_size(4 * 1024 * 1024)

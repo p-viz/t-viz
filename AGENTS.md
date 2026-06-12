@@ -101,6 +101,9 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - Linux: Vulkan 1.1+, ALSA (via cpal)
 - macOS: Metal support via wgpu backend
 - No cloud deployment target — standalone desktop binary
+- **Thread stack size:** The visualizer thread uses a 4 MB stack
+  (`src/main.rs:38`) to avoid stack overflow during shader compilation.
+  The default 2 MB is insufficient for MilkDrop math engine recursion.
 
 
 ## Conventions

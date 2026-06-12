@@ -610,6 +610,12 @@ impl AudioPlayer {
 
         // Reset stop_flag for potential future recreation
         self.stop_flag.store(false, Ordering::Release);
+
+        // Clear pause state so a subsequent play() on this player
+        // (or a re-spawned decode thread) doesn't immediately spin in
+        // the pause loop. (See decode_thread loop: while pause.load()...)
+        self.pause_flag.store(false, Ordering::Release);
+        self.paused_ack.store(false, Ordering::Release);
     }
 
     /// Return true if currently playing.
@@ -925,5 +931,19 @@ mod tests {
         let res = player.seek(target);
         assert!(res.is_ok());
         assert!(!player.has_track_ended(), "seeking should reset track ended flag");
+    }
+
+    #[test]
+    fn test_stop_clears_pause_state() {
+        use std::sync::atomic::Ordering;
+        use ringbuf::HeapRb;
+        let ring = Arc::new(Mutex::new(HeapRb::<f32>::new(4096)));
+        let fft_buf = Arc::new(Mutex::new(Vec::new()));
+        let mut player = AudioPlayer::new_for_loopback(48000, 2, ring, fft_buf, 4096);
+        player.pause_flag.store(true, Ordering::Release);
+        player.paused_ack.store(true, Ordering::Release);
+        player.stop();
+        assert!(!player.pause_flag.load(Ordering::Relaxed), "stop() must clear pause_flag");
+        assert!(!player.paused_ack.load(Ordering::Relaxed), "stop() must clear paused_ack");
     }
 }

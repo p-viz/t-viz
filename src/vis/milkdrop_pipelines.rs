@@ -83,7 +83,7 @@ impl MilkDropPipelines {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Decay Pipeline Layout"),
                 bind_group_layouts: &[],
-                push_constant_ranges: &[],
+                immediate_size: 0,
             });
         let decay_blend = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -102,13 +102,13 @@ impl MilkDropPipelines {
             layout: Some(&decay_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &decay_vs,
-                entry_point: "vs_main",
+                entry_point: Some("vs_main"),
                 buffers: &[],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
                 module: &decay_fs,
-                entry_point: "fs_main",
+                entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: texture_format,
                     blend: Some(decay_blend),
@@ -124,7 +124,7 @@ impl MilkDropPipelines {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -179,13 +179,13 @@ impl MilkDropPipelines {
             layout: Some(pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &warp_vs,
-                entry_point: "vs_main",
+                entry_point: Some("vs_main"),
                 buffers: &vertex_buffers,
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
                 module: &warp_fs,
-                entry_point: "fs_main",
+                entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: texture_format,
                     blend: Some(wgpu::BlendState::REPLACE),
@@ -201,7 +201,7 @@ impl MilkDropPipelines {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -266,7 +266,7 @@ impl MilkDropPipelines {
             layout: Some(pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &comp_vs,
-                entry_point: "vs_main",
+                entry_point: Some("vs_main"),
                 buffers: &[wgpu::VertexBufferLayout {
                     array_stride: 40, // pos(8) + uv(8) + rad_ang(8) + color(16)
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -297,7 +297,7 @@ impl MilkDropPipelines {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &comp_fs,
-                entry_point: "fs_main",
+                entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: texture_format,
                     blend: Some(wgpu::BlendState::REPLACE),
@@ -313,7 +313,7 @@ impl MilkDropPipelines {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -337,13 +337,13 @@ impl MilkDropPipelines {
                 layout: Some(pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &pp_vs,
-                    entry_point: "vs_main",
+                    entry_point: Some("vs_main"),
                     buffers: &[],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &pp_fs,
-                    entry_point: "fs_main",
+                    entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: texture_format,
                         // REPLACE blend: per_pixel output is discarded anyway,
@@ -363,7 +363,7 @@ impl MilkDropPipelines {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         });
@@ -411,7 +411,7 @@ impl MilkDropPipelines {
             layout: Some(&decay_pipeline_layout), // no bind groups needed
             vertex: wgpu::VertexState {
                 module: &border_vs,
-                entry_point: "vs_main",
+                entry_point: Some("vs_main"),
                 buffers: &[wgpu::VertexBufferLayout {
                     array_stride: 24, // pos(8) + color(16)
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -432,7 +432,7 @@ impl MilkDropPipelines {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &border_fs,
-                entry_point: "fs_main",
+                entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: texture_format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
@@ -448,7 +448,7 @@ impl MilkDropPipelines {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -513,13 +513,13 @@ impl MilkDropPipelines {
             layout: Some(pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &echo_vs,
-                entry_point: "vs_main",
+                entry_point: Some("vs_main"),
                 buffers: &[],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
                 module: &echo_fs,
-                entry_point: "fs_main",
+                entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: texture_format,
                     blend: Some(wgpu::BlendState {
@@ -546,7 +546,7 @@ impl MilkDropPipelines {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 

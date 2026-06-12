@@ -139,8 +139,8 @@ impl VisualEffect for WgslEffect {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(&format!("{} Pipeline Layout", self.name)),
-            bind_group_layouts: &[self.bind_group_layout.as_ref().unwrap()],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(self.bind_group_layout.as_ref().unwrap())],
+            immediate_size: 0,
         });
 
         let vs_module =
@@ -156,13 +156,13 @@ impl VisualEffect for WgslEffect {
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &vs_module,
-                    entry_point: "vs_main",
+                    entry_point: Some("vs_main"),
                     buffers: &[],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &fs_module,
-                    entry_point: "fs_main",
+                    entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: config.texture_format,
                         blend: Some(wgpu::BlendState::REPLACE),
@@ -178,7 +178,7 @@ impl VisualEffect for WgslEffect {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             }),
         );

@@ -180,14 +180,14 @@ impl MilkDropEffect {
             }
         }
         queue.write_texture(
-            wgpu::ImageCopyTexture {
+            wgpu::TexelCopyTextureInfo {
                 texture: tex,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             &data,
-            wgpu::ImageDataLayout {
+            wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(width * 4),
                 rows_per_image: Some(height),
@@ -232,14 +232,14 @@ impl MilkDropEffect {
             }
         }
         queue.write_texture(
-            wgpu::ImageCopyTexture {
+            wgpu::TexelCopyTextureInfo {
                 texture: tex,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             &data,
-            wgpu::ImageDataLayout {
+            wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(atlas_width * 4),
                 rows_per_image: Some(atlas_height),
@@ -445,13 +445,13 @@ impl MilkDropEffect {
                 layout: Some(pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &vs,
-                    entry_point: "vs_main",
+                    entry_point: Some("vs_main"),
                     buffers: &[],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &fs,
-                    entry_point: "fs_main",
+                    entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: config.texture_format,
                         blend: Some(wgpu::BlendState::REPLACE),
@@ -467,7 +467,7 @@ impl MilkDropEffect {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             }),
         );
@@ -698,8 +698,8 @@ impl VisualEffect for MilkDropEffect {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(&format!("{} Pipeline Layout", self.name)),
-            bind_group_layouts: &[self.bind_group_layout.as_ref().unwrap()],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(self.bind_group_layout.as_ref().unwrap())],
+            immediate_size: 0,
         });
 
         self.milkdrop_pipelines = Some(MilkDropPipelines::new(
@@ -841,14 +841,14 @@ impl VisualEffect for MilkDropEffect {
             let zero_data = vec![0u8; 4 * 2];
             if let Some(ref tex) = self.dummy_texture {
                 queue.write_texture(
-                    wgpu::ImageCopyTexture {
+                    wgpu::TexelCopyTextureInfo {
                         texture: tex,
                         mip_level: 0,
                         origin: wgpu::Origin3d::ZERO,
                         aspect: wgpu::TextureAspect::All,
                     },
                     &zero_data,
-                    wgpu::ImageDataLayout {
+                    wgpu::TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some(8),
                         rows_per_image: Some(1),
@@ -1257,6 +1257,7 @@ impl VisualEffect for MilkDropEffect {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
+                    depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
                 ..Default::default()
@@ -1279,6 +1280,7 @@ impl VisualEffect for MilkDropEffect {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
+                    depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
                 ..Default::default()
@@ -1301,6 +1303,7 @@ impl VisualEffect for MilkDropEffect {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
+                    depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
                 ..Default::default()

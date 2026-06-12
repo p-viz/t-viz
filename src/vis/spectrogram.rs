@@ -261,7 +261,7 @@ impl VisualEffect for SpectrogramEffect {
         }
 
         queue.write_texture(
-            wgpu::ImageCopyTexture {
+            wgpu::TexelCopyTextureInfo {
                 texture: self.texture.as_ref().expect("texture: set in init()"),
                 mip_level: 0,
                 origin: wgpu::Origin3d {
@@ -272,7 +272,7 @@ impl VisualEffect for SpectrogramEffect {
                 aspect: wgpu::TextureAspect::All,
             },
             &packed,
-            wgpu::ImageDataLayout {
+            wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(256),
                 rows_per_image: Some(1),

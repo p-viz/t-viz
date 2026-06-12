@@ -160,7 +160,10 @@ impl GpuRenderer {
     pub async fn new(config: &RenderConfig) -> Result<Self, GpuError> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
-            ..Default::default()
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            display: None,
         });
 
         let adapter = instance
@@ -170,7 +173,7 @@ impl GpuRenderer {
                 force_fallback_adapter: false,
             })
             .await
-            .ok_or(GpuError::NoAdapter)?;
+            .map_err(|_| GpuError::NoAdapter)?;
 
         let (device, queue) = adapter
             .request_device(
@@ -179,8 +182,9 @@ impl GpuRenderer {
                     required_features: wgpu::Features::empty(),
                     required_limits: wgpu::Limits::default(),
                     memory_hints: wgpu::MemoryHints::Performance,
+                    experimental_features: wgpu::ExperimentalFeatures::default(),
+                    trace: wgpu::Trace::default(),
                 },
-                None,
             )
             .await?;
         let device = Arc::new(device);
@@ -250,7 +254,10 @@ impl GpuRenderer {
     }
 
     pub fn resize(&mut self, width: u32, height: u32, scale: u32) -> Result<(), GpuError> {
-        self.device.poll(wgpu::Maintain::Wait);
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
 
         self.config.grid_width = width;
         self.config.grid_height = height;
@@ -523,6 +530,7 @@ impl GpuRenderer {
                                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                                         store: wgpu::StoreOp::Store,
                                     },
+                                    depth_slice: None,
                                 })],
                                 depth_stencil_attachment: None,
                                 ..Default::default()
@@ -946,7 +954,10 @@ impl GpuRenderer {
         // Wait for the GPU to complete the mapping. device.poll(Maintain::Wait) processes
         // asynchronous mapping callbacks. A single call is sufficient.
         if self.mapped_flags[read_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING {
-            self.device.poll(wgpu::Maintain::Wait);
+            let _ = self.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            });
         }
 
         if self.mapped_flags[read_idx].load(Ordering::SeqCst) != BUFFER_STATE_MAPPED {
@@ -1008,12 +1019,15 @@ mod tests {
         let has_gpu = pollster::block_on(async {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends: wgpu::Backends::all(),
-                ..Default::default()
+                flags: wgpu::InstanceFlags::default(),
+                memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+                backend_options: wgpu::BackendOptions::default(),
+                display: None,
             });
             instance
                 .request_adapter(&wgpu::RequestAdapterOptions::default())
                 .await
-                .is_some()
+                .is_ok()
         });
 
         if !has_gpu {
@@ -1050,12 +1064,15 @@ mod tests {
         let has_gpu = pollster::block_on(async {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends: wgpu::Backends::all(),
-                ..Default::default()
+                flags: wgpu::InstanceFlags::default(),
+                memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+                backend_options: wgpu::BackendOptions::default(),
+                display: None,
             });
             instance
                 .request_adapter(&wgpu::RequestAdapterOptions::default())
                 .await
-                .is_some()
+                .is_ok()
         });
 
         if !has_gpu {

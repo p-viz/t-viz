@@ -678,14 +678,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         let (device, queue, has_gpu) = pollster::block_on(async {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends: wgpu::Backends::all(),
-                ..Default::default()
+                flags: wgpu::InstanceFlags::default(),
+                memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+                backend_options: wgpu::BackendOptions::default(),
+                display: None,
             });
             let adapter = instance
                 .request_adapter(&wgpu::RequestAdapterOptions::default())
                 .await;
-            if let Some(adapter) = adapter {
+            if let Ok(adapter) = adapter {
                 if let Ok((device, queue)) = adapter
-                    .request_device(&wgpu::DeviceDescriptor::default(), None)
+                    .request_device(&wgpu::DeviceDescriptor::default())
                     .await
                 {
                     (Some(device), Some(queue), true)
@@ -790,7 +793,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                                 buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
                                     let _ = tx.send(result);
                                 });
-                                dev.poll(wgpu::Maintain::Wait);
+                                let _ = dev.poll(wgpu::PollType::Wait {
+                                    submission_index: None,
+                                    timeout: None,
+                                });
                                 rx.recv().unwrap().unwrap();
 
                                 let data = buffer_slice.get_mapped_range();

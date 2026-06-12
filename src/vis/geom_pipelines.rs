@@ -66,7 +66,7 @@ impl GeometryPipelines {
         let geom_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Geom Pipeline Layout"),
             bind_group_layouts: &[],
-            push_constant_ranges: &[],
+            immediate_size: 0,
         });
 
         let geom_vertex_layouts = vec![wgpu::VertexBufferLayout {
@@ -119,13 +119,13 @@ impl GeometryPipelines {
                     layout: Some(&geom_layout),
                     vertex: wgpu::VertexState {
                         module: &geom_vs,
-                        entry_point: "vs_main",
+                        entry_point: Some("vs_main"),
                         buffers: &geom_vertex_layouts,
                         compilation_options: wgpu::PipelineCompilationOptions::default(),
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &geom_fs,
-                        entry_point: "fs_main",
+                        entry_point: Some("fs_main"),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: texture_format,
                             blend: Some(blend),
@@ -141,7 +141,7 @@ impl GeometryPipelines {
                     },
                     depth_stencil: None,
                     multisample: wgpu::MultisampleState::default(),
-                    multiview: None,
+                    multiview_mask: None,
                     cache: None,
                 })
             };

@@ -17,8 +17,8 @@ rubato = "2"
 audioadapter-buffers = "3"
 
 # GPU rendering
-wgpu = "22"
-naga = { version = "22", features = ["glsl-in", "wgsl-out"] }
+wgpu = { version = "29", default-features = false, features = ["vulkan", "wgsl", "naga-ir"] }
+naga = { version = "29", features = ["glsl-in", "wgsl-out"] }
 notify = "8"
 bytemuck = { version = "1.19", features = ["derive"] }
 pollster = "0.4"

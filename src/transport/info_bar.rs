@@ -93,7 +93,7 @@ pub fn render_info_bar(
 
     // Build preset suffix (shuffle/repeat indicators)
     let preset_suffix = {
-        let mut s = String::new();
+        let mut s = String::with_capacity(4);
         if preset_shuffle {
             s.push_str(" S");
         }

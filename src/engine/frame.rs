@@ -602,10 +602,16 @@ impl VisualizerApp {
                     {
                         String::new()
                     } else {
-                        format!(
+                        let total_len =
+                            active_preset_name.len() + preset_shuffle_str.len() + preset_cycling.len() + 2;
+                        let mut s = String::with_capacity(total_len);
+                        use std::fmt::Write;
+                        let _ = write!(
+                            &mut s,
                             "{}{} {}",
                             active_preset_name, preset_shuffle_str, preset_cycling
-                        )
+                        );
+                        s
                     };
                     let preset_skipped_reason = if self.cli.dev_mode {
                         let effects = self.gpu_renderer.get_effects_clone();

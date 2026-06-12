@@ -16,6 +16,19 @@ pub fn write_error_entry(preset_name: &str, reason: &str) -> std::io::Result<()>
         })?;
 
     let log_path = exe_dir.join("shader-errors.log");
+
+    // Truncate if log exceeds 1 MB to prevent silent disk fill
+    if log_path.exists() {
+        if let Ok(meta) = fs::metadata(&log_path) {
+            if meta.len() > 1_024_1024 {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .truncate(true)
+                    .open(&log_path)?;
+            }
+        }
+    }
+
     let entry = format!("{}\n", entry_line(preset_name, reason));
     fs::OpenOptions::new()
         .create(true)
@@ -42,8 +55,17 @@ pub fn log_shader_error(preset_name: &str, reason: &str) {
 }
 
 /// Format a single error entry line.
+/// Strips newlines and carriage returns to prevent log injection.
 fn entry_line(preset_name: &str, reason: &str) -> String {
-    format!("{} -> {}", preset_name, reason)
+    let clean_name: String = preset_name
+        .chars()
+        .filter(|c| *c != '\n' && *c != '\r')
+        .collect();
+    let clean_reason: String = reason
+        .chars()
+        .filter(|c| *c != '\n' && *c != '\r')
+        .collect();
+    format!("{} -> {}", clean_name, clean_reason)
 }
 
 /// Truncate the error log file next to the binary, creating it if it doesn't exist.
@@ -108,5 +130,17 @@ mod tests {
     #[test]
     fn test_log_shader_error_does_not_panic_on_failure() {
         log_shader_error("test.preset", "test reason");
+    }
+
+    #[test]
+    fn test_entry_line_strips_newlines() {
+        let line = entry_line("shader\ninjected", "reason\ncrossed");
+        assert_eq!(line, "shaderinjected -> reasoncrossed");
+    }
+
+    #[test]
+    fn test_entry_line_strips_carriage_returns() {
+        let line = entry_line("shader\r", "reason\r\nnext");
+        assert_eq!(line, "shader -> reasonnext");
     }
 }

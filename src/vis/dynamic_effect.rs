@@ -223,11 +223,19 @@ pub fn recreate_shadertoy_bind_groups(
         .dummy_texture()
         .as_ref()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-    let dummy_ref = dummy_view.as_ref().expect("dummy texture view derived from init");
+    let dummy_ref = dummy_view
+        .as_ref()
+        .expect("dummy texture view derived from init");
     let sampler = effect.sampler().expect("sampler set in init()");
-    let bgl = effect.bind_group_layout().expect("bind_group_layout set in init()");
-    let uniform_buffer = effect.uniform_buffer().expect("uniform_buffer set in init()");
-    let storage_buffer = effect.storage_buffer().expect("storage_buffer set in init()");
+    let bgl = effect
+        .bind_group_layout()
+        .expect("bind_group_layout set in init()");
+    let uniform_buffer = effect
+        .uniform_buffer()
+        .expect("uniform_buffer set in init()");
+    let storage_buffer = effect
+        .storage_buffer()
+        .expect("storage_buffer set in init()");
     let pass_metadata = effect.shadertoy_metadata.passes.clone();
 
     // Create bind groups in an immutable-borrow scope
@@ -357,14 +365,22 @@ pub fn recreate_isf_bind_groups(
             .dummy_texture()
             .as_ref()
             .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-        let dummy_ref = dummy_view.as_ref().expect("dummy texture view derived from init");
+        let dummy_ref = dummy_view
+            .as_ref()
+            .expect("dummy texture view derived from init");
         let feed_view = feedback_view.unwrap_or(dummy_ref);
 
         let bg = crate::vis::bind_group::recreate_bind_group(
             device,
-            effect.bind_group_layout().expect("bind_group_layout set in init()"),
-            effect.uniform_buffer().expect("uniform_buffer set in init()"),
-            effect.storage_buffer().expect("storage_buffer set in init()"),
+            effect
+                .bind_group_layout()
+                .expect("bind_group_layout set in init()"),
+            effect
+                .uniform_buffer()
+                .expect("uniform_buffer set in init()"),
+            effect
+                .storage_buffer()
+                .expect("storage_buffer set in init()"),
             effect.isf_uniform_buffer(),
             None,
             effect.sampler().expect("sampler set in init()"),
@@ -385,11 +401,19 @@ pub fn recreate_isf_bind_groups(
         .dummy_texture()
         .as_ref()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-    let dummy_ref = dummy_view.as_ref().expect("dummy texture view derived from init");
+    let dummy_ref = dummy_view
+        .as_ref()
+        .expect("dummy texture view derived from init");
     let sampler = effect.sampler().expect("sampler set in init()");
-    let bgl = effect.bind_group_layout().expect("bind_group_layout set in init()");
-    let uniform_buffer = effect.uniform_buffer().expect("uniform_buffer set in init()");
-    let storage_buffer = effect.storage_buffer().expect("storage_buffer set in init()");
+    let bgl = effect
+        .bind_group_layout()
+        .expect("bind_group_layout set in init()");
+    let uniform_buffer = effect
+        .uniform_buffer()
+        .expect("uniform_buffer set in init()");
+    let storage_buffer = effect
+        .storage_buffer()
+        .expect("storage_buffer set in init()");
     let isf_buf = effect.isf_uniform_buffer();
     let isf_inputs = effect.isf_metadata.inputs.clone();
     let isf_passes = effect.isf_metadata.passes.clone();
@@ -590,11 +614,19 @@ pub fn recreate_milkdrop_bind_groups(
         .dummy_texture()
         .as_ref()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-    let dummy_ref = dummy_view.as_ref().expect("dummy texture view derived from init");
+    let dummy_ref = dummy_view
+        .as_ref()
+        .expect("dummy texture view derived from init");
     let sampler = effect.sampler().expect("sampler set in init()");
-    let bgl = effect.bind_group_layout().expect("bind_group_layout set in init()");
-    let uniform_buffer = effect.uniform_buffer().expect("uniform_buffer set in init()");
-    let storage_buffer = effect.storage_buffer().expect("storage_buffer set in init()");
+    let bgl = effect
+        .bind_group_layout()
+        .expect("bind_group_layout set in init()");
+    let uniform_buffer = effect
+        .uniform_buffer()
+        .expect("uniform_buffer set in init()");
+    let storage_buffer = effect
+        .storage_buffer()
+        .expect("storage_buffer set in init()");
     let md_buf = effect.milkdrop_uniform_buffer();
 
     let noise_lq = effect.noise_textures().as_ref().map(|nt| &nt.lq.1);

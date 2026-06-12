@@ -176,16 +176,14 @@ impl GpuRenderer {
             .map_err(|_| GpuError::NoAdapter)?;
 
         let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: Some("Visualizer Device"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
-                    memory_hints: wgpu::MemoryHints::Performance,
-                    experimental_features: wgpu::ExperimentalFeatures::default(),
-                    trace: wgpu::Trace::default(),
-                },
-            )
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("Visualizer Device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                experimental_features: wgpu::ExperimentalFeatures::default(),
+                trace: wgpu::Trace::default(),
+            })
             .await?;
         let device = Arc::new(device);
         let queue = Arc::new(queue);
@@ -460,8 +458,8 @@ impl GpuRenderer {
                     crate::shaders::log_shader_error(&name, &e);
                     if let Some(ref state_arc) = self.engine_state {
                         if let Ok(mut s) = state_arc.lock() {
-                            s.last_hot_reload_error = Some(e.clone());
-                            s.hot_reload_error_frames_remaining = 120;
+                            s.transient.last_hot_reload_error = Some(e.clone());
+                            s.transient.hot_reload_error_frames_remaining = 120;
                         }
                     }
                 }
@@ -587,8 +585,8 @@ impl GpuRenderer {
                     );
                     if let Some(ref state_arc) = self.engine_state {
                         if let Ok(mut s) = state_arc.lock() {
-                            s.last_hot_reload_error = Some(e.clone());
-                            s.hot_reload_error_frames_remaining = 120;
+                            s.transient.last_hot_reload_error = Some(e.clone());
+                            s.transient.hot_reload_error_frames_remaining = 120;
                         }
                     }
 
@@ -730,8 +728,8 @@ impl GpuRenderer {
                     );
                     if let Some(ref state_arc) = self.engine_state {
                         if let Ok(mut s) = state_arc.lock() {
-                            s.last_hot_reload_error = Some(err.clone());
-                            s.hot_reload_error_frames_remaining = 120;
+                            s.transient.last_hot_reload_error = Some(err.clone());
+                            s.transient.hot_reload_error_frames_remaining = 120;
                         }
                     }
 

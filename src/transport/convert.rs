@@ -205,7 +205,14 @@ mod tests {
         pixels_to_grid(&pixels, 1, 1, &mut grid, &caps, &glyph_renderer);
         let cell = grid.get_mut(0, 0).unwrap();
         assert_ne!(cell.character, ' ');
-        assert_eq!(cell.fg, Color::Rgb { r: 255, g: 255, b: 255 });
+        assert_eq!(
+            cell.fg,
+            Color::Rgb {
+                r: 255,
+                g: 255,
+                b: 255
+            }
+        );
     }
 
     #[test]
@@ -216,7 +223,14 @@ mod tests {
             supports_braille: false,
             terminal_kind: crate::transport::capabilities::TerminalKind::Unknown,
         };
-        assert_eq!(quantize_color(128, 64, 32, &caps), Color::Rgb { r: 128, g: 64, b: 32 });
+        assert_eq!(
+            quantize_color(128, 64, 32, &caps),
+            Color::Rgb {
+                r: 128,
+                g: 64,
+                b: 32
+            }
+        );
     }
 
     #[test]

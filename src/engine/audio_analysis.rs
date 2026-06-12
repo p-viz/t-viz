@@ -1,5 +1,5 @@
 use crate::fft::bands;
-use crate::fft::eq_bins::{EqBinCenters, LinearBinCenters, FFT_SIZE, NUM_EQ_BINS};
+use crate::fft::eq_bins::{EqBinCenters, FFT_SIZE, LinearBinCenters, NUM_EQ_BINS};
 use crate::fft::features::BeatDetector;
 use crate::fft::processor::FFTProcessor;
 use rustfft::num_complex::Complex;

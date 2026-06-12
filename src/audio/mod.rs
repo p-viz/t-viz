@@ -118,13 +118,8 @@ impl AudioEngine {
         let (fft_prod, fft_cons) = fft_rb.split();
         let fft_prod = Arc::new(Mutex::new(fft_prod));
 
-        let loopback_player = AudioPlayer::new_for_loopback(
-            sample_rate,
-            channels,
-            ring_buffer,
-            fft_prod,
-            fft_cons,
-        );
+        let loopback_player =
+            AudioPlayer::new_for_loopback(sample_rate, channels, ring_buffer, fft_prod, fft_cons);
 
         self.player = Some(loopback_player);
         self.player.as_mut().unwrap().start_loopback()

@@ -99,10 +99,7 @@ mod tests {
     #[test]
     fn detect_returns_valid_capabilities() {
         let caps = detect_capabilities();
-        assert!(
-            caps.supports_true_color || !caps.supports_true_color,
-            "detection should complete"
-        );
+
         assert!(
             !matches!(caps.terminal_kind, TerminalKind::AutoDetect),
             "AutoDetect is not a final terminal kind"

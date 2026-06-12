@@ -2,8 +2,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::audio::AudioFormat;
 use crate::audio::AudioEngine;
+use crate::audio::AudioFormat;
 use crate::engine::state::EngineState;
 
 pub const DEFAULT_MUSIC_FOLDER: &str = "music";
@@ -59,20 +59,20 @@ pub fn load_default_music(state: &mut EngineState, audio: &mut AudioEngine) -> b
         return false;
     }
     state.set_playlist(files);
-    let first = state.playlist[0].clone();
-    state.current_file = Some(first.clone());
+    let first = state.playlist.playlist[0].clone();
+    state.playlist.current_file = Some(first.clone());
     match audio.load(&first) {
         Ok(format) => {
-            state.track_duration = duration_from_format(&format);
-            state.track_format = Some(format);
-            state.track_meta = audio.get_track_meta();
+            state.playlist.track_duration = duration_from_format(&format);
+            state.playlist.track_format = Some(format);
+            state.playlist.track_meta = audio.get_track_meta();
             state.transition(crate::engine::state::AppState::Playing);
             if let Err(e) = audio.play() {
                 tracing::error!("Failed to start playback: {}", e);
             }
             tracing::info!(
                 "Loaded {} file(s) from default music folder",
-                state.playlist.len()
+                state.playlist.playlist.len()
             );
             true
         }

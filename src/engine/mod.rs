@@ -1,5 +1,5 @@
-pub mod audio_analysis;
 pub mod app;
+pub mod audio_analysis;
 pub mod frame;
 pub mod state;
 

@@ -326,8 +326,8 @@ impl EffectRegistry {
                         crate::shaders::log_shader_error(&name, &e);
                         if let Some(ref state_arc) = state {
                             if let Ok(mut s) = state_arc.lock() {
-                                s.last_hot_reload_error = Some(e.clone());
-                                s.hot_reload_error_frames_remaining = 120;
+                                s.transient.last_hot_reload_error = Some(e.clone());
+                                s.transient.hot_reload_error_frames_remaining = 120;
                             }
                         }
                     }

@@ -2,14 +2,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::audio::AudioEngine;
 use crate::audio::{duration_from_format, parse_m3u, scan_audio_files};
 use crate::config::Cli;
 use crate::controls::TerminalGuard;
 use crate::controls::input::{KeyEvent, KeyboardInput};
-use crate::audio::AudioEngine;
+use crate::engine::audio_analysis::AudioAnalysisState;
 use crate::engine::frame::{FrameContext, process_frame};
 use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
-use crate::engine::audio_analysis::AudioAnalysisState;
 use crate::renderer::{GpuRenderer, RenderConfig, TransitionSpeed};
 use crate::shaders::HotReloadHandler;
 use crate::shaders::ShaderFormat;
@@ -65,7 +65,7 @@ impl VisualizerApp {
 
         // Preset auto-advance interval (PRES-01)
         let preset_interval = Duration::from_secs(cli.preset_interval);
-        state.preset_interval = preset_interval;
+        state.preset.preset_interval = preset_interval;
 
         // Load from --media flag, start loopback by default, or fall back to demo mode
         if let Some(ref path) = cli.media {
@@ -86,12 +86,12 @@ impl VisualizerApp {
                     .into());
                 }
                 state.set_playlist(files);
-                let first = state.playlist[0].clone();
-                state.current_file = Some(first.clone());
+                let first = state.playlist.playlist[0].clone();
+                state.playlist.current_file = Some(first.clone());
                 let format = audio.load(&first)?;
-                state.track_duration = duration_from_format(&format);
-                state.track_format = Some(format);
-                state.track_meta = audio.get_track_meta();
+                state.playlist.track_duration = duration_from_format(&format);
+                state.playlist.track_format = Some(format);
+                state.playlist.track_meta = audio.get_track_meta();
                 state.transition(AppState::Playing);
                 audio.play()?;
             } else {
@@ -111,22 +111,22 @@ impl VisualizerApp {
                         .into());
                     }
                     state.set_playlist(files);
-                    let first = state.playlist[0].clone();
-                    state.current_file = Some(first.clone());
+                    let first = state.playlist.playlist[0].clone();
+                    state.playlist.current_file = Some(first.clone());
                     let format = audio.load(&first)?;
-                    state.track_duration = duration_from_format(&format);
-                    state.track_format = Some(format);
-                    state.track_meta = audio.get_track_meta();
+                    state.playlist.track_duration = duration_from_format(&format);
+                    state.playlist.track_format = Some(format);
+                    state.playlist.track_meta = audio.get_track_meta();
                     state.transition(AppState::Playing);
                     audio.play()?;
                 } else {
                     let file_path = path.to_string_lossy().to_string();
                     state.set_playlist(vec![file_path.clone()]);
-                    state.current_file = Some(file_path.clone());
+                    state.playlist.current_file = Some(file_path.clone());
                     let format = audio.load(&file_path)?;
-                    state.track_duration = duration_from_format(&format);
-                    state.track_format = Some(format);
-                    state.track_meta = audio.get_track_meta();
+                    state.playlist.track_duration = duration_from_format(&format);
+                    state.playlist.track_format = Some(format);
+                    state.playlist.track_meta = audio.get_track_meta();
                     state.transition(AppState::Playing);
                     audio.play()?;
                 }
@@ -136,13 +136,13 @@ impl VisualizerApp {
             if let Err(e) = audio.start_loopback() {
                 tracing::error!("Failed to start loopback: {}", e);
                 state.transition(AppState::Playing);
-                state.is_loopback = false;
-                state.is_demo = true;
-                state.demo_message_frames_remaining = 180;
+                state.core.is_loopback = false;
+                state.core.is_demo = true;
+                state.ui.demo_message_frames_remaining = 180;
                 tracing::info!("No audio device available — running in demo mode");
             } else {
                 state.transition(AppState::Playing);
-                state.is_loopback = true;
+                state.core.is_loopback = true;
                 tracing::info!("Loopback capture started");
             }
         }
@@ -293,8 +293,8 @@ impl VisualizerApp {
 
         // Write error log entries
         let _ = clear_error_log();
-        state.skipped_presets_count = skipped_presets.len() as u32;
-        state.skipped_message_frames_remaining = 60;
+        state.preset.skipped_presets_count = skipped_presets.len() as u32;
+        state.preset.skipped_message_frames_remaining = 60;
         for (name, reason) in &skipped_presets {
             log_shader_error(name, reason);
         }
@@ -344,7 +344,7 @@ impl VisualizerApp {
             None
         };
 
-        state.total_presets = gpu_renderer.effect_count();
+        state.preset.total_presets = gpu_renderer.effect_count();
 
         if preset_interval.as_secs() > 0 {
             tracing::info!(
@@ -437,30 +437,30 @@ impl VisualizerApp {
         if let Some(key_event) = key_event {
             match key_event {
                 KeyEvent::PlayPause => {
-                    if self.state.is_loopback {
+                    if self.state.core.is_loopback {
                         // No-Op
-                    } else if self.state.app_state == AppState::Playing {
+                    } else if self.state.core.app_state == AppState::Playing {
                         self.audio.pause();
                         self.state.transition(AppState::Paused);
-                    } else if self.state.app_state == AppState::Paused {
+                    } else if self.state.core.app_state == AppState::Paused {
                         if self.audio.track_ended() {
                             let _ = self.audio.seek(Duration::ZERO);
-                            self.state.elapsed = Duration::ZERO;
+                            self.state.core.elapsed = Duration::ZERO;
                         }
                         if let Err(e) = self.audio.play() {
                             tracing::error!("Failed to resume playback: {}", e);
                         }
                         self.state.transition(AppState::Playing);
-                    } else if self.state.app_state == AppState::Loading {
+                    } else if self.state.core.app_state == AppState::Loading {
                         self.state.transition(AppState::Playing);
                     }
                 }
                 KeyEvent::Stop => {
-                    if self.state.is_loopback {
+                    if self.state.core.is_loopback {
                         self.audio.stop();
-                        self.state.is_loopback = false;
-                        self.state.is_demo = true;
-                        self.state.demo_message_frames_remaining = 60;
+                        self.state.core.is_loopback = false;
+                        self.state.core.is_demo = true;
+                        self.state.ui.demo_message_frames_remaining = 60;
                         tracing::info!("Loopback stopped — switching to demo mode");
                     } else {
                         self.audio.stop();
@@ -472,17 +472,17 @@ impl VisualizerApp {
                     return false;
                 }
                 KeyEvent::SeekForward => {
-                    if self.state.is_loopback {
+                    if self.state.core.is_loopback {
                         // No-Op
                     } else {
                         let seek_delta = Duration::from_secs(5);
-                        let new_pos = self.state.elapsed.saturating_add(seek_delta);
+                        let new_pos = self.state.core.elapsed.saturating_add(seek_delta);
                         match self.audio.seek(new_pos) {
                             Err(e) => {
                                 tracing::error!("Seek forward failed: {}", e);
                             }
                             Ok(actual_pos) => {
-                                self.state.elapsed = actual_pos;
+                                self.state.core.elapsed = actual_pos;
                                 tracing::info!(
                                     "Seek forward {}s → position: {:?}",
                                     seek_delta.as_secs(),
@@ -493,17 +493,17 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::SeekBackward => {
-                    if self.state.is_loopback {
+                    if self.state.core.is_loopback {
                         // No-Op
                     } else {
                         let seek_delta = Duration::from_secs(5);
-                        let new_pos = self.state.elapsed.saturating_sub(seek_delta);
+                        let new_pos = self.state.core.elapsed.saturating_sub(seek_delta);
                         match self.audio.seek(new_pos) {
                             Err(e) => {
                                 tracing::error!("Seek backward failed: {}", e);
                             }
                             Ok(actual_pos) => {
-                                self.state.elapsed = actual_pos;
+                                self.state.core.elapsed = actual_pos;
                                 tracing::info!(
                                     "Seek backward {}s → position: {:?}",
                                     seek_delta.as_secs(),
@@ -514,19 +514,20 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::NextTrack => {
-                    if self.state.is_loopback {
+                    if self.state.core.is_loopback {
                         // No-Op
                     } else if self.state.has_playlist() {
                         if let Some(next_path) = self.state.next_track() {
                             tracing::info!("Next track: {}", next_path);
                             self.audio.stop();
-                            self.state.current_file = Some(next_path.clone());
+                            self.state.playlist.current_file = Some(next_path.clone());
                             match self.audio.load(&next_path) {
                                 Ok(format) => {
-                                    self.state.track_duration = duration_from_format(&format);
-                                    self.state.track_format = Some(format);
-                                    self.state.track_meta = self.audio.get_track_meta();
-                                    self.state.info_scroll = 0;
+                                    self.state.playlist.track_duration =
+                                        duration_from_format(&format);
+                                    self.state.playlist.track_format = Some(format);
+                                    self.state.playlist.track_meta = self.audio.get_track_meta();
+                                    self.state.ui.info_scroll = 0;
                                     self.state.transition(AppState::Playing);
                                     if let Err(e) = self.audio.play() {
                                         tracing::error!("Failed to play next track: {}", e);
@@ -541,19 +542,20 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::PreviousTrack => {
-                    if self.state.is_loopback {
+                    if self.state.core.is_loopback {
                         // No-Op
                     } else if self.state.has_playlist() {
                         if let Some(track_path) = self.state.previous_track() {
                             tracing::info!("Previous track: {}", track_path);
                             self.audio.stop();
-                            self.state.current_file = Some(track_path.clone());
+                            self.state.playlist.current_file = Some(track_path.clone());
                             match self.audio.load(&track_path) {
                                 Ok(format) => {
-                                    self.state.track_duration = duration_from_format(&format);
-                                    self.state.track_format = Some(format);
-                                    self.state.track_meta = self.audio.get_track_meta();
-                                    self.state.info_scroll = 0;
+                                    self.state.playlist.track_duration =
+                                        duration_from_format(&format);
+                                    self.state.playlist.track_format = Some(format);
+                                    self.state.playlist.track_meta = self.audio.get_track_meta();
+                                    self.state.ui.info_scroll = 0;
                                     self.state.transition(AppState::Playing);
                                     if let Err(e) = self.audio.play() {
                                         tracing::error!("Failed to play previous track: {}", e);
@@ -572,23 +574,27 @@ impl VisualizerApp {
                 }
                 KeyEvent::ToggleShuffle => {
                     self.state.toggle_shuffle();
-                    tracing::info!("Shuffle toggled: {}", self.state.shuffle);
+                    tracing::info!("Shuffle toggled: {}", self.state.playlist.shuffle);
                 }
                 KeyEvent::ToggleRepeat => {
                     self.state.cycle_repeat();
-                    tracing::info!("Repeat mode: {:?}", self.state.repeat_mode);
+                    tracing::info!("Repeat mode: {:?}", self.state.playlist.repeat_mode);
                 }
                 KeyEvent::PresetShuffle => {
                     self.state.toggle_preset_shuffle();
                 }
                 KeyEvent::PresetLock => {
                     self.state.cycle_preset_repeat();
-                    tracing::info!("Preset repeat mode: {:?}", self.state.preset_repeat_mode);
+                    tracing::info!(
+                        "Preset repeat mode: {:?}",
+                        self.state.preset.preset_repeat_mode
+                    );
                 }
                 KeyEvent::PresetPrev => {
                     let old_index = self.gpu_renderer.active_effect_index();
                     self.state.cycle_preset_prev_with_shuffle();
-                    self.gpu_renderer.activate_effect(self.state.current_preset);
+                    self.gpu_renderer
+                        .activate_effect(self.state.preset.current_preset);
                     let transition_ms = self
                         .gpu_renderer
                         .config
@@ -596,7 +602,7 @@ impl VisualizerApp {
                         .transition_duration_ms();
                     self.gpu_renderer.handle_preset_switch(
                         old_index,
-                        self.state.current_preset,
+                        self.state.preset.current_preset,
                         transition_ms / 1000.0,
                     );
                     Self::trigger_prefetch_for_current(
@@ -608,7 +614,8 @@ impl VisualizerApp {
                 KeyEvent::PresetNext => {
                     let old_index = self.gpu_renderer.active_effect_index();
                     self.state.cycle_preset_with_shuffle();
-                    self.gpu_renderer.activate_effect(self.state.current_preset);
+                    self.gpu_renderer
+                        .activate_effect(self.state.preset.current_preset);
                     let transition_ms = self
                         .gpu_renderer
                         .config
@@ -616,7 +623,7 @@ impl VisualizerApp {
                         .transition_duration_ms();
                     self.gpu_renderer.handle_preset_switch(
                         old_index,
-                        self.state.current_preset,
+                        self.state.preset.current_preset,
                         transition_ms / 1000.0,
                     );
                     Self::trigger_prefetch_for_current(
@@ -630,14 +637,15 @@ impl VisualizerApp {
 
         // Auto-advance presets
         let preset_interval = Duration::from_secs(self.cli.preset_interval);
-        if self.state.app_state == AppState::Playing
+        if self.state.core.app_state == AppState::Playing
             && preset_interval.as_secs() > 0
-            && self.state.preset_repeat_mode != PresetRepeatMode::Off
-            && self.state.last_preset_advance.elapsed() >= preset_interval
+            && self.state.preset.preset_repeat_mode != PresetRepeatMode::Off
+            && self.state.preset.last_preset_advance.elapsed() >= preset_interval
         {
             let old_index = self.gpu_renderer.active_effect_index();
             self.state.cycle_preset_with_shuffle();
-            self.gpu_renderer.activate_effect(self.state.current_preset);
+            self.gpu_renderer
+                .activate_effect(self.state.preset.current_preset);
             let transition_ms = self
                 .gpu_renderer
                 .config
@@ -645,12 +653,12 @@ impl VisualizerApp {
                 .transition_duration_ms();
             self.gpu_renderer.handle_preset_switch(
                 old_index,
-                self.state.current_preset,
+                self.state.preset.current_preset,
                 transition_ms / 1000.0,
             );
             tracing::info!(
                 "Auto-advanced to preset {} ({})",
-                self.state.current_preset,
+                self.state.preset.current_preset,
                 self.gpu_renderer.active_effect_name()
             );
             Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.shared_state);
@@ -661,13 +669,13 @@ impl VisualizerApp {
             tracing::info!("Track ended — advancing to next track");
             if let Some(next_path) = self.state.next_track() {
                 self.audio.stop();
-                self.state.current_file = Some(next_path.clone());
+                self.state.playlist.current_file = Some(next_path.clone());
                 match self.audio.load(&next_path) {
                     Ok(format) => {
-                        self.state.track_duration = duration_from_format(&format);
-                        self.state.track_format = Some(format);
-                        self.state.track_meta = self.audio.get_track_meta();
-                        self.state.info_scroll = 0;
+                        self.state.playlist.track_duration = duration_from_format(&format);
+                        self.state.playlist.track_format = Some(format);
+                        self.state.playlist.track_meta = self.audio.get_track_meta();
+                        self.state.ui.info_scroll = 0;
                         self.state.transition(AppState::Playing);
                         if let Err(e) = self.audio.play() {
                             tracing::error!("Failed to play next track: {}", e);

@@ -285,15 +285,15 @@ impl HotReloadHandler {
     /// main loop can clear crossfade state and re-index presets.
     fn signal_effects_changed(&self) {
         if let Ok(mut s) = self.state.lock() {
-            s.effects_dirty = true;
+            s.transient.effects_dirty = true;
         }
     }
 
     /// Set the hot-reload error state for info bar display.
     fn set_error_state(&self, shader_name: &str, error_message: &str) {
         if let Ok(mut s) = self.state.lock() {
-            s.last_hot_reload_error = Some(error_message.to_string());
-            s.hot_reload_error_frames_remaining = 120;
+            s.transient.last_hot_reload_error = Some(error_message.to_string());
+            s.transient.hot_reload_error_frames_remaining = 120;
         }
         (self.write_error)(shader_name, error_message);
     }
@@ -301,7 +301,7 @@ impl HotReloadHandler {
     /// Clear the hot-reload error state.
     fn clear_error_state(&self) {
         if let Ok(mut s) = self.state.lock() {
-            s.last_hot_reload_error = None;
+            s.transient.last_hot_reload_error = None;
         }
     }
 
@@ -511,17 +511,20 @@ mod tests {
         // Test that error state can be set
         {
             let mut s = state.lock().unwrap();
-            s.last_hot_reload_error = Some("test error".to_string());
-            s.hot_reload_error_frames_remaining = 120;
-            assert_eq!(s.last_hot_reload_error, Some("test error".to_string()));
-            assert_eq!(s.hot_reload_error_frames_remaining, 120);
+            s.transient.last_hot_reload_error = Some("test error".to_string());
+            s.transient.hot_reload_error_frames_remaining = 120;
+            assert_eq!(
+                s.transient.last_hot_reload_error,
+                Some("test error".to_string())
+            );
+            assert_eq!(s.transient.hot_reload_error_frames_remaining, 120);
         }
 
         // Clear error state
         {
             let mut s = state.lock().unwrap();
-            s.last_hot_reload_error = None;
-            assert!(s.last_hot_reload_error.is_none());
+            s.transient.last_hot_reload_error = None;
+            assert!(s.transient.last_hot_reload_error.is_none());
         }
     }
 
@@ -533,17 +536,20 @@ mod tests {
         // Simulate set_error_state behavior
         {
             let mut s = state.lock().unwrap();
-            s.last_hot_reload_error = Some("test error".to_string());
-            s.hot_reload_error_frames_remaining = 120;
-            assert_eq!(s.last_hot_reload_error, Some("test error".to_string()));
-            assert_eq!(s.hot_reload_error_frames_remaining, 120);
+            s.transient.last_hot_reload_error = Some("test error".to_string());
+            s.transient.hot_reload_error_frames_remaining = 120;
+            assert_eq!(
+                s.transient.last_hot_reload_error,
+                Some("test error".to_string())
+            );
+            assert_eq!(s.transient.hot_reload_error_frames_remaining, 120);
         }
 
         // Simulate clear_error_state behavior
         {
             let mut s = state.lock().unwrap();
-            s.last_hot_reload_error = None;
-            assert!(s.last_hot_reload_error.is_none());
+            s.transient.last_hot_reload_error = None;
+            assert!(s.transient.last_hot_reload_error.is_none());
         }
     }
 

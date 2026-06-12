@@ -373,7 +373,11 @@ mod tests {
             }
         }
         // Sustained energy should produce very few beats (threshold adapts)
-        assert!(beat_count <= 2, "expected ≤2 beats on sustained energy, got {}", beat_count);
+        assert!(
+            beat_count <= 2,
+            "expected ≤2 beats on sustained energy, got {}",
+            beat_count
+        );
     }
 
     #[test]
@@ -403,7 +407,12 @@ mod tests {
 
     #[test]
     fn test_milkdrop_setters_override_abs_values() {
-        let bands = BandEnergy { bass: 10.0, mid: 20.0, treble: 30.0, ..Default::default() };
+        let bands = BandEnergy {
+            bass: 10.0,
+            mid: 20.0,
+            treble: 30.0,
+            ..Default::default()
+        };
         let mut features = AudioFeatures::from_band_energy(&bands);
         // Simulate MilkDrop path: override attenuation with relative values
         features.bass_rel = 0.8;

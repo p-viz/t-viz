@@ -10,7 +10,7 @@ your row in the "Status" column when done.
 | Plan | Title | Priority | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
 | 001  | Canonicalize and confine paths in `.m3u` playlist entries | P1 | S | — | DONE |
-| 002  | Clear `pause_flag` and `paused_ack` in `AudioPlayer::stop()` | P1 | S | — | TODO |
+| 002  | Clear `pause_flag` and `paused_ack` in `AudioPlayer::stop()` | P1 | S | — | DONE |
 | 003  | Fix the AGENTS.md CLI flags table to match `src/config/cli.rs` | P1 | S | — | TODO |
 | 004  | Remove stale references in AGENTS.md (`build.rs`, `settings.rs`, 1084-line `main.rs`) | P1 | S | — | TODO |
 | 005  | Replace the `AudioFeatures` builder chain with a single constructor and mutable setters | P1 | S | — | TODO |

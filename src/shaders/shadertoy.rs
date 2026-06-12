@@ -550,9 +550,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     #[test]
     fn test_check_compatibility_matrix_construction() {
-        // Naga 29 now handles single-vector matrix construction natively
-        let snippet = "void main() { p.xyz *= mat3(cos(t * 0.15 + vec9(0))); }";
-        assert!(check_compatibility(snippet, false).is_ok());
+        let bad = "void main() { p.xyz *= mat3(cos(t * 0.15 + vec9(0))); }";
+        let good = "void main() { p.xyz *= mat3(m.xyz, m.yzw, m.zwx); }";
+        assert!(check_compatibility(bad, false).is_err());
+        assert!(check_compatibility(good, false).is_ok());
     }
 
     #[test]

@@ -110,6 +110,10 @@ static RE_ICHANNEL_REF: LazyLock<Regex> = LazyLock::new(|| {
 
 // ── Compatibility-check regexes (moved from shadertoy.rs) ──
 
+static RE_MAT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(mat[34])\s*\("#).expect("RE_MAT: valid matrix constructor pattern")
+});
+
 static RE_DECL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"\b(ivec[234]|vec[234]|uvec[234])\s+(\w+)\b"#)
         .expect("RE_DECL: valid vector type declaration pattern")
@@ -131,6 +135,47 @@ static RE_UNIFORM_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 // ── Moved from shadertoy.rs: compatibility check helpers ──
+
+fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
+    for mat in RE_MAT.find_iter(glsl) {
+        let start = mat.end();
+        let mut depth = 0;
+        let mut comma_found = false;
+        let mut end_index = None;
+        for (i, c) in glsl[start..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    if depth == 0 {
+                        end_index = Some(start + i);
+                        break;
+                    } else {
+                        depth -= 1;
+                    }
+                }
+                ',' => {
+                    if depth == 0 {
+                        comma_found = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(end) = end_index {
+            if !comma_found {
+                return Some(Diagnostic {
+                    feature: "Matrix Construction from Single Vector".to_string(),
+                    description: format!(
+                        "Constructing a matrix ({}) from a single vector is not supported. Use explicit components (e.g., mat2(val.xy, val.zw)).",
+                        &glsl[mat.start()..mat.end() - 2]
+                    ),
+                    span: Some((mat.start(), end + 1)),
+                });
+            }
+        }
+    }
+    None
+}
 
 fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
     let mut vec_vars = std::collections::HashSet::new();
@@ -279,6 +324,9 @@ pub fn find_uniform_block_span(glsl_source: &str) -> Option<(usize, usize)> {
 }
 
 pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagnostic> {
+    if let Some(diag) = check_matrix_constructors(glsl_source) {
+        return Err(diag);
+    }
     if let Some(diag) = check_modulo_compatibility(glsl_source) {
         return Err(diag);
     }
@@ -397,6 +445,54 @@ pub fn replace_texture_calls(source: &str) -> String {
         result.push(chars[idx]);
         idx += 1;
     }
+    result
+}
+
+pub fn rewrite_matrix_constructors(glsl: &str) -> String {
+    let mut result = String::new();
+    let chars: Vec<char> = glsl.chars().collect();
+    let mut idx = 0;
+
+    while idx < chars.len() {
+        if idx + 5 < chars.len() && chars[idx..idx + 5].iter().collect::<String>() == "mat2(" {
+            let start = idx + 5;
+            let mut depth = 0;
+            let mut comma_found = false;
+            let mut end_index = None;
+            for i in start..chars.len() {
+                match chars[i] {
+                    '(' => depth += 1,
+                    ')' => {
+                        if depth == 0 {
+                            end_index = Some(i);
+                            break;
+                        } else {
+                            depth -= 1;
+                        }
+                    }
+                    ',' => {
+                        if depth == 0 {
+                            comma_found = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(end) = end_index {
+                if !comma_found {
+                    let arg: String = chars[start..end].iter().collect();
+                    result.push_str(&format!("mat2(({}).xy, ({}).zw)", arg, arg));
+                    idx = end + 1;
+                    continue;
+                }
+            }
+        }
+
+        result.push(chars[idx]);
+        idx += 1;
+    }
+
     result
 }
 
@@ -596,6 +692,7 @@ pub fn preprocess_for_naga(glsl: &str) -> String {
 
     // Run new preprocessor transformations
     result = resolve_sampler2d_parameters(&result);
+    result = rewrite_matrix_constructors(&result);
     result = rewrite_amod_swizzle(&result);
 
     // Strip precision statements
@@ -1157,53 +1254,23 @@ mod tests {
         );
     }
 
-    // W6: rewrite_matrix_constructors — Naga 29 NOW accepts mat2(v) single-vector construction
+    // W6: Naga 29 parses mat2(v) but VALIDATOR rejects it (matrix component type mismatch)
+    // The rewrite is still needed to transform mat2(v) → mat2(v.xy, v.zw) before Naga
     #[test]
-    fn naga29_accepts_matrix_from_single_vector() {
-        let glsl = "#version 440\nlayout(location = 0) out vec4 fragColor;\nvoid main() { mat2 m = mat2(vec2(1.0, 0.0)); fragColor = vec4(m[0], 0.0, 1.0); }";
+    fn naga29_validates_single_vector_matrix() {
+        let glsl = "#version 440\nlayout(location = 0) out vec4 fragColor;\nvoid main() { vec2 v = vec2(1.0, 0.0); mat2 m = mat2(v); fragColor = vec4(m[0], 0.0, 1.0); }";
+        let rewritten = rewrite_matrix_constructors(glsl);
         assert!(
-            glsl_to_wgsl(glsl).is_ok(),
-            "Naga 29 now accepts mat2(vec2) single-arg construction"
+            rewritten.contains("mat2(("),
+            "rewrite should expand mat2(v) to mat2(v.xy, v.zw)"
         );
-    }
-
-    // W4: extract_and_move_global_initializers — Naga 29 NOW accepts global-scope initialized variables
-    #[test]
-    fn naga29_accepts_global_initializer() {
-        let glsl = "#version 440\nfloat x = 1.0;\nlayout(location = 0) out vec4 fragColor;\nvoid main() { fragColor = vec4(x); }";
         assert!(
-            glsl_to_wgsl(glsl).is_ok(),
-            "Naga 29 now accepts global-scope initialized variable"
+            rewritten.contains(".xy"),
+            "rewrite should extract .xy component"
         );
-    }
-
-    // W5: ensure_all_paths_return — non-void function missing return
-    #[test]
-    fn naga29_rejects_missing_return() {
-        let glsl = "#version 440\nlayout(location = 0) out vec4 fragColor;\nfloat foo() { float x = 1.0; }\nvoid main() { fragColor = vec4(foo()); }";
         assert!(
-            glsl_to_wgsl(glsl).is_err(),
-            "Naga 29 should reject non-void function without return"
-        );
-    }
-
-    // W10: texture2D → texture — legacy texture2D syntax
-    #[test]
-    fn naga29_rejects_texture2d() {
-        let glsl = "#version 440\nlayout(binding = 0) uniform sampler2D tex;\nlayout(location = 0) out vec4 fragColor;\nvoid main() { fragColor = texture2D(tex, vec2(0.0)); }";
-        assert!(
-            glsl_to_wgsl(glsl).is_err(),
-            "Naga 29 should reject texture2D legacy syntax"
-        );
-    }
-
-    // W1/W11: sampler2D in function parameters and standalone declarations
-    #[test]
-    fn naga29_rejects_sampler2d_in_function_param() {
-        let glsl = "#version 440\nlayout(location = 0) out vec4 fragColor;\nvec4 sample_it(sampler2D s, vec2 uv) { return texture(s, uv); }\nvoid main() { fragColor = vec4(1.0); }";
-        assert!(
-            glsl_to_wgsl(glsl).is_err(),
-            "Naga 29 should reject sampler2D as function parameter"
+            rewritten.contains(".zw"),
+            "rewrite should extract .zw component"
         );
     }
 

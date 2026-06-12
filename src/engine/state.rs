@@ -107,7 +107,7 @@ impl EngineState {
             app_state: AppState::Loading,
             current_file: None,
             current_preset: 0,
-            total_presets: 3, // 3 visual presets
+            total_presets: 0,
             elapsed: Duration::ZERO,
             last_frame_time: Instant::now(),
             track_duration: None,

@@ -1,3 +1,4 @@
+pub mod audio_analysis;
 pub mod app;
 pub mod frame;
 pub mod state;

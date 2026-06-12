@@ -179,10 +179,10 @@ impl VisualizerApp {
 
     pub fn process_audio_frame(&mut self, dt: f32) -> Option<AudioFeatures> {
         let sample_rate = self.audio.sample_rate() as f32;
-        if (sample_rate - self.current_sample_rate).abs() > 1.0 {
-            self.current_sample_rate = sample_rate;
-            self.band_config = bands::default_band_config(FFT_SIZE, sample_rate);
-            self.linear_centers = LinearBinCenters::new(sample_rate, sample_rate / 4.0);
+        if (sample_rate - self.audio_analysis.current_sample_rate).abs() > 1.0 {
+            self.audio_analysis.current_sample_rate = sample_rate;
+            self.audio_analysis.band_config = bands::default_band_config(FFT_SIZE, sample_rate);
+            self.audio_analysis.linear_centers = LinearBinCenters::new(sample_rate, sample_rate / 4.0);
         }
 
         // Drain the FFT ring buffer if the decode thread requested a clear (EOF/error)
@@ -273,25 +273,25 @@ impl VisualizerApp {
             )
         };
 
-        let left_spectrum_ref = self.fft_processor.process(&left_samples);
-        let copy_len_l = left_spectrum_ref.len().min(self.left_spectrum.len());
-        self.left_spectrum[..copy_len_l].copy_from_slice(&left_spectrum_ref[..copy_len_l]);
+        let left_spectrum_ref = self.audio_analysis.fft_processor.process(&left_samples);
+        let copy_len_l = left_spectrum_ref.len().min(self.audio_analysis.left_spectrum.len());
+        self.audio_analysis.left_spectrum[..copy_len_l].copy_from_slice(&left_spectrum_ref[..copy_len_l]);
 
-        let right_spectrum_ref = self.fft_processor.process(&right_samples);
-        let copy_len_r = right_spectrum_ref.len().min(self.right_spectrum.len());
-        self.right_spectrum[..copy_len_r].copy_from_slice(&right_spectrum_ref[..copy_len_r]);
+        let right_spectrum_ref = self.audio_analysis.fft_processor.process(&right_samples);
+        let copy_len_r = right_spectrum_ref.len().min(self.audio_analysis.right_spectrum.len());
+        self.audio_analysis.right_spectrum[..copy_len_r].copy_from_slice(&right_spectrum_ref[..copy_len_r]);
 
-        for i in 0..self.spectrum_copy.len() {
-            self.spectrum_copy[i] = rustfft::num_complex::Complex::new(
-                (self.left_spectrum[i].re + self.right_spectrum[i].re) * 0.5,
-                (self.left_spectrum[i].im + self.right_spectrum[i].im) * 0.5,
+        for i in 0..self.audio_analysis.spectrum_copy.len() {
+            self.audio_analysis.spectrum_copy[i] = rustfft::num_complex::Complex::new(
+                (self.audio_analysis.left_spectrum[i].re + self.audio_analysis.right_spectrum[i].re) * 0.5,
+                (self.audio_analysis.left_spectrum[i].im + self.audio_analysis.right_spectrum[i].im) * 0.5,
             );
         }
 
         let bands_energy = bands::compute_band_energy(
-            &self.spectrum_copy,
-            &self.band_config,
-            self.fft_processor.band_history_mut(),
+            &self.audio_analysis.spectrum_copy,
+            &self.audio_analysis.band_config,
+            self.audio_analysis.fft_processor.band_history_mut(),
         );
 
         let (fft_attack, fft_decay) =
@@ -324,26 +324,26 @@ impl VisualizerApp {
             1.0
         };
 
-        let bins = self.eq_centers.process(
-            &self.spectrum_copy,
+        let bins = self.audio_analysis.eq_centers.process(
+            &self.audio_analysis.spectrum_copy,
             sample_rate,
-            &mut self.prev_eq_bins,
+            &mut self.audio_analysis.prev_eq_bins,
             0.35,
             0.35,
-            &mut self.eq_rolling_max,
+            &mut self.audio_analysis.eq_rolling_max,
             0.99,
             self.cli.gain,
             false,
             1.0,
         );
 
-        let left_linear_bins = self.linear_centers.process(
-            &self.left_spectrum,
+        let left_linear_bins = self.audio_analysis.linear_centers.process(
+            &self.audio_analysis.left_spectrum,
             sample_rate,
-            &mut self.prev_linear_bins_l,
+            &mut self.audio_analysis.prev_linear_bins_l,
             0.35,
             0.35,
-            &mut self.linear_rolling_max_l,
+            &mut self.audio_analysis.linear_rolling_max_l,
             0.99,
             self.cli.gain,
             true,
@@ -351,13 +351,13 @@ impl VisualizerApp {
             false,
             true,
         );
-        let right_linear_bins = self.linear_centers.process(
-            &self.right_spectrum,
+        let right_linear_bins = self.audio_analysis.linear_centers.process(
+            &self.audio_analysis.right_spectrum,
             sample_rate,
-            &mut self.prev_linear_bins_r,
+            &mut self.audio_analysis.prev_linear_bins_r,
             0.35,
             0.35,
-            &mut self.linear_rolling_max_r,
+            &mut self.audio_analysis.linear_rolling_max_r,
             0.99,
             self.cli.gain,
             true,
@@ -366,13 +366,13 @@ impl VisualizerApp {
             true,
         );
 
-        let left_milkdrop_bins = self.linear_centers.process(
-            &self.left_spectrum,
+        let left_milkdrop_bins = self.audio_analysis.linear_centers.process(
+            &self.audio_analysis.left_spectrum,
             sample_rate,
-            &mut self.prev_milkdrop_bins_l,
+            &mut self.audio_analysis.prev_milkdrop_bins_l,
             attack_coeff,
             decay_coeff,
-            &mut self.milkdrop_rolling_max_l,
+            &mut self.audio_analysis.milkdrop_rolling_max_l,
             0.99,
             self.cli.gain * 3.2,
             false,
@@ -380,13 +380,13 @@ impl VisualizerApp {
             true,
             false,
         );
-        let right_milkdrop_bins = self.linear_centers.process(
-            &self.right_spectrum,
+        let right_milkdrop_bins = self.audio_analysis.linear_centers.process(
+            &self.audio_analysis.right_spectrum,
             sample_rate,
-            &mut self.prev_milkdrop_bins_r,
+            &mut self.audio_analysis.prev_milkdrop_bins_r,
             attack_coeff,
             decay_coeff,
-            &mut self.milkdrop_rolling_max_r,
+            &mut self.audio_analysis.milkdrop_rolling_max_r,
             0.99,
             self.cli.gain * 3.2,
             false,
@@ -395,7 +395,7 @@ impl VisualizerApp {
             false,
         );
 
-        self.milkdrop_frame_count += 1;
+        self.audio_analysis.milkdrop_frame_count += 1;
 
         let mut mono_milkdrop_bins = [0.0f32; 512];
         for i in 0..512 {
@@ -406,74 +406,74 @@ impl VisualizerApp {
         let imm_mid: f32 = mono_milkdrop_bins[85..170].iter().sum();
         let imm_treble: f32 = mono_milkdrop_bins[170..256].iter().sum();
 
-        let rate_bass = (if imm_bass > self.milkdrop_bass_avg {
+        let rate_bass = (if imm_bass > self.audio_analysis.milkdrop_bass_avg {
             0.2f32
         } else {
             0.5f32
         })
         .powf(30.0 * dt);
-        let rate_mid = (if imm_mid > self.milkdrop_mid_avg {
+        let rate_mid = (if imm_mid > self.audio_analysis.milkdrop_mid_avg {
             0.2f32
         } else {
             0.5f32
         })
         .powf(30.0 * dt);
-        let rate_treble = (if imm_treble > self.milkdrop_treble_avg {
+        let rate_treble = (if imm_treble > self.audio_analysis.milkdrop_treble_avg {
             0.2f32
         } else {
             0.5f32
         })
         .powf(30.0 * dt);
 
-        let rate_long = (if self.milkdrop_frame_count < 50 {
+        let rate_long = (if self.audio_analysis.milkdrop_frame_count < 50 {
             0.9f32
         } else {
             0.992f32
         })
         .powf(30.0 * dt);
 
-        self.milkdrop_bass_avg = self.milkdrop_bass_avg * rate_bass + imm_bass * (1.0 - rate_bass);
-        self.milkdrop_mid_avg = self.milkdrop_mid_avg * rate_mid + imm_mid * (1.0 - rate_mid);
-        self.milkdrop_treble_avg =
-            self.milkdrop_treble_avg * rate_treble + imm_treble * (1.0 - rate_treble);
+        self.audio_analysis.milkdrop_bass_avg = self.audio_analysis.milkdrop_bass_avg * rate_bass + imm_bass * (1.0 - rate_bass);
+        self.audio_analysis.milkdrop_mid_avg = self.audio_analysis.milkdrop_mid_avg * rate_mid + imm_mid * (1.0 - rate_mid);
+        self.audio_analysis.milkdrop_treble_avg =
+            self.audio_analysis.milkdrop_treble_avg * rate_treble + imm_treble * (1.0 - rate_treble);
 
-        self.milkdrop_bass_long_avg =
-            self.milkdrop_bass_long_avg * rate_long + imm_bass * (1.0 - rate_long);
-        self.milkdrop_mid_long_avg =
-            self.milkdrop_mid_long_avg * rate_long + imm_mid * (1.0 - rate_long);
-        self.milkdrop_treble_long_avg =
-            self.milkdrop_treble_long_avg * rate_long + imm_treble * (1.0 - rate_long);
+        self.audio_analysis.milkdrop_bass_long_avg =
+            self.audio_analysis.milkdrop_bass_long_avg * rate_long + imm_bass * (1.0 - rate_long);
+        self.audio_analysis.milkdrop_mid_long_avg =
+            self.audio_analysis.milkdrop_mid_long_avg * rate_long + imm_mid * (1.0 - rate_long);
+        self.audio_analysis.milkdrop_treble_long_avg =
+            self.audio_analysis.milkdrop_treble_long_avg * rate_long + imm_treble * (1.0 - rate_long);
 
-        let bass_rel = if self.milkdrop_bass_long_avg.abs() < 0.001 {
+        let bass_rel = if self.audio_analysis.milkdrop_bass_long_avg.abs() < 0.001 {
             1.0f32
         } else {
-            imm_bass / self.milkdrop_bass_long_avg
+            imm_bass / self.audio_analysis.milkdrop_bass_long_avg
         };
-        let mid_rel = if self.milkdrop_mid_long_avg.abs() < 0.001 {
+        let mid_rel = if self.audio_analysis.milkdrop_mid_long_avg.abs() < 0.001 {
             1.0f32
         } else {
-            imm_mid / self.milkdrop_mid_long_avg
+            imm_mid / self.audio_analysis.milkdrop_mid_long_avg
         };
-        let treble_rel = if self.milkdrop_treble_long_avg.abs() < 0.001 {
+        let treble_rel = if self.audio_analysis.milkdrop_treble_long_avg.abs() < 0.001 {
             1.0f32
         } else {
-            imm_treble / self.milkdrop_treble_long_avg
+            imm_treble / self.audio_analysis.milkdrop_treble_long_avg
         };
 
-        let bass_att = if self.milkdrop_bass_long_avg.abs() < 0.001 {
+        let bass_att = if self.audio_analysis.milkdrop_bass_long_avg.abs() < 0.001 {
             1.0f32
         } else {
-            self.milkdrop_bass_avg / self.milkdrop_bass_long_avg
+            self.audio_analysis.milkdrop_bass_avg / self.audio_analysis.milkdrop_bass_long_avg
         };
-        let mid_att = if self.milkdrop_mid_long_avg.abs() < 0.001 {
+        let mid_att = if self.audio_analysis.milkdrop_mid_long_avg.abs() < 0.001 {
             1.0f32
         } else {
-            self.milkdrop_mid_avg / self.milkdrop_mid_long_avg
+            self.audio_analysis.milkdrop_mid_avg / self.audio_analysis.milkdrop_mid_long_avg
         };
-        let treble_att = if self.milkdrop_treble_long_avg.abs() < 0.001 {
+        let treble_att = if self.audio_analysis.milkdrop_treble_long_avg.abs() < 0.001 {
             1.0f32
         } else {
-            self.milkdrop_treble_avg / self.milkdrop_treble_long_avg
+            self.audio_analysis.milkdrop_treble_avg / self.audio_analysis.milkdrop_treble_long_avg
         };
 
         let total_energy_rel = bass_rel + mid_rel + treble_rel;
@@ -511,7 +511,7 @@ impl VisualizerApp {
             false
         };
 
-        self.is_milkdrop = is_milkdrop;
+        self.audio_analysis.is_milkdrop = is_milkdrop;
 
         let mut features = AudioFeatures::from_band_energy(&bands_energy);
         features.set_bins(bins);
@@ -536,7 +536,7 @@ impl VisualizerApp {
             );
         }
 
-        let is_beat = self.beat_detector.detect(&features);
+        let is_beat = self.audio_analysis.beat_detector.detect(&features);
         features.set_beat(is_beat);
 
         if is_beat {
@@ -548,7 +548,7 @@ impl VisualizerApp {
 
     pub fn render_frame(&mut self, features: &AudioFeatures, dt: f32) {
         let elapsed_secs = self.state.elapsed.as_secs_f32();
-        if let Err(e) = self.gpu_renderer.render_frame(features, elapsed_secs, dt, self.is_milkdrop) {
+        if let Err(e) = self.gpu_renderer.render_frame(features, elapsed_secs, dt, self.audio_analysis.is_milkdrop) {
             tracing::error!("GPU render error: {:?}", e);
         }
     }

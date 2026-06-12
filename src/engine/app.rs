@@ -9,10 +9,7 @@ use crate::controls::input::{KeyEvent, KeyboardInput};
 use crate::audio::AudioEngine;
 use crate::engine::frame::{FrameContext, process_frame};
 use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
-use crate::fft::bands;
-use crate::fft::eq_bins::{EqBinCenters, FFT_SIZE, LinearBinCenters, NUM_EQ_BINS};
-use crate::fft::features::BeatDetector;
-use crate::fft::processor::FFTProcessor;
+use crate::engine::audio_analysis::AudioAnalysisState;
 use crate::renderer::{GpuRenderer, RenderConfig, TransitionSpeed};
 use crate::shaders::HotReloadHandler;
 use crate::shaders::ShaderFormat;
@@ -47,39 +44,13 @@ pub struct VisualizerApp {
     _guard: TerminalGuard,
     pub(crate) audio: AudioEngine,
     pub(crate) state: EngineState,
-    pub(crate) fft_processor: FFTProcessor,
-    pub(crate) spectrum_copy: Vec<rustfft::num_complex::Complex<f32>>,
-    pub(crate) left_spectrum: Vec<rustfft::num_complex::Complex<f32>>,
-    pub(crate) right_spectrum: Vec<rustfft::num_complex::Complex<f32>>,
-    pub(crate) current_sample_rate: f32,
-    pub(crate) band_config: crate::fft::bands::BandConfig,
-    pub(crate) beat_detector: BeatDetector,
-    pub(crate) eq_centers: EqBinCenters,
-    pub(crate) linear_centers: LinearBinCenters,
-    pub(crate) prev_eq_bins: [f32; NUM_EQ_BINS],
-    pub(crate) eq_rolling_max: f32,
-    pub(crate) prev_linear_bins_l: [f32; NUM_EQ_BINS],
-    pub(crate) prev_linear_bins_r: [f32; NUM_EQ_BINS],
-    pub(crate) linear_rolling_max_l: f32,
-    pub(crate) linear_rolling_max_r: f32,
-    pub(crate) prev_milkdrop_bins_l: [f32; NUM_EQ_BINS],
-    pub(crate) prev_milkdrop_bins_r: [f32; NUM_EQ_BINS],
-    pub(crate) milkdrop_rolling_max_l: f32,
-    pub(crate) milkdrop_rolling_max_r: f32,
-    pub(crate) milkdrop_bass_avg: f32,
-    pub(crate) milkdrop_mid_avg: f32,
-    pub(crate) milkdrop_treble_avg: f32,
-    pub(crate) milkdrop_bass_long_avg: f32,
-    pub(crate) milkdrop_mid_long_avg: f32,
-    pub(crate) milkdrop_treble_long_avg: f32,
-    pub(crate) milkdrop_frame_count: usize,
+    pub(crate) audio_analysis: AudioAnalysisState,
     pub(crate) render_config: Arc<Mutex<RenderConfig>>,
     pub(crate) gpu_renderer: GpuRenderer,
     pub(crate) transport: Transport,
     pub(crate) pixel_buffer: Vec<u8>,
     pub(crate) shared_state: Arc<Mutex<EngineState>>,
     _watcher: Option<notify::RecommendedWatcher>,
-    pub(crate) is_milkdrop: bool,
 }
 
 impl VisualizerApp {
@@ -176,18 +147,8 @@ impl VisualizerApp {
             }
         }
 
-        // Initialize FFT processing components
-        let fft_processor = FFTProcessor::new(FFT_SIZE);
-        let spectrum_copy = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
-        let left_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
-        let right_spectrum = vec![rustfft::num_complex::Complex::default(); FFT_SIZE / 2 + 1];
-        let current_sample_rate = audio.sample_rate() as f32;
-        let band_config = bands::default_band_config(FFT_SIZE, current_sample_rate);
-        let beat_detector = BeatDetector::new(0.3, 120);
-
-        // EQ bin centers
-        let eq_centers = EqBinCenters::new();
-        let linear_centers = LinearBinCenters::new(current_sample_rate, current_sample_rate / 4.0);
+        // Initialize audio analysis state
+        let audio_analysis = AudioAnalysisState::new(audio.sample_rate() as f32);
 
         // Auto-detect terminal size at startup
         let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((120, 40));
@@ -400,39 +361,13 @@ impl VisualizerApp {
             _guard: guard,
             audio,
             state,
-            fft_processor,
-            spectrum_copy,
-            left_spectrum,
-            right_spectrum,
-            current_sample_rate,
-            band_config,
-            beat_detector,
-            eq_centers,
-            linear_centers,
-            prev_eq_bins: [0.0; NUM_EQ_BINS],
-            eq_rolling_max: 0.0,
-            prev_linear_bins_l: [0.0; NUM_EQ_BINS],
-            prev_linear_bins_r: [0.0; NUM_EQ_BINS],
-            linear_rolling_max_l: 0.0,
-            linear_rolling_max_r: 0.0,
-            prev_milkdrop_bins_l: [0.0; NUM_EQ_BINS],
-            prev_milkdrop_bins_r: [0.0; NUM_EQ_BINS],
-            milkdrop_rolling_max_l: 0.0,
-            milkdrop_rolling_max_r: 0.0,
-            milkdrop_bass_avg: 1.0,
-            milkdrop_mid_avg: 1.0,
-            milkdrop_treble_avg: 1.0,
-            milkdrop_bass_long_avg: 1.0,
-            milkdrop_mid_long_avg: 1.0,
-            milkdrop_treble_long_avg: 1.0,
-            milkdrop_frame_count: 0,
+            audio_analysis,
             render_config,
             gpu_renderer,
             transport,
             pixel_buffer,
             shared_state,
             _watcher: watcher,
-            is_milkdrop: false,
         })
     }
 

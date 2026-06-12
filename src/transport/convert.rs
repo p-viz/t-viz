@@ -83,27 +83,29 @@ pub fn pixels_to_grid(
                 }
             }
 
-            let (r, g, b, intensity) = if active_count > 0 {
-                let r_act = (r_active_sum / active_count) as f32;
-                let g_act = (g_active_sum / active_count) as f32;
-                let b_act = (b_active_sum / active_count) as f32;
-                let act_intensity = r_act.max(g_act).max(b_act);
-                let luminance = 0.299 * r_act + 0.587 * g_act + 0.114 * b_act;
+            let (r, g, b, intensity) =
+                if let Some(divisor) = std::num::NonZeroU32::new(active_count) {
+                    let div = divisor.get();
+                    let r_act = (r_active_sum / div) as f32;
+                    let g_act = (g_active_sum / div) as f32;
+                    let b_act = (b_active_sum / div) as f32;
+                    let act_intensity = r_act.max(g_act).max(b_act);
+                    let luminance = 0.299 * r_act + 0.587 * g_act + 0.114 * b_act;
 
-                let coverage = (active_count as f32 / reference_pixels).min(1.0);
-                // Use luminance for character density to restore perceptual gradation.
-                // Apply a floor so dim-luminance colors (e.g. pure blue) remain visible.
-                let effective = if act_intensity > 20.0 && luminance < 96.0_f32 {
-                    96.0_f32
+                    let coverage = (active_count as f32 / reference_pixels).min(1.0);
+                    // Use luminance for character density to restore perceptual gradation.
+                    // Apply a floor so dim-luminance colors (e.g. pure blue) remain visible.
+                    let effective = if act_intensity > 20.0 && luminance < 96.0_f32 {
+                        96.0_f32
+                    } else {
+                        luminance
+                    };
+                    let intensity = (effective * coverage) as u8;
+
+                    (r_act as u8, g_act as u8, b_act as u8, intensity)
                 } else {
-                    luminance
+                    (0, 0, 0, 0)
                 };
-                let intensity = (effective * coverage) as u8;
-
-                (r_act as u8, g_act as u8, b_act as u8, intensity)
-            } else {
-                (0, 0, 0, 0)
-            };
 
             let character = glyph_renderer.char_for_luminance(intensity);
 

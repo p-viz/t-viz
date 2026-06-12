@@ -153,10 +153,8 @@ fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
                         depth -= 1;
                     }
                 }
-                ',' => {
-                    if depth == 0 {
-                        comma_found = true;
-                    }
+                ',' if depth == 0 => {
+                    comma_found = true;
                 }
                 _ => {}
             }
@@ -468,10 +466,8 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
                             depth -= 1;
                         }
                     }
-                    ',' => {
-                        if depth == 0 {
-                            comma_found = true;
-                        }
+                    ',' if depth == 0 => {
+                        comma_found = true;
                     }
                     _ => {}
                 }

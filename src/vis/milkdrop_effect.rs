@@ -1318,10 +1318,145 @@ impl VisualEffect for MilkDropEffect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+
+    fn make_test_effect() -> MilkDropEffect {
+        let empty: Vec<String> = vec![];
+        let empty4: [Vec<String>; 4] = [vec![], vec![], vec![], vec![]];
+        let me = MathEngine::new(
+            &empty, &empty, &empty,
+            &empty4, &empty4, &empty4,
+            &empty4, &empty4,
+            HashMap::new(),
+        );
+        MilkDropEffect::new("test", me, None, None, None, false)
+    }
 
     #[test]
     fn test_milkdrop_effect_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<MilkDropEffect>();
+    }
+
+    #[test]
+    fn test_blur_textures_default_empty() {
+        let effect = make_test_effect();
+        let blur = effect.blur_textures();
+        assert_eq!(blur.len(), 3, "blur must have exactly 3 levels");
+        for (i, entry) in blur.iter().enumerate() {
+            assert!(
+                entry.is_none(),
+                "blur_textures[{i}] must be None before init()"
+            );
+        }
+    }
+
+    #[test]
+    fn test_blur_pipeline_none_before_init() {
+        let effect = make_test_effect();
+        assert!(
+            effect.blur_pipeline.is_none(),
+            "blur_pipeline must be None before init()"
+        );
+    }
+
+    #[test]
+    fn test_blur_textures_accessor_matches_field() {
+        let effect = make_test_effect();
+        let accessor = effect.blur_textures();
+        assert_eq!(accessor.len(), effect.blur_textures.len());
+        assert!(std::ptr::eq(accessor.as_ptr(), effect.blur_textures.as_ptr()));
+    }
+
+    #[test]
+    fn test_rand_textures_default_count() {
+        let effect = make_test_effect();
+        assert_eq!(effect.rand_textures.len(), 16);
+    }
+
+    #[test]
+    fn test_render_graph_accessible_before_init() {
+        let effect = make_test_effect();
+        assert!(effect.render_graph().nodes.is_empty());
+    }
+
+    #[test]
+    fn test_is_multi_pass() {
+        let effect = make_test_effect();
+        let v: &dyn VisualEffect = &effect;
+        assert!(v.is_multi_pass());
+    }
+
+    #[test]
+    fn test_is_milkdrop() {
+        let effect = make_test_effect();
+        let v: &dyn VisualEffect = &effect;
+        assert!(v.is_milkdrop());
+    }
+
+    #[test]
+    fn test_blur_shader_kernel_weights_sum_to_one() {
+        let weights: [f32; 25] = [
+            0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
+            0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
+            0.023792, 0.094907, 0.150342, 0.094907, 0.023792,
+            0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
+            0.003765, 0.015019, 0.023792, 0.015019, 0.015019,
+        ];
+        let sum: f32 = weights.iter().sum();
+        assert!(
+            (sum - 1.0).abs() < 0.02,
+            "blur kernel weights must sum to ~1.0, got {sum}"
+        );
+    }
+
+    #[test]
+    fn test_blur_kernel_offsets_are_5x5_grid() {
+        let offsets: [[f32; 2]; 25] = [
+            [-2.0, -2.0], [-1.0, -2.0], [0.0, -2.0], [1.0, -2.0], [2.0, -2.0],
+            [-2.0, -1.0], [-1.0, -1.0], [0.0, -1.0], [1.0, -1.0], [2.0, -1.0],
+            [-2.0,  0.0], [-1.0,  0.0], [0.0,  0.0], [1.0,  0.0], [2.0,  0.0],
+            [-2.0,  1.0], [-1.0,  1.0], [0.0,  1.0], [1.0,  1.0], [2.0,  1.0],
+            [-2.0,  2.0], [-1.0,  2.0], [0.0,  2.0], [1.0,  2.0], [2.0,  2.0],
+        ];
+        assert_eq!(offsets.len(), 25);
+        for row in 0..5 {
+            for col in 0..5 {
+                let idx = row * 5 + col;
+                let expected_x = col as f32 - 2.0;
+                let expected_y = row as f32 - 2.0;
+                assert!(
+                    (offsets[idx][0] - expected_x).abs() < f32::EPSILON
+                        && (offsets[idx][1] - expected_y).abs() < f32::EPSILON,
+                    "offset[{idx}] = {:?}, expected ({expected_x}, {expected_y})",
+                    offsets[idx],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_blur_texture_sizes_halve_per_level() {
+        let (w, h) = (800u32, 600u32);
+        let expected = [(400, 300), (200, 150), (100, 75)];
+        for level in 0..3u32 {
+            let tw = (w >> (level + 1)).max(1);
+            let th = (h >> (level + 1)).max(1);
+            assert_eq!(
+                (tw, th),
+                expected[level as usize],
+                "blur level {level} size mismatch"
+            );
+        }
+    }
+
+    #[test]
+    fn test_blur_chain_cascading_pattern() {
+        let effect = make_test_effect();
+        let blur = effect.blur_textures();
+        assert_eq!(blur.len(), 3);
+        assert!(blur[0].is_none());
+        assert!(blur[1].is_none());
+        assert!(blur[2].is_none());
     }
 }

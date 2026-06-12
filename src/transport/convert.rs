@@ -174,4 +174,63 @@ mod tests {
         assert_ne!(cells[0].character, cells[1].character); // red != green
         assert!(cells[1].character as u32 > cells[0].character as u32); // green > red/blue
     }
+
+    #[test]
+    fn test_pixels_to_grid_empty_buffer() {
+        let caps = Capabilities {
+            supports_true_color: true,
+            supports_unicode: true,
+            supports_braille: false,
+            terminal_kind: crate::transport::capabilities::TerminalKind::Unknown,
+        };
+        let glyph_renderer = GlyphRenderer::new(&caps);
+        let mut grid = CharGrid::new(10, 10);
+        pixels_to_grid(&[], 0, 0, &mut grid, &caps, &glyph_renderer);
+        for cell in grid.cells() {
+            assert_eq!(cell.character, ' ');
+        }
+    }
+
+    #[test]
+    fn test_pixels_to_grid_single_pixel() {
+        let caps = Capabilities {
+            supports_true_color: true,
+            supports_unicode: false,
+            supports_braille: false,
+            terminal_kind: crate::transport::capabilities::TerminalKind::Xterm,
+        };
+        let glyph_renderer = GlyphRenderer::new(&caps);
+        let mut grid = CharGrid::new(1, 1);
+        let pixels = vec![255u8, 255, 255, 255];
+        pixels_to_grid(&pixels, 1, 1, &mut grid, &caps, &glyph_renderer);
+        let cell = grid.get_mut(0, 0).unwrap();
+        assert_ne!(cell.character, ' ');
+        assert_eq!(cell.fg, Color::Rgb { r: 255, g: 255, b: 255 });
+    }
+
+    #[test]
+    fn test_quantize_color_true_color_passthrough() {
+        let caps = Capabilities {
+            supports_true_color: true,
+            supports_unicode: true,
+            supports_braille: false,
+            terminal_kind: crate::transport::capabilities::TerminalKind::Unknown,
+        };
+        assert_eq!(quantize_color(128, 64, 32, &caps), Color::Rgb { r: 128, g: 64, b: 32 });
+    }
+
+    #[test]
+    fn test_quantize_color_256_fallback() {
+        let caps = Capabilities {
+            supports_true_color: false,
+            supports_unicode: true,
+            supports_braille: false,
+            terminal_kind: crate::transport::capabilities::TerminalKind::Xterm,
+        };
+        let color = quantize_color(200, 200, 200, &caps);
+        match color {
+            Color::AnsiValue(_) => {}
+            _ => panic!("expected AnsiValue for 256-color fallback"),
+        }
+    }
 }

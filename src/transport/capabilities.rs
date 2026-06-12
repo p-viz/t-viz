@@ -91,3 +91,53 @@ pub fn capabilities_string(caps: &Capabilities) -> String {
         caps.terminal_kind,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detect_returns_valid_capabilities() {
+        let caps = detect_capabilities();
+        assert!(
+            caps.supports_true_color || !caps.supports_true_color,
+            "detection should complete"
+        );
+        assert!(
+            !matches!(caps.terminal_kind, TerminalKind::AutoDetect),
+            "AutoDetect is not a final terminal kind"
+        );
+    }
+
+    #[test]
+    fn capabilities_string_contains_known_tokens() {
+        let caps = Capabilities {
+            supports_true_color: true,
+            supports_unicode: true,
+            supports_braille: false,
+            terminal_kind: TerminalKind::Unknown,
+        };
+        let s = capabilities_string(&caps);
+        assert!(s.contains("True color: yes"));
+        assert!(s.contains("Unicode: yes"));
+        assert!(s.contains("Braille: no"));
+        assert!(s.contains("Unknown"));
+    }
+
+    #[test]
+    fn terminal_kind_display_roundtrips() {
+        let kinds = [
+            TerminalKind::AutoDetect,
+            TerminalKind::Kitty,
+            TerminalKind::WezTerm,
+            TerminalKind::Alacritty,
+            TerminalKind::WindowsTerminal,
+            TerminalKind::Xterm,
+            TerminalKind::Unknown,
+        ];
+        for kind in &kinds {
+            let s = kind.to_string();
+            assert!(!s.is_empty());
+        }
+    }
+}

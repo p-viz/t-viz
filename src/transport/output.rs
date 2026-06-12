@@ -76,3 +76,29 @@ pub fn write_grid(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_render_first_call_always_renders() {
+        let mut last = Instant::now() - Duration::from_secs(1);
+        assert!(should_render(&mut last, Duration::from_millis(16)));
+    }
+
+    #[test]
+    fn should_render_skips_too_soon() {
+        let mut last = Instant::now() - Duration::from_secs(1);
+        assert!(should_render(&mut last, Duration::from_millis(1000)));
+        assert!(!should_render(&mut last, Duration::from_millis(1000)));
+    }
+
+    #[test]
+    fn should_render_zero_interval_always_renders() {
+        let mut last = Instant::now() - Duration::from_secs(1);
+        assert!(should_render(&mut last, Duration::ZERO));
+        assert!(should_render(&mut last, Duration::ZERO));
+        assert!(should_render(&mut last, Duration::ZERO));
+    }
+}

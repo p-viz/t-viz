@@ -60,8 +60,8 @@ your row in the "Status" column when done.
 
 | Plan | Title | Category | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
-| 025  | Add tests for transport/{capabilities,grid,output}.rs | tests | M | — | TODO |
-| 026  | Add tests for milkdrop_effect.rs blur pass construction | tests | M | 024 | TODO |
+| 025  | Add tests for transport/{capabilities,grid,output}.rs | tests | M | — | DONE |
+| 026  | Add tests for milkdrop_effect.rs blur pass construction | tests | M | 024 | DONE |
 
 Status values: `TODO` | `IN PROGRESS` | `DONE` | `BLOCKED` (with one-line reason) | `REJECTED` (with one-line rationale)
 

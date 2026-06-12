@@ -30,7 +30,7 @@ your row in the "Status" column when done.
 |------|-------|----------|--------|------------|--------|
 | 013  | Cache `is_milkdrop` to eliminate duplicate Mutex lock per frame | perf | S | — | DONE |
 | 014  | Sanitize newlines in shader-errors.log to prevent log injection | security | S | 007 | DONE |
-| 015  | Add unit tests for `BeatDetector::detect` | tests | S | — | TODO |
+| 015  | Add unit tests for `BeatDetector::detect` | tests | S | — | DONE |
 | 016  | Document the 4 MB stack workaround in main.rs and AGENTS.md | dx | XS | — | TODO |
 
 ### Batch 3 — Medium effort (planned)

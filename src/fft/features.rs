@@ -319,3 +319,60 @@ impl BeatDetector {
         self.threshold
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_features(energy: f32) -> AudioFeatures {
+        let mut f = AudioFeatures::default();
+        f.total_energy = energy;
+        f.bass = energy * 0.5;
+        f.mid = energy * 0.3;
+        f.treble = energy * 0.2;
+        f
+    }
+
+    #[test]
+    fn test_beat_detector_no_beat_on_first_frame() {
+        let mut detector = BeatDetector::new(0.3, 120);
+        let features = make_features(100.0);
+        assert!(!detector.detect(&features));
+    }
+
+    #[test]
+    fn test_beat_detector_detects_energy_spike() {
+        let mut detector = BeatDetector::new(0.3, 120);
+        for _ in 0..20 {
+            detector.detect(&make_features(10.0));
+        }
+        assert!(detector.detect(&make_features(100.0)));
+    }
+
+    #[test]
+    fn test_beat_detector_respects_min_interval() {
+        let mut detector = BeatDetector::new(0.3, 120);
+        for _ in 0..20 {
+            detector.detect(&make_features(10.0));
+        }
+        assert!(detector.detect(&make_features(100.0)));
+        // Immediate second spike should NOT trigger (within 15-frame min interval)
+        assert!(!detector.detect(&make_features(100.0)));
+    }
+
+    #[test]
+    fn test_beat_detector_no_beat_on_sustained_energy() {
+        let mut detector = BeatDetector::new(0.3, 120);
+        for _ in 0..20 {
+            detector.detect(&make_features(10.0));
+        }
+        let mut beat_count = 0;
+        for _ in 0..30 {
+            if detector.detect(&make_features(50.0)) {
+                beat_count += 1;
+            }
+        }
+        // Sustained energy should produce very few beats (threshold adapts)
+        assert!(beat_count <= 2, "expected ≤2 beats on sustained energy, got {}", beat_count);
+    }
+}

@@ -292,7 +292,7 @@ impl EffectRegistry {
                         }
                     } else if let Err(e) = effect_res {
                         tracing::debug!("Prefetch compilation failed for '{}': {}", name, e);
-                        let _ = crate::shaders::write_error_entry(&name, &e);
+                        crate::shaders::log_shader_error(&name, &e);
                         if let Some(ref state_arc) = state {
                             if let Ok(mut s) = state_arc.lock() {
                                 s.last_hot_reload_error = Some(e.clone());

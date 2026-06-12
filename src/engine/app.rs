@@ -14,7 +14,7 @@ use crate::fft::eq_bins::{EqBinCenters, LinearBinCenters, FFT_SIZE, NUM_EQ_BINS}
 use crate::fft::features::BeatDetector;
 use crate::fft::processor::FFTProcessor;
 use crate::renderer::{GpuRenderer, RenderConfig, TransitionSpeed};
-use crate::shaders::{clear_error_log, write_error_entry};
+use crate::shaders::{clear_error_log, log_shader_error};
 use crate::shaders::loader::discover_shaders_with_check;
 use crate::shaders::HotReloadHandler;
 use crate::shaders::hot_reload::watch_shader_directory;
@@ -292,7 +292,7 @@ impl VisualizerApp {
         state.skipped_presets_count = skipped_presets.len() as u32;
         state.skipped_message_frames_remaining = 60;
         for (name, reason) in &skipped_presets {
-            let _ = write_error_entry(name, reason);
+            log_shader_error(name, reason);
         }
         if !skipped_presets.is_empty() {
             tracing::info!("{} preset(s) skipped due to incompatibility", skipped_presets.len());
@@ -315,7 +315,7 @@ impl VisualizerApp {
                 gpu_renderer.get_effects_clone(),
                 Arc::clone(&shared_state),
                 |name, reason| {
-                    let _ = write_error_entry(name, reason);
+                    log_shader_error(name, reason);
                 },
                 watch_file,
             );

@@ -401,7 +401,7 @@ impl GpuRenderer {
                 }
                 Err(e) => {
                     let name = registry.presets[crossfade.old_effect_index % registry.presets.len()].name.clone();
-                    let _ = crate::shaders::write_error_entry(&name, &e);
+                    crate::shaders::log_shader_error(&name, &e);
                     if let Some(ref state_arc) = self.engine_state {
                         if let Ok(mut s) = state_arc.lock() {
                             s.last_hot_reload_error = Some(e.clone());
@@ -480,7 +480,7 @@ impl GpuRenderer {
                 Err(e) => {
                     // New effect failed to compile!
                     let name = registry.presets[crossfade.new_effect_index % registry.presets.len()].name.clone();
-                    let _ = crate::shaders::write_error_entry(&name, &e);
+                    crate::shaders::log_shader_error(&name, &e);
                     tracing::warn!("New preset '{}' failed to compile: {}. Aborting crossfade.", name, e);
                     if let Some(ref state_arc) = self.engine_state {
                         if let Ok(mut s) = state_arc.lock() {
@@ -555,7 +555,7 @@ impl GpuRenderer {
                 Err(err) => {
                     // Write error entry to log
                     let name = registry.presets[active_idx % registry.presets.len()].name.clone();
-                    let _ = crate::shaders::write_error_entry(&name, &err);
+                    crate::shaders::log_shader_error(&name, &err);
                     tracing::warn!("Preset '{}' failed to compile: {}. Trying fallback.", name, err);
                     if let Some(ref state_arc) = self.engine_state {
                         if let Ok(mut s) = state_arc.lock() {

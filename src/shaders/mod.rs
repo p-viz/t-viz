@@ -26,7 +26,7 @@ pub use vertex_types::*;
 
 use std::path::PathBuf;
 
-pub use error_log::{clear_error_log, write_error_entry};
+pub use error_log::{clear_error_log, log_shader_error, write_error_entry};
 pub use hot_reload::{watch_shader_directory, HotReloadHandler};
 pub use loader::*;
 pub use milkdrop::{

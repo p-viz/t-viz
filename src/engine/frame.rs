@@ -437,7 +437,7 @@ impl VisualizerApp {
         features.set_beat(is_beat);
 
         if is_beat {
-            tracing::info!("Beat detected!");
+            tracing::debug!("Beat detected!");
         }
 
         Some(features)

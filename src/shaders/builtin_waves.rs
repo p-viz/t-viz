@@ -5,7 +5,7 @@ use crate::shaders::math_context::get_context_f64;
 use crate::shaders::vertex_types::{DynamicDrawCall, GeometryVertex};
 
 fn normalize_mystery(val: f64) -> f64 {
-    if val < -1.0 || val > 1.0 {
+    if !(-1.0..=1.0).contains(&val) {
         let mut v = val * 0.5 + 0.5;
         v -= v.floor();
         v = v.abs();

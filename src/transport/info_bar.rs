@@ -13,6 +13,7 @@ use crate::transport::grid::{CharCell, CharGrid};
 
 const BAR_WIDTH: usize = 10;
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_info_bar(
     grid: &mut CharGrid,
     filename: &str,
@@ -303,7 +304,7 @@ pub fn render_info_bar(
         );
     }
 
-    if is_demo && !is_loopback && demo_message_frames <= 0 {
+    if is_demo && !is_loopback && demo_message_frames == 0 {
         audio_suffix = format!(" {}  TIME-BASED", play_indicator);
     }
 

@@ -80,11 +80,11 @@ impl FFTProcessor {
 
         // Copy samples into input buffer
         let copy_len = samples.len().min(input_buffer.len());
-        for (_, (s, src)) in input_buffer
+        for (s, src) in input_buffer
             .iter_mut()
             .zip(samples.iter())
             .take(copy_len)
-            .enumerate()
+            
         {
             *s = *src;
         }
@@ -94,7 +94,7 @@ impl FFTProcessor {
         }
 
         // Apply Hann window
-        for (_, (s, w)) in input_buffer.iter_mut().zip(window.iter()).enumerate() {
+        for (s, w) in input_buffer.iter_mut().zip(window.iter()) {
             *s *= w;
         }
 

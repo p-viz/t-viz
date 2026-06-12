@@ -290,7 +290,7 @@ impl MilkDropEffect {
                     (px * px + py * py).sqrt() / (aspect_x * aspect_x + aspect_y * aspect_y).sqrt();
                 let mut ang = py.atan2(px);
                 if ang < 0.0 {
-                    ang += 6.2831853071796;
+                    ang += 6.283_185_5;
                 }
 
                 vertices.push([
@@ -920,7 +920,7 @@ impl VisualEffect for MilkDropEffect {
         }
 
         if let Some(ref vb) = self.composite_vertex_buffer {
-            let tf = time as f32;
+            let tf = time;
             let hue = [
                 (tf * 0.27 + 3.0).cos(),
                 (tf * 0.13 + 0.8).sin(),

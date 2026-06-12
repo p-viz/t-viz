@@ -456,12 +456,11 @@ impl GpuRenderer {
                     .name
                     .clone();
                     crate::shaders::log_shader_error(&name, &e);
-                    if let Some(ref state_arc) = self.engine_state {
-                        if let Ok(mut s) = state_arc.lock() {
+                    if let Some(ref state_arc) = self.engine_state
+                        && let Ok(mut s) = state_arc.lock() {
                             s.transient.last_hot_reload_error = Some(e.clone());
                             s.transient.hot_reload_error_frames_remaining = 120;
                         }
-                    }
                 }
             }
 
@@ -583,12 +582,11 @@ impl GpuRenderer {
                         name,
                         e
                     );
-                    if let Some(ref state_arc) = self.engine_state {
-                        if let Ok(mut s) = state_arc.lock() {
+                    if let Some(ref state_arc) = self.engine_state
+                        && let Ok(mut s) = state_arc.lock() {
                             s.transient.last_hot_reload_error = Some(e.clone());
                             s.transient.hot_reload_error_frames_remaining = 120;
                         }
-                    }
 
                     // Abort crossfade, revert active to old_effect_index
                     let old_idx = crossfade.old_effect_index;
@@ -638,8 +636,8 @@ impl GpuRenderer {
                         }
                     } else {
                         // If even old effect fails, trigger fallback to Equaliser Bars
-                        if let Some(eq_idx) = registry.find_by_name("Equaliser Bars") {
-                            if let Ok(eq_effect) =
+                        if let Some(eq_idx) = registry.find_by_name("Equaliser Bars")
+                            && let Ok(eq_effect) =
                                 registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
                             {
                                 target_active_idx = Some(eq_idx);
@@ -668,7 +666,6 @@ impl GpuRenderer {
                                     );
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -726,21 +723,20 @@ impl GpuRenderer {
                         name,
                         err
                     );
-                    if let Some(ref state_arc) = self.engine_state {
-                        if let Ok(mut s) = state_arc.lock() {
+                    if let Some(ref state_arc) = self.engine_state
+                        && let Ok(mut s) = state_arc.lock() {
                             s.transient.last_hot_reload_error = Some(err.clone());
                             s.transient.hot_reload_error_frames_remaining = 120;
                         }
-                    }
 
                     // Fallback logic
                     let mut fallback_success = false;
                     let mut fallback_active_idx = None;
 
                     // 1. Try last_successful_index
-                    if let Some(prev_idx) = self.last_successful_index {
-                        if prev_idx != active_idx {
-                            if let Ok(prev_effect) =
+                    if let Some(prev_idx) = self.last_successful_index
+                        && prev_idx != active_idx
+                            && let Ok(prev_effect) =
                                 registry.get_or_compile_effect(prev_idx, &self.device, &self.config)
                             {
                                 prev_effect.update(
@@ -784,13 +780,11 @@ impl GpuRenderer {
                                 fallback_active_idx = Some(prev_idx);
                                 fallback_success = true;
                             }
-                        }
-                    }
 
                     // 2. If no success, fall back to "Equaliser Bars"
-                    if !fallback_success {
-                        if let Some(eq_idx) = registry.find_by_name("Equaliser Bars") {
-                            if let Ok(eq_effect) =
+                    if !fallback_success
+                        && let Some(eq_idx) = registry.find_by_name("Equaliser Bars")
+                            && let Ok(eq_effect) =
                                 registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
                             {
                                 self.last_successful_index = Some(eq_idx);
@@ -820,8 +814,6 @@ impl GpuRenderer {
                                 fallback_active_idx = Some(eq_idx);
                                 fallback_success = true;
                             }
-                        }
-                    }
 
                     if let Some(idx) = fallback_active_idx {
                         registry.active = idx;

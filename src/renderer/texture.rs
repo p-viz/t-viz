@@ -70,7 +70,7 @@ pub struct AudioTexture {
 }
 
 pub fn f32_to_f16_bits(v: f32) -> u16 {
-    let bits = v.to_bits() as u32;
+    let bits = v.to_bits();
     let sign = (bits >> 16) & 0x8000;
     let exp = (((bits >> 23) & 0xFF) as i32) - 127 + 15;
     let mantissa = (bits >> 13) & 0x3FF;

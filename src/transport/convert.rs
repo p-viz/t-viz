@@ -20,7 +20,7 @@ pub fn quantize_color(r: u8, g: u8, b: u8, caps: &Capabilities) -> Color {
     if is_gray {
         let gray = ((r as u16 + g as u16 + b as u16) / 3) as u8;
         let gray_idx = 232 + (gray as u16 * 23 / 255) as u8;
-        return Color::AnsiValue(gray_idx.min(255));
+        return Color::AnsiValue(gray_idx);
     }
 
     let color_idx = 16 + (r_quant * 36) + (g_quant * 6) + b_quant;

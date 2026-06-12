@@ -21,6 +21,12 @@ pub struct SpectrogramEffect {
     dummy_texture: Option<wgpu::Texture>,
 }
 
+impl Default for SpectrogramEffect {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SpectrogramEffect {
     pub fn new() -> Self {
         Self {

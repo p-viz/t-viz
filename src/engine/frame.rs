@@ -50,8 +50,8 @@ pub fn process_frame(ctx: FrameContext) -> bool {
         return false;
     }
 
-    if app.state.is_visualizing() {
-        if let Some(features) = app.process_audio_frame(dt) {
+    if app.state.is_visualizing()
+        && let Some(features) = app.process_audio_frame(dt) {
             let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 app.render_frame(&features, dt);
                 app.downsample_and_output(&features, hot_reload_error);
@@ -60,7 +60,6 @@ pub fn process_frame(ctx: FrameContext) -> bool {
                 tracing::error!("Frame processing panicked: {:?}", panic_err);
             }
         }
-    }
 
     true
 }
@@ -123,8 +122,8 @@ impl VisualizerApp {
     }
 
     fn sync_effects_state(&mut self) {
-        if let Ok(mut s) = self.shared_state.lock() {
-            if s.transient.effects_dirty {
+        if let Ok(mut s) = self.shared_state.lock()
+            && s.transient.effects_dirty {
                 s.transient.effects_dirty = false;
                 self.state.preset.total_presets = self.gpu_renderer.effect_count();
                 if self.state.preset.current_preset >= self.state.preset.total_presets {
@@ -150,7 +149,6 @@ impl VisualizerApp {
                     &self.shared_state,
                 );
             }
-        }
     }
 
     pub fn decrement_hot_reload_timer(&mut self) -> Option<String> {
@@ -227,10 +225,8 @@ impl VisualizerApp {
             } else {
                 let to_copy = n.min(FFT_SIZE);
                 let start_idx = n.saturating_sub(to_copy);
-                for i in 0..to_copy {
-                    left_samples[i] = read_buf[start_idx + i];
-                    right_samples[i] = read_buf[start_idx + i];
-                }
+                left_samples[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
+                right_samples[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
             }
 
             let mut waveform = [0.0f32; 512];
@@ -249,11 +245,9 @@ impl VisualizerApp {
             } else {
                 let to_copy = n.min(512);
                 let start_idx = n.saturating_sub(to_copy);
-                for i in 0..to_copy {
-                    left_waveform[i] = read_buf[start_idx + i];
-                    right_waveform[i] = read_buf[start_idx + i];
-                    waveform[i] = read_buf[start_idx + i];
-                }
+                left_waveform[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
+                right_waveform[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
+                waveform[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
             }
 
             let (rms_l, rms_r) = if n >= 2 {

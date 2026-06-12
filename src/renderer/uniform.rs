@@ -104,7 +104,7 @@ impl ShaderUniforms {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<ShaderUniforms>() % 16 == 0);
+const _: () = assert!(std::mem::size_of::<ShaderUniforms>().is_multiple_of(16));
 
 #[cfg(test)]
 mod tests {

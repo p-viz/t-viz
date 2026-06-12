@@ -54,7 +54,7 @@ pub fn create_isf_uniform_data(params: &[IsfParam]) -> Vec<u8> {
                     .as_ref()
                     .and_then(|v| v.as_array())
                     .map(|arr| {
-                        let r = arr.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                        let r = arr.first().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                         let g = arr.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                         let b = arr.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                         let a = arr.get(3).and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
@@ -75,7 +75,7 @@ pub fn create_isf_uniform_data(params: &[IsfParam]) -> Vec<u8> {
                     .as_ref()
                     .and_then(|v| v.as_array())
                     .map(|arr| {
-                        let x = arr.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                        let x = arr.first().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                         let y = arr.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                         (x, y)
                     })

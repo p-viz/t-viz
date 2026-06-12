@@ -15,6 +15,12 @@ pub struct GlitchCutEffect {
     uniforms: ShaderUniforms,
 }
 
+impl Default for GlitchCutEffect {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GlitchCutEffect {
     pub fn new() -> Self {
         Self {

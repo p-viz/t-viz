@@ -16,15 +16,21 @@ pub struct EqBinCenters {
     pub centers: [f32; NUM_EQ_BINS],
 }
 
+impl Default for EqBinCenters {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EqBinCenters {
     /// Compute 512 logarithmically-spaced center frequencies from ~20 Hz to ~16 kHz.
     pub fn new() -> Self {
         let mut centers = [0.0f32; NUM_EQ_BINS];
         let log_min = EQ_BIN_MIN_FREQ.ln();
         let log_max = EQ_BIN_MAX_FREQ.ln();
-        for i in 0..NUM_EQ_BINS {
+        for (i, center) in centers.iter_mut().enumerate() {
             let t = i as f32 / (NUM_EQ_BINS - 1) as f32;
-            centers[i] = (log_min + t * (log_max - log_min)).exp();
+            *center = (log_min + t * (log_max - log_min)).exp();
         }
         Self { centers }
     }
@@ -45,6 +51,7 @@ impl EqBinCenters {
     /// * `rolling_max` — Global rolling maximum tracker (in-out)
     /// * `max_decay` — Per-frame decay factor for rolling max (e.g. 0.9995)
     /// * `gain` — Post-normalization gain multiplier
+    #[allow(clippy::too_many_arguments)]
     pub fn process(
         &self,
         spectrum: &[Complex<f32>],
@@ -144,14 +151,15 @@ impl LinearBinCenters {
     /// Compute 512 linearly-spaced center frequencies from 0 Hz to max_freq.
     pub fn new(_sample_rate: f32, max_freq: f32) -> Self {
         let mut centers = [0.0f32; NUM_EQ_BINS];
-        for i in 0..NUM_EQ_BINS {
+        for (i, center) in centers.iter_mut().enumerate() {
             let t = i as f32 / (NUM_EQ_BINS - 1) as f32;
-            centers[i] = t * max_freq;
+            *center = t * max_freq;
         }
         Self { centers }
     }
 
     /// Map raw FFT complex spectrum to 512 linear bins.
+    #[allow(clippy::too_many_arguments)]
     pub fn process(
         &self,
         spectrum: &[Complex<f32>],

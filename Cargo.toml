@@ -31,6 +31,4 @@ evalexpr = "8.0"
 
 [lints.clippy]
 approx_constant = "allow"
-field_reassign_with_default = "allow"
-absurd_extreme_comparisons = "allow"
 

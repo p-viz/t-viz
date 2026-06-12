@@ -179,22 +179,22 @@ pub fn tokenize(input: &str) -> Vec<Token> {
         if i < chars.len() {
             let next = chars[i];
             let first = p.chars().next().unwrap();
-            let combined = match (first, next) {
+            let combined = matches!(
+                (first, next),
                 ('+', '=')
-                | ('-', '=')
-                | ('*', '=')
-                | ('/', '=')
-                | ('%', '=')
-                | ('=', '=')
-                | ('!', '=')
-                | ('<', '=')
-                | ('>', '=')
-                | ('&', '&')
-                | ('|', '|')
-                | ('<', '<')
-                | ('>', '>') => true,
-                _ => false,
-            };
+                    | ('-', '=')
+                    | ('*', '=')
+                    | ('/', '=')
+                    | ('%', '=')
+                    | ('=', '=')
+                    | ('!', '=')
+                    | ('<', '=')
+                    | ('>', '=')
+                    | ('&', '&')
+                    | ('|', '|')
+                    | ('<', '<')
+                    | ('>', '>')
+            );
             if combined {
                 p.push(next);
                 i += 1;
@@ -226,11 +226,10 @@ pub fn tokens_to_string(tokens: &[Token]) -> String {
 
 pub fn promote_integers(tokens: &mut [Token]) {
     for t in tokens {
-        if let Token::Number(val) = t {
-            if !val.contains('.') && !val.contains('e') && !val.contains('E') {
+        if let Token::Number(val) = t
+            && !val.contains('.') && !val.contains('e') && !val.contains('E') {
                 *val = format!("{}.0", val);
             }
-        }
     }
 }
 
@@ -262,8 +261,8 @@ pub fn map_identifiers(tokens: &mut [Token]) {
 pub fn comment_out_samplers(tokens: &mut Vec<Token>) {
     let mut i = 0;
     while i < tokens.len() {
-        if let Token::Identifier(ref ty) = tokens[i] {
-            if ty == "sampler" || ty == "sampler2D" || ty == "sampler3D" {
+        if let Token::Identifier(ref ty) = tokens[i]
+            && (ty == "sampler" || ty == "sampler2D" || ty == "sampler3D") {
                 // Check if this sampler is part of a global uniform declaration (preceded by 'uniform' or 'layout')
                 let mut prev = i;
                 let mut is_uniform = false;
@@ -287,8 +286,8 @@ pub fn comment_out_samplers(tokens: &mut Vec<Token>) {
                     {
                         j += 1;
                     }
-                    if j < tokens.len() {
-                        if let Token::Identifier(_) = tokens[j] {
+                    if j < tokens.len()
+                        && let Token::Identifier(_) = tokens[j] {
                             let mut k = j + 1;
                             while k < tokens.len()
                                 && (matches!(tokens[k], Token::Whitespace(_))
@@ -305,10 +304,8 @@ pub fn comment_out_samplers(tokens: &mut Vec<Token>) {
                                 continue;
                             }
                         }
-                    }
                 }
             }
-        }
         i += 1;
     }
 }
@@ -316,8 +313,8 @@ pub fn comment_out_samplers(tokens: &mut Vec<Token>) {
 pub fn process_mul_calls(tokens: &mut Vec<Token>) {
     let mut i = 0;
     while i < tokens.len() {
-        if let Token::Identifier(ref name) = tokens[i] {
-            if name == "mul" {
+        if let Token::Identifier(ref name) = tokens[i]
+            && name == "mul" {
                 let mut open_idx = i + 1;
                 while open_idx < tokens.len() && matches!(tokens[open_idx], Token::Whitespace(_)) {
                     open_idx += 1;
@@ -328,17 +325,17 @@ pub fn process_mul_calls(tokens: &mut Vec<Token>) {
                     let mut depth = 1;
                     let mut comma_idx = None;
                     let mut close_idx = None;
-                    for k in (open_idx + 1)..tokens.len() {
-                        match tokens[k] {
-                            Token::Punctuation(ref p) if p == "(" => depth += 1,
-                            Token::Punctuation(ref p) if p == ")" => {
+                    for (k, tok) in tokens.iter().enumerate().skip(open_idx + 1) {
+                        match tok {
+                            Token::Punctuation(p) if p == "(" => depth += 1,
+                            Token::Punctuation(p) if p == ")" => {
                                 depth -= 1;
                                 if depth == 0 {
                                     close_idx = Some(k);
                                     break;
                                 }
                             }
-                            Token::Punctuation(ref p) if p == "," && depth == 1 => {
+                            Token::Punctuation(p) if p == "," && depth == 1 => {
                                 comma_idx = Some(k);
                             }
                             _ => {}
@@ -367,7 +364,6 @@ pub fn process_mul_calls(tokens: &mut Vec<Token>) {
                     }
                 }
             }
-        }
         i += 1;
     }
 }
@@ -394,10 +390,10 @@ pub fn process_comma_vectors(tokens: &mut Vec<Token>) {
                 let mut depth = 1;
                 let mut inner_tokens = Vec::new();
                 let mut close_idx = None;
-                for k in (i + 1)..tokens.len() {
-                    match tokens[k] {
-                        Token::Punctuation(ref p) if p == "(" => depth += 1,
-                        Token::Punctuation(ref p) if p == ")" => {
+                for (k, tok) in tokens.iter().enumerate().skip(i + 1) {
+                    match tok {
+                        Token::Punctuation(p) if p == "(" => depth += 1,
+                        Token::Punctuation(p) if p == ")" => {
                             depth -= 1;
                             if depth == 0 {
                                 close_idx = Some(k);
@@ -406,7 +402,7 @@ pub fn process_comma_vectors(tokens: &mut Vec<Token>) {
                         }
                         _ => {}
                     }
-                    inner_tokens.push(tokens[k].clone());
+                    inner_tokens.push(tok.clone());
                 }
 
                 if let Some(close) = close_idx {
@@ -438,13 +434,13 @@ pub fn process_comma_vectors(tokens: &mut Vec<Token>) {
                             let mut a = arg;
                             while a
                                 .first()
-                                .map_or(false, |t| matches!(t, Token::Whitespace(_)))
+                                .is_some_and(|t| matches!(t, Token::Whitespace(_)))
                             {
                                 a.remove(0);
                             }
                             while a
                                 .last()
-                                .map_or(false, |t| matches!(t, Token::Whitespace(_)))
+                                .is_some_and(|t| matches!(t, Token::Whitespace(_)))
                             {
                                 a.pop();
                             }
@@ -505,8 +501,8 @@ pub fn process_comma_vectors(tokens: &mut Vec<Token>) {
 pub fn process_rand_frame(tokens: &mut Vec<Token>) {
     let mut i = 0;
     while i < tokens.len() {
-        if let Token::Identifier(ref name) = tokens[i] {
-            if name == "rand_frame" {
+        if let Token::Identifier(ref name) = tokens[i]
+            && name == "rand_frame" {
                 let mut next_idx = i + 1;
                 while next_idx < tokens.len()
                     && (matches!(tokens[next_idx], Token::Whitespace(_))
@@ -525,7 +521,6 @@ pub fn process_rand_frame(tokens: &mut Vec<Token>) {
                     i += 2;
                 }
             }
-        }
         i += 1;
     }
 }
@@ -533,8 +528,8 @@ pub fn process_rand_frame(tokens: &mut Vec<Token>) {
 pub fn process_assignments(tokens: &mut Vec<Token>) {
     let mut i = 0;
     while i < tokens.len() {
-        if let Token::Identifier(ref name) = tokens[i] {
-            if name == "mus" || name == "base" || name == "v" {
+        if let Token::Identifier(ref name) = tokens[i]
+            && (name == "mus" || name == "base" || name == "v") {
                 let is_vec3 = name == "mus" || name == "base";
                 let mut eq_idx = i + 1;
                 while eq_idx < tokens.len() && matches!(tokens[eq_idx], Token::Whitespace(_)) {
@@ -545,15 +540,15 @@ pub fn process_assignments(tokens: &mut Vec<Token>) {
                 {
                     let mut semi_idx = None;
                     let mut depth = 0;
-                    for k in (eq_idx + 1)..tokens.len() {
-                        match tokens[k] {
-                            Token::Punctuation(ref p) if p == "(" => depth += 1,
-                            Token::Punctuation(ref p) if p == ")" => {
+                    for (k, tok) in tokens.iter().enumerate().skip(eq_idx + 1) {
+                        match tok {
+                            Token::Punctuation(p) if p == "(" => depth += 1,
+                            Token::Punctuation(p) if p == ")" => {
                                 if depth > 0 {
                                     depth -= 1;
                                 }
                             }
-                            Token::Punctuation(ref p) if p == ";" && depth == 0 => {
+                            Token::Punctuation(p) if p == ";" && depth == 0 => {
                                 semi_idx = Some(k);
                                 break;
                             }
@@ -581,7 +576,6 @@ pub fn process_assignments(tokens: &mut Vec<Token>) {
                     }
                 }
             }
-        }
         i += 1;
     }
 }
@@ -589,8 +583,8 @@ pub fn process_assignments(tokens: &mut Vec<Token>) {
 pub fn process_ret_local(tokens: &mut Vec<Token>) {
     let mut i = 0;
     while i < tokens.len() {
-        if let Token::Identifier(ref name) = tokens[i] {
-            if name == "ret" {
+        if let Token::Identifier(ref name) = tokens[i]
+            && name == "ret" {
                 let mut eq_idx = i + 1;
                 while eq_idx < tokens.len() && matches!(tokens[eq_idx], Token::Whitespace(_)) {
                     eq_idx += 1;
@@ -623,7 +617,6 @@ pub fn process_ret_local(tokens: &mut Vec<Token>) {
                     }
                 }
             }
-        }
         i += 1;
     }
 }
@@ -632,14 +625,13 @@ pub fn process_implicit_swizzles(tokens: &mut Vec<Token>) {
     let mut statements = Vec::new();
     let mut current_stmt = Vec::new();
     for t in tokens.drain(..) {
-        if let Token::Punctuation(ref p) = t {
-            if p == ";" {
+        if let Token::Punctuation(ref p) = t
+            && p == ";" {
                 current_stmt.push(t);
                 statements.push(current_stmt);
                 current_stmt = Vec::new();
                 continue;
             }
-        }
         current_stmt.push(t);
     }
     if !current_stmt.is_empty() {
@@ -670,10 +662,10 @@ pub fn process_implicit_swizzles(tokens: &mut Vec<Token>) {
                 {
                     let mut depth = 1;
                     let mut close_idx = None;
-                    for k in (open_idx + 1)..stmt.len() {
-                        match stmt[k] {
-                            Token::Punctuation(ref p) if p == "(" => depth += 1,
-                            Token::Punctuation(ref p) if p == ")" => {
+                    for (k, tok) in stmt.iter().enumerate().skip(open_idx + 1) {
+                        match tok {
+                            Token::Punctuation(p) if p == "(" => depth += 1,
+                            Token::Punctuation(p) if p == ")" => {
                                 depth -= 1;
                                 if depth == 0 {
                                     close_idx = Some(k);
@@ -695,12 +687,12 @@ pub fn process_implicit_swizzles(tokens: &mut Vec<Token>) {
         // Now check if there is a UV variable outside all lookup ranges
         let mut has_uv_outside = false;
         for (idx, t) in stmt.iter().enumerate() {
-            if let Token::Identifier(name) = t {
-                if name == "uv"
+            if let Token::Identifier(name) = t
+                && (name == "uv"
                     || name == "uv_orig"
                     || name == "d_uv"
                     || name == "uv2"
-                    || name == "my_uv"
+                    || name == "my_uv")
                 {
                     let inside_any = lookup_ranges
                         .iter()
@@ -710,7 +702,6 @@ pub fn process_implicit_swizzles(tokens: &mut Vec<Token>) {
                         break;
                     }
                 }
-            }
         }
 
         if has_uv_outside {
@@ -753,10 +744,10 @@ pub fn process_implicit_swizzles(tokens: &mut Vec<Token>) {
                         {
                             let mut depth = 1;
                             let mut close_idx = None;
-                            for k in (open_idx + 1)..stmt.len() {
-                                match stmt[k] {
-                                    Token::Punctuation(ref p) if p == "(" => depth += 1,
-                                    Token::Punctuation(ref p) if p == ")" => {
+                            for (k, tok) in stmt.iter().enumerate().skip(open_idx + 1) {
+                                match tok {
+                                    Token::Punctuation(p) if p == "(" => depth += 1,
+                                    Token::Punctuation(p) if p == ")" => {
                                         depth -= 1;
                                         if depth == 0 {
                                             close_idx = Some(k);
@@ -857,8 +848,7 @@ pub fn find_matching_paren(
 pub fn find_rhs_end(s: &str, start_idx: usize) -> usize {
     let mut level = 0;
     let bytes = s.as_bytes();
-    for idx in start_idx..s.len() {
-        let b = bytes[idx];
+    for (idx, &b) in bytes.iter().enumerate().skip(start_idx) {
         if b == b'(' || b == b'[' {
             level += 1;
         } else if b == b')' || b == b']' {
@@ -866,11 +856,10 @@ pub fn find_rhs_end(s: &str, start_idx: usize) -> usize {
             if level < 0 {
                 return idx;
             }
-        } else if level == 0 {
-            if b == b';' || b == b',' {
+        } else if level == 0
+            && (b == b';' || b == b',') {
                 return idx;
             }
-        }
     }
     s.len()
 }
@@ -902,8 +891,8 @@ pub fn find_base_start(s: &str, bracket_idx: usize) -> usize {
             if bracket_level < 0 {
                 break;
             }
-        } else if paren_level == 0 && bracket_level == 0 {
-            if matches!(
+        } else if paren_level == 0 && bracket_level == 0
+            && matches!(
                 b,
                 b';' | b','
                     | b'='
@@ -921,7 +910,6 @@ pub fn find_base_start(s: &str, bracket_idx: usize) -> usize {
             ) {
                 break;
             }
-        }
         idx -= 1;
     }
 
@@ -983,8 +971,8 @@ pub fn rewrite_buffer_expressions(eq: &str) -> String {
                     open_paren_idx += 1;
                 }
 
-                if open_paren_idx < s.len() && s.as_bytes()[open_paren_idx] == b'(' {
-                    if let Some(close_paren_idx) =
+                if open_paren_idx < s.len() && s.as_bytes()[open_paren_idx] == b'('
+                    && let Some(close_paren_idx) =
                         find_matching_paren(&s, open_paren_idx, b'(', b')')
                     {
                         let idx_expr = s[open_paren_idx + 1..close_paren_idx].trim().to_string();
@@ -1020,12 +1008,11 @@ pub fn rewrite_buffer_expressions(eq: &str) -> String {
                             continue;
                         }
                     }
-                }
             }
         }
 
-        if s.as_bytes()[i] == b'[' {
-            if let Some(close_bracket_idx) = find_matching_paren(&s, i, b'[', b']') {
+        if s.as_bytes()[i] == b'['
+            && let Some(close_bracket_idx) = find_matching_paren(&s, i, b'[', b']') {
                 let idx_expr = s[i + 1..close_bracket_idx].trim().to_string();
 
                 let base_start = find_base_start(&s, i);
@@ -1075,7 +1062,6 @@ pub fn rewrite_buffer_expressions(eq: &str) -> String {
                     continue;
                 }
             }
-        }
 
         if s.as_bytes()[i] == b'%' {
             let base_start = find_base_start(&s, i);
@@ -1119,13 +1105,11 @@ pub fn rewrite_q_vars_in_warp_tokenized(input: &str) -> String {
     for t in &mut tokens {
         if let Token::Identifier(val) = t {
             let val_lower = val.to_lowercase();
-            if val_lower.starts_with('q') && val_lower.len() >= 2 && val_lower.len() <= 3 {
-                if let Ok(num) = val_lower[1..].parse::<u32>() {
-                    if num >= 1 && num <= 32 {
+            if val_lower.starts_with('q') && val_lower.len() >= 2 && val_lower.len() <= 3
+                && let Ok(num) = val_lower[1..].parse::<u32>()
+                    && (1..=32).contains(&num) {
                         *val = format!("q_vars.{}", val_lower);
                     }
-                }
-            }
         }
     }
     tokens_to_string(&tokens)

@@ -415,26 +415,26 @@ impl VisualizerApp {
             false
         };
 
-        let mut features = AudioFeatures::from_band_energy(&bands_energy)
-            .with_bins(bins)
-            .with_linear_bins(left_linear_bins, right_linear_bins)
-            .with_milkdrop_bins(left_milkdrop_bins, right_milkdrop_bins)
-            .with_waveforms(waveform, left_waveform, right_waveform)
-            .with_i_audio_level(rms_l, rms_r)
-            .with_i_date(i_date);
+        let mut features = AudioFeatures::from_band_energy(&bands_energy);
+        features.set_bins(bins);
+        features.set_linear_bins(left_linear_bins, right_linear_bins);
+        features.set_milkdrop_bins(left_milkdrop_bins, right_milkdrop_bins);
+        features.set_waveforms(waveform, left_waveform, right_waveform);
+        features.set_i_audio_level(rms_l, rms_r);
+        features.set_i_date(i_date);
 
         if is_milkdrop {
             features.bass_rel = bass_rel;
             features.mid_rel = mid_rel;
             features.treble_rel = treble_rel;
             features.total_energy_rel = total_energy_rel;
-            features = features.with_milkdrop_attenuation(bass_att, mid_att, treble_att, total_energy_att);
+            features.set_milkdrop_attenuation(bass_att, mid_att, treble_att, total_energy_att);
         } else {
-            features = features.with_milkdrop_attenuation(features.bass, features.mid, features.treble, features.total_energy);
+            features.set_milkdrop_attenuation(features.bass, features.mid, features.treble, features.total_energy);
         }
 
         let is_beat = self.beat_detector.detect(&features);
-        features = features.with_beat(is_beat);
+        features.set_beat(is_beat);
 
         if is_beat {
             tracing::info!("Beat detected!");

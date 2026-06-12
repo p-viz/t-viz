@@ -91,7 +91,6 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 | `--scale` | u32 | 4 | Rendering texture resolution scaling factor (1–8) |
 - `RUST_LOG` — controls tracing log level (e.g., `RUST_LOG=info`)
 - `COLORTERM` / `TERM` — auto-detect terminal capabilities (true color, unicode, braille)
-- `build.rs:1-47` — copies presets directory (`.wgsl`, `.glsl`, `.fs`, `.milk`, `.json` files) to output directory during build
 - No `tsconfig.json`, no JS/TS build chain
 - No linter/formatter config files detected (no `.rustfmt.toml`, no `clippy.toml`, no `.eslintrc`, no `biome.json`)
 ## Platform Requirements
@@ -109,8 +108,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ## Code Style
 - No `rustfmt.toml` or `clippy.toml` found — standard `rustfmt` defaults assumed.
 - No linting configuration detected (no `.cargo/config.toml` override).
-- Functions range from 1-liners (`src/config/settings.rs`) to very large (`src/main.rs` at 1084 lines, `src/shaders/transpile.rs` at 792 lines, `src/shaders/math_engine.rs` at 1702 lines).
-- Large monolithic functions are present in `src/main.rs` (e.g., the main loop and preset loading logic is a single continuous block within `catch_unwind`).
+- Functions range from 1-liners (`src/config/mod.rs` re-exports) to very large (`src/shaders/milkdrop.rs` at ~2010 lines, `src/shaders/math_engine.rs` at ~1190 lines, `src/shaders/transpile.rs` at ~1127 lines).
 - Complex parsing/transpilation functions use character-level iteration with state machines (`src/shaders/transpile.rs`).
 ## Naming Conventions
 - `snake_case.rs` for all Rust source files. Examples: `eq_bins.rs`, `effect_registry.rs`, `hot_reload.rs`.
@@ -142,7 +140,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ### Module Organization
 ### Test Module Layout
 ## Error Handling
-- `unwrap()` is used sparingly but appears in `build.rs`, some test helpers, and places where failure is unexpected.
+- `unwrap()` is used sparingly but appears in some test helpers and places where failure is unexpected.
 - `expect()` with descriptive messages is used in `FFTProcessor` pre-allocated buffer access.
 - `assert!()` in production code (not just tests) in `src/fft/processor.rs:26` to validate FFT size is power of two.
 - `tracing` crate with `tracing-subscriber` (env-filter) for structured logging.
@@ -299,18 +297,11 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Ring buffer:** 65536 frames for cpal playback (~1.37s at 48000Hz stereo).
 - **Effect cache:** Max 10 compiled effects in LRU cache.
 ## Anti-Patterns
-### Main loop is monolithic
-- **What happens:** `src/main.rs` is 1084 lines with the main loop containing keyboard handling, audio processing, FFT analysis, feature extraction, GPU rendering, and terminal output all inline.
-- **Why it's wrong:** Hard to test, hard to modify individual concerns without risk of breaking others.
-- **Do this instead:** Extract frame processing into a separate `App::run_frame()` or similar orchestrator in a dedicated module.
 ### Engine wraps AudioEngine with thin delegation
 - **What happens:** `Engine` (`src/engine/mod.rs`) is a thin wrapper around `AudioEngine` with no additional orchestration logic.
 - **Why it's wrong:** Every method on Engine delegates directly to AudioEngine, adding an unnecessary indirection layer.
 - **Do this instead:** Either collapse Engine and AudioEngine, or add real orchestration logic.
-### Config layer underutilized
-- **What happens:** `Settings` in `src/config/settings.rs` exists with default values but is never imported or used by the rest of the codebase. Configuration is done entirely via CLI args and inline constants.
-- **Why it's wrong:** Dead code that adds maintenance burden and confusion.
-- **Do this instead:** Either remove the config module or integrate it into the initialization path.
+
 ## Error Handling
 - `GpuRenderer::render_frame()` uses a cascading fallback chain:
 - Audio errors are terminal (app exits) for load failures; non-terminal for seek/playback errors

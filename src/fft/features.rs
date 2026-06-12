@@ -226,7 +226,6 @@ impl AudioFeatures {
     }
 }
 
-
 /// Beat detector using energy-based onset detection.
 ///
 /// Tracks rolling energy history and detects beats when spectral flux
@@ -293,7 +292,8 @@ impl BeatDetector {
 
         // Check minimum beat interval — use frame_index for monotonic comparison
         let current_index = self.frame_index;
-        let beat_detected = is_beat && (current_index - self.last_beat_index >= self.min_beat_interval);
+        let beat_detected =
+            is_beat && (current_index - self.last_beat_index >= self.min_beat_interval);
 
         // Update last beat index
         if beat_detected {
@@ -319,5 +319,3 @@ impl BeatDetector {
         self.threshold
     }
 }
-
-

@@ -4,7 +4,8 @@ pub fn create_fullscreen_pipeline(
     format: wgpu::TextureFormat,
     bind_group_layout: &wgpu::BindGroupLayout,
 ) -> wgpu::RenderPipeline {
-    let vs_module = device.create_shader_module(wgpu::include_wgsl!("../vis/shaders/fullscreen_quad.wgsl"));
+    let vs_module =
+        device.create_shader_module(wgpu::include_wgsl!("../vis/shaders/fullscreen_quad.wgsl"));
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Fullscreen Pipeline Layout"),
         bind_group_layouts: &[bind_group_layout],
@@ -89,8 +90,10 @@ pub fn create_crossfade_pipeline(
         ],
     });
 
-    let fs_module = device.create_shader_module(wgpu::include_wgsl!("../vis/shaders/crossfade.wgsl"));
-    let vs_module = device.create_shader_module(wgpu::include_wgsl!("../vis/shaders/fullscreen_quad.wgsl"));
+    let fs_module =
+        device.create_shader_module(wgpu::include_wgsl!("../vis/shaders/crossfade.wgsl"));
+    let vs_module =
+        device.create_shader_module(wgpu::include_wgsl!("../vis/shaders/fullscreen_quad.wgsl"));
 
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Crossfade Pipeline Layout"),
@@ -168,8 +171,6 @@ pub fn create_linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn test_pipeline_module_types_exist() {
         // Placeholder — verify module compiles and types are reachable

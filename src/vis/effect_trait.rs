@@ -28,7 +28,8 @@ pub trait VisualEffect: Send {
         _audio_view: &wgpu::TextureView,
         _audio_view_isf_fft: &wgpu::TextureView,
         _audio_view_isf_wave: &wgpu::TextureView,
-    ) {}
+    ) {
+    }
 
     /// Bind the feedback texture (previous frame). Default no-op.
     /// DynamicEffect overrides this to recreate its bind group with the previous frame.
@@ -43,7 +44,8 @@ pub trait VisualEffect: Send {
         _audio_view_isf_wave: &wgpu::TextureView,
         _feedback_view: &wgpu::TextureView,
         _intermediate_view: &wgpu::TextureView,
-    ) {}
+    ) {
+    }
 
     /// Query whether this effect uses a multi-pass pipeline. Default false.
     fn is_multi_pass(&self) -> bool {

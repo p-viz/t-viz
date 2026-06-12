@@ -1,8 +1,6 @@
 use clap::Parser;
-use tracing_subscriber::EnvFilter;
 use t_viz::config::Cli;
-
-
+use tracing_subscriber::EnvFilter;
 
 /// Application entry point that initializes logging, parses CLI options, configures terminal/keyboard, prepares audio/FFT/GPU subsystems, loads presets (including external shader compatibility checks and optional hot-reload), and runs the main event loop for audio playback and terminal visualization.
 ///
@@ -26,8 +24,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let has_deprecated = args.iter().any(|a| {
         let lower = a.to_lowercase();
-        lower == "--shader-dir" || lower == "--shader"
-            || lower.starts_with("--shader-dir=") || lower.starts_with("--shader=")
+        lower == "--shader-dir"
+            || lower == "--shader"
+            || lower.starts_with("--shader-dir=")
+            || lower.starts_with("--shader=")
     });
     if has_deprecated {
         tracing::warn!("[warning] --shader-dir/--shader is deprecated, use --preset instead");
@@ -38,20 +38,16 @@ fn main() {
     let handle = std::thread::Builder::new()
         .name("visualizer-main".to_string())
         .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            match t_viz::engine::VisualizerApp::new(cli) {
-                Ok(mut app) => {
-                    app.run();
-                }
-                Err(e) => {
-                    tracing::error!("Initialization failed: {}", e);
-                    std::process::exit(1);
-                }
+        .spawn(move || match t_viz::engine::VisualizerApp::new(cli) {
+            Ok(mut app) => {
+                app.run();
+            }
+            Err(e) => {
+                tracing::error!("Initialization failed: {}", e);
+                std::process::exit(1);
             }
         })
         .expect("Failed to spawn visualizer thread");
 
     let _ = handle.join();
 }
-
-

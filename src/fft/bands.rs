@@ -11,7 +11,7 @@ pub enum Band {
 /// Configuration for frequency band ranges.
 #[derive(Debug)]
 pub struct BandConfig {
-    pub bass_range: (usize, usize),   // (start_bin, end_bin)
+    pub bass_range: (usize, usize), // (start_bin, end_bin)
     pub mid_range: (usize, usize),
     pub treble_range: (usize, usize),
 }
@@ -49,7 +49,11 @@ impl Default for BandHistory {
 
 /// Compute band energies from the FFT spectrum and normalize using both max-normalization
 /// and exponential moving average relative normalization.
-pub fn compute_band_energy(spectrum: &[Complex<f32>], config: &BandConfig, history: &mut BandHistory) -> BandEnergy {
+pub fn compute_band_energy(
+    spectrum: &[Complex<f32>],
+    config: &BandConfig,
+    history: &mut BandHistory,
+) -> BandEnergy {
     let bass = energy_range(spectrum, config.bass_range.0, config.bass_range.1);
     let mid = energy_range(spectrum, config.mid_range.0, config.mid_range.1);
     let treble = energy_range(spectrum, config.treble_range.0, config.treble_range.1);
@@ -57,7 +61,8 @@ pub fn compute_band_energy(spectrum: &[Complex<f32>], config: &BandConfig, histo
     // Update EMA
     history.bass_avg = history.bass_avg * history.smoothing + bass * (1.0 - history.smoothing);
     history.mid_avg = history.mid_avg * history.smoothing + mid * (1.0 - history.smoothing);
-    history.treble_avg = history.treble_avg * history.smoothing + treble * (1.0 - history.smoothing);
+    history.treble_avg =
+        history.treble_avg * history.smoothing + treble * (1.0 - history.smoothing);
 
     // Relative normalization relative to history average. Floor average at 1e-4 to avoid division by zero.
     let bass_rel = bass / history.bass_avg.max(1e-4);
@@ -102,9 +107,7 @@ pub fn energy_range(spectrum: &[Complex<f32>], start: usize, end: usize) -> f32 
 /// - Mid: 320 Hz to 2800 Hz
 /// - Treble: 2800 Hz to Nyquist
 pub fn default_band_config(fft_size: usize, sample_rate: f32) -> BandConfig {
-    let freq_to_bin = |f: f32| -> usize {
-        (f * fft_size as f32 / sample_rate).round() as usize
-    };
+    let freq_to_bin = |f: f32| -> usize { (f * fft_size as f32 / sample_rate).round() as usize };
 
     let bass_start = freq_to_bin(20.0).max(1);
     let bass_end = freq_to_bin(320.0);
@@ -117,7 +120,6 @@ pub fn default_band_config(fft_size: usize, sample_rate: f32) -> BandConfig {
         treble_range: (mid_end, num_bins),
     }
 }
-
 
 /// Sum all band energies.
 pub fn total_energy(bands: &BandEnergy) -> f32 {
@@ -164,6 +166,3 @@ mod tests {
         assert_eq!(energies.treble_rel, 0.0);
     }
 }
-
-
-

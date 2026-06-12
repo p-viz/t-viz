@@ -84,11 +84,19 @@ impl EqBinCenters {
                         weight_sum += gaussian;
                     }
                 }
-                if weight_sum > 0.0 { sum / weight_sum } else { 0.0 }
+                if weight_sum > 0.0 {
+                    sum / weight_sum
+                } else {
+                    0.0
+                }
             };
 
             // Exponential smoothing with attack and decay
-            let factor = if raw_value > prev_bins[i] { smooth_attack } else { smooth_decay };
+            let factor = if raw_value > prev_bins[i] {
+                smooth_attack
+            } else {
+                smooth_decay
+            };
             let smoothed = prev_bins[i] * (1.0 - factor) + raw_value * factor;
             prev_bins[i] = smoothed;
             bins[i] = smoothed;
@@ -103,10 +111,14 @@ impl EqBinCenters {
         }
 
         // Normalize, apply decibel scaling if requested, and apply gain
-        let inv_max = if *rolling_max > 1e-8 { 1.0 / *rolling_max } else { 1.0 };
+        let inv_max = if *rolling_max > 1e-8 {
+            1.0 / *rolling_max
+        } else {
+            1.0
+        };
         for b in bins.iter_mut() {
             let norm_val = *b * inv_max;
-            
+
             let val = if use_db {
                 // Convert to dB scale (compress dynamic range)
                 let db = 20.0 * (norm_val + 1e-8).log10();
@@ -115,7 +127,7 @@ impl EqBinCenters {
             } else {
                 norm_val
             };
-            
+
             *b = (val * gain).min(clamp_val);
         }
 
@@ -179,7 +191,11 @@ impl LinearBinCenters {
                         weight_sum += gaussian;
                     }
                 }
-                let mut val = if weight_sum > 0.0 { sum / weight_sum } else { 0.0 };
+                let mut val = if weight_sum > 0.0 {
+                    sum / weight_sum
+                } else {
+                    0.0
+                };
                 if use_equalization {
                     let num_bins_f = NUM_EQ_BINS as f32;
                     let numer = (NUM_EQ_BINS - i).max(1) as f32;
@@ -190,7 +206,11 @@ impl LinearBinCenters {
             };
 
             // Exponential smoothing with attack and decay
-            let factor = if raw_value > prev_bins[i] { smooth_attack } else { smooth_decay };
+            let factor = if raw_value > prev_bins[i] {
+                smooth_attack
+            } else {
+                smooth_decay
+            };
             let smoothed = prev_bins[i] * (1.0 - factor) + raw_value * factor;
             prev_bins[i] = smoothed;
             bins[i] = smoothed;
@@ -206,10 +226,14 @@ impl LinearBinCenters {
             }
 
             // Normalize to [0, 1] and apply gain
-            let inv_max = if *rolling_max > 1e-8 { 1.0 / *rolling_max } else { 1.0 };
+            let inv_max = if *rolling_max > 1e-8 {
+                1.0 / *rolling_max
+            } else {
+                1.0
+            };
             for b in bins.iter_mut() {
                 let norm_val = *b * inv_max;
-                
+
                 let val = if use_db {
                     // Convert to dB scale (compress dynamic range)
                     // -60 dB to 0 dB mapped to 0..1
@@ -219,7 +243,7 @@ impl LinearBinCenters {
                 } else {
                     norm_val
                 };
-                
+
                 *b = (val * gain).min(clamp_val);
             }
         } else {
@@ -253,7 +277,7 @@ mod tests {
 
         assert!((bin_centers.centers[0] - 0.0).abs() < 1e-4);
         assert!((bin_centers.centers[NUM_EQ_BINS - 1] - max_freq).abs() < 1e-4);
-        
+
         for i in 0..NUM_EQ_BINS {
             let expected = (i as f32 / (NUM_EQ_BINS - 1) as f32) * max_freq;
             assert!((bin_centers.centers[i] - expected).abs() < 1e-4);
@@ -265,7 +289,7 @@ mod tests {
         let sample_rate = 44100.0;
         let max_freq = sample_rate / 4.0;
         let bin_centers = LinearBinCenters::new(sample_rate, max_freq);
-        
+
         let mut spectrum = vec![Complex::new(0.0f32, 0.0f32); FFT_SIZE / 2 + 1];
         let target_idx = FFT_SIZE / 8; //lands in the middle of the new range (0..sample_rate/4)
         spectrum[target_idx] = Complex::new(10.0f32, 0.0f32);
@@ -298,4 +322,3 @@ mod tests {
         assert!(processed[max_idx] > 0.5);
     }
 }
-

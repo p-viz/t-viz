@@ -8,7 +8,12 @@ pub fn write_error_entry(preset_name: &str, reason: &str) -> std::io::Result<()>
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Cannot determine binary directory"))?;
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Cannot determine binary directory",
+            )
+        })?;
 
     let log_path = exe_dir.join("shader-errors.log");
     let entry = format!("{}\n", entry_line(preset_name, reason));
@@ -47,7 +52,12 @@ pub fn clear_error_log() -> std::io::Result<()> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Cannot determine binary directory"))?;
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Cannot determine binary directory",
+            )
+        })?;
 
     let log_path = exe_dir.join("shader-errors.log");
     fs::OpenOptions::new()
@@ -64,7 +74,10 @@ mod tests {
 
     #[test]
     fn test_entry_line_format() {
-        assert_eq!(entry_line("test.preset", "error reason"), "test.preset -> error reason");
+        assert_eq!(
+            entry_line("test.preset", "error reason"),
+            "test.preset -> error reason"
+        );
     }
 
     #[test]

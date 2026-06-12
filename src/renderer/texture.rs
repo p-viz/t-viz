@@ -1,5 +1,3 @@
-
-
 use crate::renderer::RenderConfig;
 
 pub struct RenderTexture {
@@ -249,7 +247,6 @@ impl AudioTexture {
     }
 }
 
-
 pub fn copy_texture_to_readback_buffer(
     encoder: &mut wgpu::CommandEncoder,
     texture: &wgpu::Texture,
@@ -313,4 +310,3 @@ mod tests {
         assert_eq!(bits_zero, 0);
     }
 }
-

@@ -1,8 +1,8 @@
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
-use crate::fft::features::AudioFeatures;
 use crate::engine::state::EngineState;
+use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline;
 use crate::renderer::texture;
 use crate::renderer::{GpuError, RenderConfig, RenderTexture};
@@ -96,13 +96,11 @@ impl CrossfadeState {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::Buffer(
-                        wgpu::BufferBinding {
-                            buffer: &crossfade_uniform_buffer,
-                            offset: 0,
-                            size: None,
-                        },
-                    ),
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &crossfade_uniform_buffer,
+                        offset: 0,
+                        size: None,
+                    }),
                 },
             ],
         });
@@ -267,12 +265,10 @@ impl GpuRenderer {
         self.intermediate_target = texture::create_render_texture(&self.device, &self.config);
         self.secondary_texture = None;
 
-        let (buffer_0, padded) = texture::create_readback_buffer(
-            &self.device, self.config.width, self.config.height,
-        );
-        let (buffer_1, _) = texture::create_readback_buffer(
-            &self.device, self.config.width, self.config.height,
-        );
+        let (buffer_0, padded) =
+            texture::create_readback_buffer(&self.device, self.config.width, self.config.height);
+        let (buffer_1, _) =
+            texture::create_readback_buffer(&self.device, self.config.width, self.config.height);
         self.readback_buffers = [buffer_0, buffer_1];
         self.padded_bytes_per_row = padded;
 
@@ -296,15 +292,27 @@ impl GpuRenderer {
     }
 
     pub fn effect_count(&self) -> usize {
-        self.effects.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |r| r.len())
+        self.effects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or(0, |r| r.len())
     }
 
     pub fn active_effect_name(&self) -> String {
-        self.effects.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(String::new(), |r| r.active_name().to_string())
+        self.effects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or(String::new(), |r| r.active_name().to_string())
     }
 
     pub fn active_effect_index(&self) -> usize {
-        self.effects.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |r| r.active_index())
+        self.effects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or(0, |r| r.active_index())
     }
 
     pub fn activate_effect(&mut self, index: usize) {
@@ -331,7 +339,9 @@ impl GpuRenderer {
         ) {
             (&at.view, &at_fft.view, &at_wave.view)
         } else {
-            return Err(GpuError::Other("Audio textures not initialized".to_string()));
+            return Err(GpuError::Other(
+                "Audio textures not initialized".to_string(),
+            ));
         };
 
         let mut encoder = self
@@ -344,18 +354,25 @@ impl GpuRenderer {
             .effects
             .lock()
             .map_err(|_| GpuError::Other("Effects mutex poisoned".to_string()))?;
-        let registry = registry_guard.as_mut()
+        let registry = registry_guard
+            .as_mut()
             .ok_or_else(|| GpuError::Other("No effects registered".to_string()))?;
 
         // Determine if we should use the multi-pass rendering pipeline for this frame.
         let use_multi_pass = if let Some(ref crossfade) = self.crossfade {
-            if let Ok(new_effect) = registry.get_or_compile_effect(crossfade.new_effect_index, &self.device, &self.config) {
+            if let Ok(new_effect) = registry.get_or_compile_effect(
+                crossfade.new_effect_index,
+                &self.device,
+                &self.config,
+            ) {
                 new_effect.is_multi_pass()
             } else {
                 false
             }
         } else {
-            if let Ok(active_effect) = registry.get_or_compile_effect(registry.active, &self.device, &self.config) {
+            if let Ok(active_effect) =
+                registry.get_or_compile_effect(registry.active, &self.device, &self.config)
+            {
                 active_effect.is_multi_pass()
             } else {
                 false
@@ -382,25 +399,56 @@ impl GpuRenderer {
 
             // Compile on-demand old_effect
             let mut old_compiled = false;
-            let old_res = registry.get_or_compile_effect(crossfade.old_effect_index, &self.device, &self.config);
+            let old_res = registry.get_or_compile_effect(
+                crossfade.old_effect_index,
+                &self.device,
+                &self.config,
+            );
             match old_res {
                 Ok(old_effect) => {
-                    old_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
-                    old_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
+                    old_effect.update(
+                        &self.queue,
+                        features,
+                        time_secs,
+                        dt_secs,
+                        (self.config.width, self.config.height),
+                    );
+                    old_effect.bind_textures(
+                        &self.device,
+                        at_view,
+                        at_fft_view,
+                        at_wave_view,
+                        &self.feedback_target.view,
+                        &self.intermediate_target.view,
+                    );
                     if let Some(graph) = old_effect.render_graph() {
                         let external_textures = [("audio".to_string(), at_view)];
-                        graph.execute_with_callback(&mut encoder, &old_view, &external_textures, features, |enc, node_name| {
-                            if node_name == "Composite Pass" && old_effect.is_milkdrop() {
-                                old_effect.render_blurs(enc, &self.device);
-                            }
-                        });
+                        graph.execute_with_callback(
+                            &mut encoder,
+                            &old_view,
+                            &external_textures,
+                            features,
+                            |enc, node_name| {
+                                if node_name == "Composite Pass" && old_effect.is_milkdrop() {
+                                    old_effect.render_blurs(enc, &self.device);
+                                }
+                            },
+                        );
                     } else {
-                        old_effect.render(&mut encoder, &old_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                        old_effect.render(
+                            &mut encoder,
+                            &old_view,
+                            Some(&self.intermediate_target.view),
+                            Some(&self.feedback_target.view),
+                        );
                     }
                     old_compiled = true;
                 }
                 Err(e) => {
-                    let name = registry.presets[crossfade.old_effect_index % registry.presets.len()].name.clone();
+                    let name = registry.presets
+                        [crossfade.old_effect_index % registry.presets.len()]
+                    .name
+                    .clone();
                     crate::shaders::log_shader_error(&name, &e);
                     if let Some(ref state_arc) = self.engine_state {
                         if let Ok(mut s) = state_arc.lock() {
@@ -412,20 +460,48 @@ impl GpuRenderer {
             }
 
             // Compile on-demand new_effect
-            let new_res = registry.get_or_compile_effect(crossfade.new_effect_index, &self.device, &self.config);
+            let new_res = registry.get_or_compile_effect(
+                crossfade.new_effect_index,
+                &self.device,
+                &self.config,
+            );
             match new_res {
                 Ok(new_effect) => {
-                    new_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
-                    new_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
+                    new_effect.update(
+                        &self.queue,
+                        features,
+                        time_secs,
+                        dt_secs,
+                        (self.config.width, self.config.height),
+                    );
+                    new_effect.bind_textures(
+                        &self.device,
+                        at_view,
+                        at_fft_view,
+                        at_wave_view,
+                        &self.feedback_target.view,
+                        &self.intermediate_target.view,
+                    );
                     if let Some(graph) = new_effect.render_graph() {
                         let external_textures = [("audio".to_string(), at_view)];
-                        graph.execute_with_callback(&mut encoder, &new_view, &external_textures, features, |enc, node_name| {
-                            if node_name == "Composite Pass" && new_effect.is_milkdrop() {
-                                new_effect.render_blurs(enc, &self.device);
-                            }
-                        });
+                        graph.execute_with_callback(
+                            &mut encoder,
+                            &new_view,
+                            &external_textures,
+                            features,
+                            |enc, node_name| {
+                                if node_name == "Composite Pass" && new_effect.is_milkdrop() {
+                                    new_effect.render_blurs(enc, &self.device);
+                                }
+                            },
+                        );
                     } else {
-                        new_effect.render(&mut encoder, &new_view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                        new_effect.render(
+                            &mut encoder,
+                            &new_view,
+                            Some(&self.intermediate_target.view),
+                            Some(&self.feedback_target.view),
+                        );
                     }
                     if old_compiled {
                         // Write crossfade uniforms and render pass
@@ -467,21 +543,39 @@ impl GpuRenderer {
                         clear_crossfade = true;
                         if let Some(graph) = new_effect.render_graph() {
                             let external_textures = [("audio".to_string(), at_view)];
-                            graph.execute_with_callback(&mut encoder, &self.render_target.view, &external_textures, features, |enc, node_name| {
-                                if node_name == "Composite Pass" && new_effect.is_milkdrop() {
-                                    new_effect.render_blurs(enc, &self.device);
-                                }
-                            });
+                            graph.execute_with_callback(
+                                &mut encoder,
+                                &self.render_target.view,
+                                &external_textures,
+                                features,
+                                |enc, node_name| {
+                                    if node_name == "Composite Pass" && new_effect.is_milkdrop() {
+                                        new_effect.render_blurs(enc, &self.device);
+                                    }
+                                },
+                            );
                         } else {
-                            new_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                            new_effect.render(
+                                &mut encoder,
+                                &self.render_target.view,
+                                Some(&self.intermediate_target.view),
+                                Some(&self.feedback_target.view),
+                            );
                         }
                     }
                 }
                 Err(e) => {
                     // New effect failed to compile!
-                    let name = registry.presets[crossfade.new_effect_index % registry.presets.len()].name.clone();
+                    let name = registry.presets
+                        [crossfade.new_effect_index % registry.presets.len()]
+                    .name
+                    .clone();
                     crate::shaders::log_shader_error(&name, &e);
-                    tracing::warn!("New preset '{}' failed to compile: {}. Aborting crossfade.", name, e);
+                    tracing::warn!(
+                        "New preset '{}' failed to compile: {}. Aborting crossfade.",
+                        name,
+                        e
+                    );
                     if let Some(ref state_arc) = self.engine_state {
                         if let Ok(mut s) = state_arc.lock() {
                             s.last_hot_reload_error = Some(e.clone());
@@ -495,32 +589,76 @@ impl GpuRenderer {
                     target_active_idx = Some(old_idx);
 
                     // Try to compile and render old effect on render_target.view
-                    if let Ok(old_effect) = registry.get_or_compile_effect(old_idx, &self.device, &self.config) {
+                    if let Ok(old_effect) =
+                        registry.get_or_compile_effect(old_idx, &self.device, &self.config)
+                    {
                         self.last_successful_index = Some(old_idx);
-                        old_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
-                        old_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
+                        old_effect.update(
+                            &self.queue,
+                            features,
+                            time_secs,
+                            dt_secs,
+                            (self.config.width, self.config.height),
+                        );
+                        old_effect.bind_textures(
+                            &self.device,
+                            at_view,
+                            at_fft_view,
+                            at_wave_view,
+                            &self.feedback_target.view,
+                            &self.intermediate_target.view,
+                        );
                         if let Some(graph) = old_effect.render_graph() {
                             let external_textures = [("audio".to_string(), at_view)];
-                            graph.execute_with_callback(&mut encoder, &self.render_target.view, &external_textures, features, |enc, node_name| {
-                                if node_name == "Composite Pass" && old_effect.is_milkdrop() {
-                                    old_effect.render_blurs(enc, &self.device);
-                                }
-                            });
+                            graph.execute_with_callback(
+                                &mut encoder,
+                                &self.render_target.view,
+                                &external_textures,
+                                features,
+                                |enc, node_name| {
+                                    if node_name == "Composite Pass" && old_effect.is_milkdrop() {
+                                        old_effect.render_blurs(enc, &self.device);
+                                    }
+                                },
+                            );
                         } else {
-                            old_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                            old_effect.render(
+                                &mut encoder,
+                                &self.render_target.view,
+                                Some(&self.intermediate_target.view),
+                                Some(&self.feedback_target.view),
+                            );
                         }
                     } else {
                         // If even old effect fails, trigger fallback to Equaliser Bars
                         if let Some(eq_idx) = registry.find_by_name("Equaliser Bars") {
-                            if let Ok(eq_effect) = registry.get_or_compile_effect(eq_idx, &self.device, &self.config) {
+                            if let Ok(eq_effect) =
+                                registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
+                            {
                                 target_active_idx = Some(eq_idx);
                                 self.last_successful_index = Some(eq_idx);
-                                eq_effect.update(&self.queue, features, time_secs, dt_secs, (self.config.width, self.config.height));
+                                eq_effect.update(
+                                    &self.queue,
+                                    features,
+                                    time_secs,
+                                    dt_secs,
+                                    (self.config.width, self.config.height),
+                                );
                                 if let Some(graph) = eq_effect.render_graph() {
                                     let external_textures = [("audio".to_string(), at_view)];
-                                    graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                                    graph.execute(
+                                        &mut encoder,
+                                        &self.render_target.view,
+                                        &external_textures,
+                                        features,
+                                    );
                                 } else {
-                                    eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                    eq_effect.render(
+                                        &mut encoder,
+                                        &self.render_target.view,
+                                        Some(&self.intermediate_target.view),
+                                        Some(&self.feedback_target.view),
+                                    );
                                 }
                             }
                         }
@@ -540,23 +678,47 @@ impl GpuRenderer {
                         dt_secs,
                         (self.config.width, self.config.height),
                     );
-                    active_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
+                    active_effect.bind_textures(
+                        &self.device,
+                        at_view,
+                        at_fft_view,
+                        at_wave_view,
+                        &self.feedback_target.view,
+                        &self.intermediate_target.view,
+                    );
                     if let Some(graph) = active_effect.render_graph() {
                         let external_textures = [("audio".to_string(), at_view)];
-                        graph.execute_with_callback(&mut encoder, &self.render_target.view, &external_textures, features, |enc, node_name| {
-                            if node_name == "Composite Pass" && active_effect.is_milkdrop() {
-                                active_effect.render_blurs(enc, &self.device);
-                            }
-                        });
+                        graph.execute_with_callback(
+                            &mut encoder,
+                            &self.render_target.view,
+                            &external_textures,
+                            features,
+                            |enc, node_name| {
+                                if node_name == "Composite Pass" && active_effect.is_milkdrop() {
+                                    active_effect.render_blurs(enc, &self.device);
+                                }
+                            },
+                        );
                     } else {
-                        active_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                        active_effect.render(
+                            &mut encoder,
+                            &self.render_target.view,
+                            Some(&self.intermediate_target.view),
+                            Some(&self.feedback_target.view),
+                        );
                     }
                 }
                 Err(err) => {
                     // Write error entry to log
-                    let name = registry.presets[active_idx % registry.presets.len()].name.clone();
+                    let name = registry.presets[active_idx % registry.presets.len()]
+                        .name
+                        .clone();
                     crate::shaders::log_shader_error(&name, &err);
-                    tracing::warn!("Preset '{}' failed to compile: {}. Trying fallback.", name, err);
+                    tracing::warn!(
+                        "Preset '{}' failed to compile: {}. Trying fallback.",
+                        name,
+                        err
+                    );
                     if let Some(ref state_arc) = self.engine_state {
                         if let Ok(mut s) = state_arc.lock() {
                             s.last_hot_reload_error = Some(err.clone());
@@ -571,7 +733,9 @@ impl GpuRenderer {
                     // 1. Try last_successful_index
                     if let Some(prev_idx) = self.last_successful_index {
                         if prev_idx != active_idx {
-                            if let Ok(prev_effect) = registry.get_or_compile_effect(prev_idx, &self.device, &self.config) {
+                            if let Ok(prev_effect) =
+                                registry.get_or_compile_effect(prev_idx, &self.device, &self.config)
+                            {
                                 prev_effect.update(
                                     &self.queue,
                                     features,
@@ -579,16 +743,36 @@ impl GpuRenderer {
                                     dt_secs,
                                     (self.config.width, self.config.height),
                                 );
-                                prev_effect.bind_textures(&self.device, at_view, at_fft_view, at_wave_view, &self.feedback_target.view, &self.intermediate_target.view);
+                                prev_effect.bind_textures(
+                                    &self.device,
+                                    at_view,
+                                    at_fft_view,
+                                    at_wave_view,
+                                    &self.feedback_target.view,
+                                    &self.intermediate_target.view,
+                                );
                                 if let Some(graph) = prev_effect.render_graph() {
                                     let external_textures = [("audio".to_string(), at_view)];
-                                    graph.execute_with_callback(&mut encoder, &self.render_target.view, &external_textures, features, |enc, node_name| {
-                                        if node_name == "Composite Pass" && prev_effect.is_milkdrop() {
-                                            prev_effect.render_blurs(enc, &self.device);
-                                        }
-                                    });
+                                    graph.execute_with_callback(
+                                        &mut encoder,
+                                        &self.render_target.view,
+                                        &external_textures,
+                                        features,
+                                        |enc, node_name| {
+                                            if node_name == "Composite Pass"
+                                                && prev_effect.is_milkdrop()
+                                            {
+                                                prev_effect.render_blurs(enc, &self.device);
+                                            }
+                                        },
+                                    );
                                 } else {
-                                    prev_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                    prev_effect.render(
+                                        &mut encoder,
+                                        &self.render_target.view,
+                                        Some(&self.intermediate_target.view),
+                                        Some(&self.feedback_target.view),
+                                    );
                                 }
                                 fallback_active_idx = Some(prev_idx);
                                 fallback_success = true;
@@ -599,7 +783,9 @@ impl GpuRenderer {
                     // 2. If no success, fall back to "Equaliser Bars"
                     if !fallback_success {
                         if let Some(eq_idx) = registry.find_by_name("Equaliser Bars") {
-                            if let Ok(eq_effect) = registry.get_or_compile_effect(eq_idx, &self.device, &self.config) {
+                            if let Ok(eq_effect) =
+                                registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
+                            {
                                 self.last_successful_index = Some(eq_idx);
                                 eq_effect.update(
                                     &self.queue,
@@ -610,9 +796,19 @@ impl GpuRenderer {
                                 );
                                 if let Some(graph) = eq_effect.render_graph() {
                                     let external_textures = [("audio".to_string(), at_view)];
-                                    graph.execute(&mut encoder, &self.render_target.view, &external_textures, features);
+                                    graph.execute(
+                                        &mut encoder,
+                                        &self.render_target.view,
+                                        &external_textures,
+                                        features,
+                                    );
                                 } else {
-                                    eq_effect.render(&mut encoder, &self.render_target.view, Some(&self.intermediate_target.view), Some(&self.feedback_target.view));
+                                    eq_effect.render(
+                                        &mut encoder,
+                                        &self.render_target.view,
+                                        Some(&self.intermediate_target.view),
+                                        Some(&self.feedback_target.view),
+                                    );
                                 }
                                 fallback_active_idx = Some(eq_idx);
                                 fallback_success = true;
@@ -639,7 +835,9 @@ impl GpuRenderer {
             registry.active = idx;
         }
 
-        let is_milkdrop = if let Ok(active_effect) = registry.get_or_compile_effect(registry.active, &self.device, &self.config) {
+        let is_milkdrop = if let Ok(active_effect) =
+            registry.get_or_compile_effect(registry.active, &self.device, &self.config)
+        {
             active_effect.is_milkdrop()
         } else {
             false
@@ -650,25 +848,20 @@ impl GpuRenderer {
             &self.audio_texture_isf_fft,
             &self.audio_texture_isf_wave,
         ) {
-            let bins_l = if is_milkdrop { &features.milkdrop_bins_l } else { &features.linear_bins_l };
-            let bins_r = if is_milkdrop { &features.milkdrop_bins_r } else { &features.linear_bins_r };
+            let bins_l = if is_milkdrop {
+                &features.milkdrop_bins_l
+            } else {
+                &features.linear_bins_l
+            };
+            let bins_r = if is_milkdrop {
+                &features.milkdrop_bins_r
+            } else {
+                &features.linear_bins_r
+            };
 
-            at.write_combined_data(
-                &self.queue,
-                bins_l,
-                bins_r,
-                &features.waveform,
-            );
-            at_fft.write_isf_fft_data(
-                &self.queue,
-                bins_l,
-                bins_r,
-            );
-            at_wave.write_isf_wave_data(
-                &self.queue,
-                &features.waveform_l,
-                &features.waveform_r,
-            );
+            at.write_combined_data(&self.queue, bins_l, bins_r, &features.waveform);
+            at_fft.write_isf_fft_data(&self.queue, bins_l, bins_r);
+            at_wave.write_isf_wave_data(&self.queue, &features.waveform_l, &features.waveform_r);
         }
 
         drop(registry_guard);
@@ -680,8 +873,6 @@ impl GpuRenderer {
         self.queue.submit(std::iter::once(encoder.finish()));
         Ok(())
     }
-
-
 
     pub fn handle_preset_switch(
         &mut self,
@@ -736,25 +927,27 @@ impl GpuRenderer {
     pub fn map_current_write_buffer(&self) {
         let idx = self.current_write_buffer_idx;
         let mapped = Arc::clone(&self.mapped_flags[idx]);
-        
+
         let mapping_id = self.mapping_ids[idx].fetch_add(1, Ordering::SeqCst) + 1;
         let mapping_ids_clone = Arc::clone(&self.mapping_ids[idx]);
 
         mapped.store(BUFFER_STATE_MAPPING, Ordering::SeqCst);
-        self.readback_buffers[idx].slice(..).map_async(wgpu::MapMode::Read, move |result| {
-            if mapping_ids_clone.load(Ordering::SeqCst) == mapping_id {
-                if result.is_ok() {
-                    mapped.store(BUFFER_STATE_MAPPED, Ordering::SeqCst);
-                } else {
-                    mapped.store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+        self.readback_buffers[idx]
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                if mapping_ids_clone.load(Ordering::SeqCst) == mapping_id {
+                    if result.is_ok() {
+                        mapped.store(BUFFER_STATE_MAPPED, Ordering::SeqCst);
+                    } else {
+                        mapped.store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+                    }
                 }
-            }
-        });
+            });
     }
 
     pub fn readback_pixels(&mut self, dest: &mut [u8]) -> Result<(), GpuError> {
         let read_idx = 1 - self.current_write_buffer_idx;
-        
+
         // Wait for the GPU to complete the mapping. device.poll(Maintain::Wait) processes
         // asynchronous mapping callbacks. A single call is sufficient.
         if self.mapped_flags[read_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING {
@@ -768,16 +961,16 @@ impl GpuRenderer {
 
         let buffer_slice = self.readback_buffers[read_idx].slice(..);
         let data = buffer_slice.get_mapped_range();
-        
+
         let padded = self.padded_bytes_per_row as usize;
         let unpadded_row = (self.config.width * 4) as usize;
-        
+
         let required = (self.config.height as usize) * unpadded_row;
         if dest.len() < required {
             drop(data);
             return Err(GpuError::BufferTooSmall);
         }
-        
+
         let mut dest_offset = 0;
         for row in 0..self.config.height as usize {
             let start = row * padded;
@@ -822,7 +1015,10 @@ mod tests {
                 backends: wgpu::Backends::all(),
                 ..Default::default()
             });
-            instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await.is_some()
+            instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .is_some()
         });
 
         if !has_gpu {
@@ -861,7 +1057,10 @@ mod tests {
                 backends: wgpu::Backends::all(),
                 ..Default::default()
             });
-            instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await.is_some()
+            instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .is_some()
         });
 
         if !has_gpu {
@@ -879,21 +1078,25 @@ mod tests {
         assert!(matches!(res, Err(GpuError::NotReady)));
 
         // Frame 0: call begin_readback(), submit command, and map current write buffer (index 0)
-        let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Test Encoder Frame 0"),
-        });
+        let mut encoder = renderer
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Test Encoder Frame 0"),
+            });
         renderer.begin_readback(&mut encoder);
         renderer.queue.submit(std::iter::once(encoder.finish()));
         renderer.map_current_write_buffer();
-        
+
         // At Frame 0, reading from read_idx = 1 (Buffer 1, which has never been mapped) should return NotReady
         let res = renderer.readback_pixels(&mut dest);
         assert!(matches!(res, Err(GpuError::NotReady)));
 
         // Frame 1: call begin_readback(), submit command, and map current write buffer (index 1)
-        let mut encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Test Encoder Frame 1"),
-        });
+        let mut encoder = renderer
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Test Encoder Frame 1"),
+            });
         renderer.begin_readback(&mut encoder);
         renderer.queue.submit(std::iter::once(encoder.finish()));
         renderer.map_current_write_buffer();

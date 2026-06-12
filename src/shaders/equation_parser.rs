@@ -162,14 +162,15 @@ mod tests {
         assert_eq!(prep, "n+=1");
 
         let input_nested = "loop(bd_oct, bd_slot += 1););";
-        let rewritten_nested = crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(input_nested);
+        let rewritten_nested =
+            crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(input_nested);
         let elements_nested = parse_to_elements(&rewritten_nested);
         let statements = split_by_char(&elements_nested, ';');
         assert_eq!(statements.len(), 3); // "loop(bd_oct, bd_slot += 1)" and two empty statements
-        
+
         let prep_stmt0 = preprocess_elements_raw(&statements[0]);
         assert_eq!(prep_stmt0, "loop(bd_oct,  bd_slot += 1)");
-        
+
         let prep_stmt1 = preprocess_elements_raw(&statements[1]);
         assert_eq!(prep_stmt1.trim(), "");
     }
@@ -181,7 +182,8 @@ mod tests {
         assert_eq!(rewritten, "stickybit = mod(time, 2);");
 
         let input_nested = "prog = (prog+beat)%8;";
-        let rewritten_nested = crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(input_nested);
+        let rewritten_nested =
+            crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(input_nested);
         assert_eq!(rewritten_nested, "prog = mod((prog+beat), 8);");
     }
 }

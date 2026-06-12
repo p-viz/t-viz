@@ -30,7 +30,9 @@ pub fn evaluate_shapes(
     for s_idx in 0..4 {
         let enabled_key = format!("shapecode_{}_enabled", s_idx);
         let enabled = get_context_f64(context, &enabled_key, 0.0) != 0.0;
-        if !enabled { continue; }
+        if !enabled {
+            continue;
+        }
 
         let s_x = get_context_f64(context, &format!("shapecode_{}_x", s_idx), 0.5);
         let s_y = get_context_f64(context, &format!("shapecode_{}_y", s_idx), 0.5);
@@ -51,15 +53,20 @@ pub fn evaluate_shapes(
         let s_border_b = get_context_f64(context, &format!("shapecode_{}_border_b", s_idx), 1.0);
         let s_border_a = get_context_f64(context, &format!("shapecode_{}_border_a", s_idx), 0.0);
 
-        let s_textured = get_context_f64(context, &format!("shapecode_{}_textured", s_idx), 0.0) != 0.0;
+        let s_textured =
+            get_context_f64(context, &format!("shapecode_{}_textured", s_idx), 0.0) != 0.0;
         let s_tex_ang = get_context_f64(context, &format!("shapecode_{}_tex_ang", s_idx), 0.0);
         let s_tex_zoom = get_context_f64(context, &format!("shapecode_{}_tex_zoom", s_idx), 1.0);
-        let mut sides = get_context_f64(context, &format!("shapecode_{}_sides", s_idx), 4.0) as usize;
+        let mut sides =
+            get_context_f64(context, &format!("shapecode_{}_sides", s_idx), 4.0) as usize;
         sides = sides.clamp(3, 100);
-        let num_inst = get_context_f64(context, &format!("shapecode_{}_num_inst", s_idx), 1.0) as usize;
+        let num_inst =
+            get_context_f64(context, &format!("shapecode_{}_num_inst", s_idx), 1.0) as usize;
         let num_inst = num_inst.clamp(1, 1024);
-        let additive = get_context_f64(context, &format!("shapecode_{}_additive", s_idx), 0.0) != 0.0;
-        let thick_outline = get_context_f64(context, &format!("shapecode_{}_thickoutline", s_idx), 0.0) != 0.0;
+        let additive =
+            get_context_f64(context, &format!("shapecode_{}_additive", s_idx), 0.0) != 0.0;
+        let thick_outline =
+            get_context_f64(context, &format!("shapecode_{}_thickoutline", s_idx), 0.0) != 0.0;
 
         let states_len = shape_states[s_idx].len();
         if states_len < num_inst {
@@ -68,7 +75,7 @@ pub fn evaluate_shapes(
 
         for inst in 0..num_inst {
             let mut local_vars = shape_states[s_idx][inst].clone();
-            
+
             // Clear standard read-only inputs so they don't shadow updates from parent context
             local_vars.retain(|k, _| {
                 if k.len() > 1 && k.as_bytes()[0] == b'q' {
@@ -76,11 +83,27 @@ pub fn evaluate_shapes(
                         return n < 1 || n > 32;
                     }
                 }
-                !matches!(k.as_str(),
-                    "time" | "fps" | "frame" | "bass" | "mid" | "treble" | "treb"
-                    | "bass_att" | "mid_att" | "treble_att" | "treb_att"
-                    | "aspectx" | "aspecty" | "pixelsx" | "pixelsy"
-                    | "resolution_w" | "resolution_h" | "meshx" | "meshy"
+                !matches!(
+                    k.as_str(),
+                    "time"
+                        | "fps"
+                        | "frame"
+                        | "bass"
+                        | "mid"
+                        | "treble"
+                        | "treb"
+                        | "bass_att"
+                        | "mid_att"
+                        | "treble_att"
+                        | "treb_att"
+                        | "aspectx"
+                        | "aspecty"
+                        | "pixelsx"
+                        | "pixelsy"
+                        | "resolution_w"
+                        | "resolution_h"
+                        | "meshx"
+                        | "meshy"
                 )
             });
 
@@ -103,7 +126,11 @@ pub fn evaluate_shapes(
             upsert(&mut local_vars, "border_b", Value::Float(s_border_b));
             upsert(&mut local_vars, "border_a", Value::Float(s_border_a));
             upsert(&mut local_vars, "sides", Value::Float(sides as f64));
-            upsert(&mut local_vars, "textured", Value::Float(if s_textured { 1.0 } else { 0.0 }));
+            upsert(
+                &mut local_vars,
+                "textured",
+                Value::Float(if s_textured { 1.0 } else { 0.0 }),
+            );
             upsert(&mut local_vars, "tex_ang", Value::Float(s_tex_ang));
             upsert(&mut local_vars, "tex_zoom", Value::Float(s_tex_zoom));
 
@@ -145,7 +172,8 @@ pub fn evaluate_shapes(
             let fborder_a = get_map_f64(&local_vars, "border_a", s_border_a);
             let fsides = get_map_f64(&local_vars, "sides", sides as f64) as usize;
             let fsides = fsides.clamp(3, 100);
-            let _ftextured = get_map_f64(&local_vars, "textured", if s_textured { 1.0 } else { 0.0 }) != 0.0;
+            let _ftextured =
+                get_map_f64(&local_vars, "textured", if s_textured { 1.0 } else { 0.0 }) != 0.0;
             let _ftex_ang = get_map_f64(&local_vars, "tex_ang", s_tex_ang);
             let _ftex_zoom = get_map_f64(&local_vars, "tex_zoom", s_tex_zoom);
 
@@ -175,7 +203,11 @@ pub fn evaluate_shapes(
                 shape_vertices.push(perimeter[(j + 1) % fsides]);
             }
 
-            let fill_pipeline = if additive { "shape_fill_additive" } else { "shape_fill" };
+            let fill_pipeline = if additive {
+                "shape_fill_additive"
+            } else {
+                "shape_fill"
+            };
             let fill_offset = out_vertices.len() as u32;
             let fill_count = shape_vertices.len() as u32;
             out_vertices.extend(shape_vertices);
@@ -194,7 +226,12 @@ pub fn evaluate_shapes(
                 // proportional to the shape rather than to screen pixels.
                 let thickness = ((frad * 0.05) as f32).max(0.002);
                 let mut border_vertices = Vec::with_capacity(2 * (fsides + 1));
-                let border_color = [fborder_r as f32, fborder_g as f32, fborder_b as f32, fborder_a as f32];
+                let border_color = [
+                    fborder_r as f32,
+                    fborder_g as f32,
+                    fborder_b as f32,
+                    fborder_a as f32,
+                ];
                 for j in 0..=fsides {
                     let idx = j % fsides;
                     let inner_pos = perimeter[idx].position;
@@ -211,7 +248,11 @@ pub fn evaluate_shapes(
                     });
                 }
 
-                let border_pipeline = if additive { "border_additive" } else { "border" };
+                let border_pipeline = if additive {
+                    "border_additive"
+                } else {
+                    "border"
+                };
                 let border_offset = out_vertices.len() as u32;
                 let border_count = border_vertices.len() as u32;
                 out_vertices.extend(border_vertices);
@@ -232,7 +273,8 @@ pub fn evaluate_shapes(
                     for j in 0..=fsides {
                         let idx = j % fsides;
                         let inner_pos = perimeter[idx].position;
-                        let theta = fang + (idx as f64) * 2.0 * std::f64::consts::PI / (fsides as f64);
+                        let theta =
+                            fang + (idx as f64) * 2.0 * std::f64::consts::PI / (fsides as f64);
                         let ox = (theta.cos() as f32) * thick * aspectx as f32;
                         let oy = (theta.sin() as f32) * thick * aspecty as f32;
                         thick_vertices.push(GeometryVertex {

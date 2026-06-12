@@ -54,11 +54,15 @@ pub fn render_info_bar(
     if gw < min_text_width {
         let short_name: String = filename.chars().take(gw.saturating_sub(1)).collect();
         for (x, ch) in short_name.chars().enumerate() {
-            grid.set_cell(x as u32, info_row, CharCell {
-                character: ch,
-                fg: Color::White,
-                bg: Color::Black,
-            });
+            grid.set_cell(
+                x as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
         }
         return;
     }
@@ -69,7 +73,9 @@ pub fn render_info_bar(
     let audio_start_col = separator_col + 2;
 
     let elapsed_str = format_duration(elapsed);
-    let total_str = total.map(format_duration).unwrap_or_else(|| "--:--".to_string());
+    let total_str = total
+        .map(format_duration)
+        .unwrap_or_else(|| "--:--".to_string());
 
     let play_indicator = format!("[{}]", play_state);
     let audio_indicators = {
@@ -113,11 +119,24 @@ pub fn render_info_bar(
         } else if let Some(reason) = preset_skipped_reason {
             format!("preset skipped: {}", reason)
         } else {
-            format!("{} incompatible presets, please see shader-errors.log", skipped_count)
+            format!(
+                "{} incompatible presets, please see shader-errors.log",
+                skipped_count
+            )
         };
         for (x, ch) in msg.chars().enumerate() {
-            if x >= preset_section_width { break; }
-            grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+            if x >= preset_section_width {
+                break;
+            }
+            grid.set_cell(
+                x as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
         }
     } else if !preset_name.is_empty() || !preset_suffix.is_empty() {
         let preset_prefix = "Preset: ";
@@ -133,46 +152,86 @@ pub fn render_info_bar(
 
         // Write prefix (left)
         for (i, ch) in preset_prefix.chars().enumerate() {
-            grid.set_cell(i as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+            grid.set_cell(
+                i as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
         }
         // Write middle (scrolling)
         for (i, ch) in scrolled.chars().enumerate() {
             let x = prefix_end + i;
-            if x >= suffix_start { break; }
-            grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+            if x >= suffix_start {
+                break;
+            }
+            grid.set_cell(
+                x as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
         }
         // Write suffix (right)
         for (i, ch) in preset_suffix.chars().enumerate() {
             let x = suffix_start + i;
-            if x >= separator_col { break; }
-            grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+            if x >= separator_col {
+                break;
+            }
+            grid.set_cell(
+                x as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
         }
     }
 
     // Draw preset/audio separator with 1 blank space padding on each side
     if separator_col < gw {
-        grid.set_cell(separator_col as u32, info_row, CharCell {
-            character: '│',
-            fg: Color::Grey,
-            bg: Color::Black,
-        });
+        grid.set_cell(
+            separator_col as u32,
+            info_row,
+            CharCell {
+                character: '│',
+                fg: Color::Grey,
+                bg: Color::Black,
+            },
+        );
     }
     // Blank space before separator
     if separator_col > 0 {
-        grid.set_cell((separator_col - 1) as u32, info_row, CharCell {
-            character: ' ',
-            fg: Color::Grey,
-            bg: Color::Black,
-        });
+        grid.set_cell(
+            (separator_col - 1) as u32,
+            info_row,
+            CharCell {
+                character: ' ',
+                fg: Color::Grey,
+                bg: Color::Black,
+            },
+        );
     }
     // Blank space after separator
     let space_after = separator_col + 1;
     if space_after < gw {
-        grid.set_cell(space_after as u32, info_row, CharCell {
-            character: ' ',
-            fg: Color::Grey,
-            bg: Color::Black,
-        });
+        grid.set_cell(
+            space_after as u32,
+            info_row,
+            CharCell {
+                character: ' ',
+                fg: Color::Grey,
+                bg: Color::Black,
+            },
+        );
     }
 
     let audio_prefix = "Audio: ";
@@ -188,9 +247,15 @@ pub fn render_info_bar(
         () => {{
             let fields: Vec<&str> = if let Some(tm) = track_meta {
                 let mut f = Vec::new();
-                if !tm.title.is_empty() { f.push(tm.title.as_str()); }
-                if !tm.album.is_empty() { f.push(tm.album.as_str()); }
-                if !tm.artist.is_empty() { f.push(tm.artist.as_str()); }
+                if !tm.title.is_empty() {
+                    f.push(tm.title.as_str());
+                }
+                if !tm.album.is_empty() {
+                    f.push(tm.album.as_str());
+                }
+                if !tm.artist.is_empty() {
+                    f.push(tm.artist.as_str());
+                }
                 f
             } else {
                 Vec::new()
@@ -227,9 +292,15 @@ pub fn render_info_bar(
         for i in 0..BAR_WIDTH {
             bar.push(if i < filled { '█' } else { '░' });
         }
-        audio_suffix = format!(" {}{}  {} / {}  {}", play_indicator, audio_indicators, elapsed_str, total_str, bar);
+        audio_suffix = format!(
+            " {}{}  {} / {}  {}",
+            play_indicator, audio_indicators, elapsed_str, total_str, bar
+        );
     } else {
-        audio_suffix = format!(" {}{}  {} / --:--", play_indicator, audio_indicators, elapsed_str);
+        audio_suffix = format!(
+            " {}{}  {} / --:--",
+            play_indicator, audio_indicators, elapsed_str
+        );
     }
 
     if is_demo && !is_loopback && demo_message_frames <= 0 {
@@ -247,19 +318,47 @@ pub fn render_info_bar(
 
     // Write audio prefix (left)
     for (i, ch) in audio_prefix.chars().enumerate() {
-        grid.set_cell((audio_start_col + i) as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+        grid.set_cell(
+            (audio_start_col + i) as u32,
+            info_row,
+            CharCell {
+                character: ch,
+                fg: Color::White,
+                bg: Color::Black,
+            },
+        );
     }
     // Write audio middle (scrolling)
     for (i, ch) in middle_text.chars().enumerate() {
         let x = prefix_end + i;
-        if x >= suffix_start_col { break; }
-        grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+        if x >= suffix_start_col {
+            break;
+        }
+        grid.set_cell(
+            x as u32,
+            info_row,
+            CharCell {
+                character: ch,
+                fg: Color::White,
+                bg: Color::Black,
+            },
+        );
     }
     // Write audio suffix (right)
     for (i, ch) in audio_suffix.chars().enumerate() {
         let x = suffix_start_col + i;
-        if x >= gw { break; }
-        grid.set_cell(x as u32, info_row, CharCell { character: ch, fg: Color::White, bg: Color::Black });
+        if x >= gw {
+            break;
+        }
+        grid.set_cell(
+            x as u32,
+            info_row,
+            CharCell {
+                character: ch,
+                fg: Color::White,
+                bg: Color::Black,
+            },
+        );
     }
 
     // Extended metadata row (Full mode only — right-aligned in audio section)
@@ -274,12 +373,18 @@ pub fn render_info_bar(
             if let Some(er) = extended_row {
                 for (i, ch) in meta.chars().enumerate() {
                     let x = meta_x + i;
-                    if x >= gw { break; }
-                    grid.set_cell(x as u32, er, CharCell {
-                        character: ch,
-                        fg: Color::White,
-                        bg: Color::Black,
-                    });
+                    if x >= gw {
+                        break;
+                    }
+                    grid.set_cell(
+                        x as u32,
+                        er,
+                        CharCell {
+                            character: ch,
+                            fg: Color::White,
+                            bg: Color::Black,
+                        },
+                    );
                 }
             }
         } else if is_demo {
@@ -289,12 +394,18 @@ pub fn render_info_bar(
             if let Some(er) = extended_row {
                 for (i, ch) in meta.chars().enumerate() {
                     let x = meta_x + i;
-                    if x >= gw { break; }
-                    grid.set_cell(x as u32, er, CharCell {
-                        character: ch,
-                        fg: Color::White,
-                        bg: Color::Black,
-                    });
+                    if x >= gw {
+                        break;
+                    }
+                    grid.set_cell(
+                        x as u32,
+                        er,
+                        CharCell {
+                            character: ch,
+                            fg: Color::White,
+                            bg: Color::Black,
+                        },
+                    );
                 }
             }
         } else if let Some(fmt) = format_info {
@@ -313,12 +424,18 @@ pub fn render_info_bar(
                 let meta_x = gw.saturating_sub(meta_len);
                 for (i, ch) in meta.chars().enumerate() {
                     let x = meta_x + i;
-                    if x >= gw { break; }
-                    grid.set_cell(x as u32, er, CharCell {
-                        character: ch,
-                        fg: Color::White,
-                        bg: Color::Black,
-                    });
+                    if x >= gw {
+                        break;
+                    }
+                    grid.set_cell(
+                        x as u32,
+                        er,
+                        CharCell {
+                            character: ch,
+                            fg: Color::White,
+                            bg: Color::Black,
+                        },
+                    );
                 }
             }
         }
@@ -328,11 +445,15 @@ pub fn render_info_bar(
 fn clear_grid_row(grid: &mut CharGrid, row: u32) {
     let gw = grid.width() as usize;
     for x in 0..gw {
-        grid.set_cell(x as u32, row, CharCell {
-            character: ' ',
-            fg: Color::White,
-            bg: Color::Black,
-        });
+        grid.set_cell(
+            x as u32,
+            row,
+            CharCell {
+                character: ' ',
+                fg: Color::White,
+                bg: Color::Black,
+            },
+        );
     }
 }
 

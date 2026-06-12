@@ -1,10 +1,12 @@
+use super::VisualEffect;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline;
-use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, PassLoadOp, FullscreenQuadDraw};
-use super::VisualEffect;
+use crate::renderer::{
+    FullscreenQuadDraw, PassLoadOp, RenderConfig, RenderGraph, RenderGraphNode, ShaderUniforms,
+};
 use crate::vis::bind_group;
-use bytemuck::cast_slice;
 use bytemuck::Zeroable;
+use bytemuck::cast_slice;
 use std::borrow::Cow;
 use wgpu::util::DeviceExt;
 
@@ -23,10 +25,7 @@ pub struct WgslEffect {
 }
 
 impl WgslEffect {
-    pub fn new(
-        name: impl Into<String>,
-        wgsl_source: String,
-    ) -> Self {
+    pub fn new(name: impl Into<String>, wgsl_source: String) -> Self {
         Self {
             name: name.into(),
             pipeline: None,
@@ -81,7 +80,8 @@ impl VisualEffect for WgslEffect {
     }
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
-        let layout_entries = crate::vis::dynamic_effect::create_base_layout_entries(true, false, false);
+        let layout_entries =
+            crate::vis::dynamic_effect::create_base_layout_entries(true, false, false);
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(&format!("{} BGL", self.name)),
             entries: &layout_entries,
@@ -106,8 +106,13 @@ impl VisualEffect for WgslEffect {
 
         let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Dummy iChannel Texture"),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -138,42 +143,45 @@ impl VisualEffect for WgslEffect {
             push_constant_ranges: &[],
         });
 
-        let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
+        let vs_module =
+            device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
         let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(&format!("{} Shader", self.name)),
             source: wgpu::ShaderSource::Wgsl(Cow::Owned(self.wgsl_source.clone())),
         });
 
-        self.pipeline = Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(&format!("{} Pipeline", self.name)),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &vs_module,
-                entry_point: "vs_main",
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &fs_module,
-                entry_point: "fs_main",
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.texture_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+        self.pipeline = Some(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(&format!("{} Pipeline", self.name)),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &vs_module,
+                    entry_point: "vs_main",
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &fs_module,
+                    entry_point: "fs_main",
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: config.texture_format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        }));
+        );
 
         let mut graph = RenderGraph::new();
         graph.add_node(RenderGraphNode {

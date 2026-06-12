@@ -1,6 +1,6 @@
-use wgpu;
-use std::borrow::Cow;
 use crate::shaders::math_engine::WarpVertex;
+use std::borrow::Cow;
+use wgpu;
 
 /// MilkDrop multi-pass rendering pipelines.
 ///
@@ -79,11 +79,12 @@ impl MilkDropPipelines {
             label: Some("Decay FS"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(decay_fs_src)),
         });
-        let decay_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Decay Pipeline Layout"),
-            bind_group_layouts: &[],
-            push_constant_ranges: &[],
-        });
+        let decay_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Decay Pipeline Layout"),
+                bind_group_layouts: &[],
+                push_constant_ranges: &[],
+            });
         let decay_blend = wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::Zero,

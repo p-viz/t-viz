@@ -92,7 +92,6 @@ impl Engine {
         self.audio.channels()
     }
 
-
     /// Expose dedicated FFT snapshot buffer.
     ///
     /// Updated by the decode thread each cycle. The main loop reads from this

@@ -1,10 +1,13 @@
+use super::VisualEffect;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline;
-use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, FullscreenQuadDraw};
+use crate::renderer::{
+    FullscreenQuadDraw, NodeInput, PassLoadOp, RenderConfig, RenderGraph, RenderGraphNode,
+    ShaderUniforms,
+};
 use crate::shaders::ShaderToyMetadata;
-use super::VisualEffect;
-use bytemuck::cast_slice;
 use bytemuck::Zeroable;
+use bytemuck::cast_slice;
 use std::borrow::Cow;
 use wgpu::util::DeviceExt;
 
@@ -21,10 +24,7 @@ pub struct ShaderToyEffect {
 }
 
 impl ShaderToyEffect {
-    pub fn new(
-        name: impl Into<String>,
-        shadertoy_metadata: ShaderToyMetadata,
-    ) -> Self {
+    pub fn new(name: impl Into<String>, shadertoy_metadata: ShaderToyMetadata) -> Self {
         Self {
             name: name.into(),
             bind_group_layout: None,
@@ -73,7 +73,8 @@ impl VisualEffect for ShaderToyEffect {
     }
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
-        let layout_entries = crate::vis::dynamic_effect::create_base_layout_entries(true, false, false);
+        let layout_entries =
+            crate::vis::dynamic_effect::create_base_layout_entries(true, false, false);
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(&format!("{} BGL", self.name)),
             entries: &layout_entries,
@@ -98,8 +99,13 @@ impl VisualEffect for ShaderToyEffect {
 
         let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Dummy iChannel Texture"),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -121,7 +127,11 @@ impl VisualEffect for ShaderToyEffect {
                 continue;
             }
             let is_image = pass.type_ == "image";
-            let output = if is_image { None } else { Some(pass.name.clone()) };
+            let output = if is_image {
+                None
+            } else {
+                Some(pass.name.clone())
+            };
 
             let mut inputs = Vec::new();
             for input in &pass.inputs {
@@ -164,7 +174,8 @@ impl VisualEffect for ShaderToyEffect {
                 }
             }
 
-            let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
+            let vs_module =
+                device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
             let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(&format!("{} Pass Shader: {}", self.name, pass.name)),
                 source: wgpu::ShaderSource::Wgsl(Cow::Owned(pass.wgsl.as_ref().unwrap().clone())),
@@ -255,11 +266,7 @@ impl VisualEffect for ShaderToyEffect {
         _audio_view_isf_fft: &wgpu::TextureView,
         _audio_view_isf_wave: &wgpu::TextureView,
     ) {
-        crate::vis::dynamic_effect::recreate_shadertoy_bind_groups(
-            self,
-            device,
-            audio_view,
-        );
+        crate::vis::dynamic_effect::recreate_shadertoy_bind_groups(self, device, audio_view);
     }
 
     fn bind_textures(
@@ -271,15 +278,14 @@ impl VisualEffect for ShaderToyEffect {
         _feedback_view: &wgpu::TextureView,
         _intermediate_view: &wgpu::TextureView,
     ) {
-        crate::vis::dynamic_effect::recreate_shadertoy_bind_groups(
-            self,
-            device,
-            audio_view,
-        );
+        crate::vis::dynamic_effect::recreate_shadertoy_bind_groups(self, device, audio_view);
     }
 
     fn is_multi_pass(&self) -> bool {
-        let pass_count = self.shadertoy_metadata.passes.iter()
+        let pass_count = self
+            .shadertoy_metadata
+            .passes
+            .iter()
             .filter(|p| p.type_ != "common")
             .count();
         pass_count > 1

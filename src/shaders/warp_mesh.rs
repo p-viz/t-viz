@@ -87,12 +87,30 @@ pub fn generate_warp_mesh(
     // fragment shader will apply the displacement (per-pixel).
     vec![
         // Triangle 1: top-left, bottom-left, top-right
-        WarpVertex { position: [-1.0,  1.0], uv: [0.0, 0.0] },
-        WarpVertex { position: [-1.0, -1.0], uv: [0.0, 1.0] },
-        WarpVertex { position: [ 1.0,  1.0], uv: [1.0, 0.0] },
+        WarpVertex {
+            position: [-1.0, 1.0],
+            uv: [0.0, 0.0],
+        },
+        WarpVertex {
+            position: [-1.0, -1.0],
+            uv: [0.0, 1.0],
+        },
+        WarpVertex {
+            position: [1.0, 1.0],
+            uv: [1.0, 0.0],
+        },
         // Triangle 2: top-right, bottom-left, bottom-right
-        WarpVertex { position: [ 1.0,  1.0], uv: [1.0, 0.0] },
-        WarpVertex { position: [-1.0, -1.0], uv: [0.0, 1.0] },
-        WarpVertex { position: [ 1.0, -1.0], uv: [1.0, 1.0] },
+        WarpVertex {
+            position: [1.0, 1.0],
+            uv: [1.0, 0.0],
+        },
+        WarpVertex {
+            position: [-1.0, -1.0],
+            uv: [0.0, 1.0],
+        },
+        WarpVertex {
+            position: [1.0, -1.0],
+            uv: [1.0, 1.0],
+        },
     ]
 }

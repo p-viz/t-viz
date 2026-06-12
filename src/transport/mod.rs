@@ -5,7 +5,7 @@ pub mod grid;
 pub mod info_bar;
 pub mod output;
 
-pub use capabilities::{capabilities_string, Capabilities, TerminalKind};
+pub use capabilities::{Capabilities, TerminalKind, capabilities_string};
 pub use convert::pixels_to_grid;
 pub use glyphs::GlyphRenderer;
 pub use grid::CharCell;

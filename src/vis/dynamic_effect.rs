@@ -1,15 +1,15 @@
-use crate::fft::features::AudioFeatures;
-use crate::renderer::{RenderConfig, RenderGraph, NodeInput, RenderGraphDraw};
-use crate::shaders::isf::IsfMetadata;
-use crate::shaders::ShaderToyMetadata;
-use crate::shaders::math_engine::MathEngine;
-use crate::shaders::math_engine::DynamicDrawCall;
+use super::GeometryPipelines;
 use super::VisualEffect;
-use super::wgsl_effect::WgslEffect;
-use super::shadertoy_effect::ShaderToyEffect;
 use super::isf_effect::IsfEffect;
 use super::milkdrop_effect::MilkDropEffect;
-use super::{GeometryPipelines};
+use super::shadertoy_effect::ShaderToyEffect;
+use super::wgsl_effect::WgslEffect;
+use crate::fft::features::AudioFeatures;
+use crate::renderer::{NodeInput, RenderConfig, RenderGraph, RenderGraphDraw};
+use crate::shaders::ShaderToyMetadata;
+use crate::shaders::isf::IsfMetadata;
+use crate::shaders::math_engine::DynamicDrawCall;
+use crate::shaders::math_engine::MathEngine;
 use std::sync::{Arc, Mutex};
 
 /// Holds MilkDrop noise texture resources.
@@ -53,13 +53,20 @@ pub struct MilkDropGeometryDraw {
 
 impl RenderGraphDraw for MilkDropGeometryDraw {
     fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
-        let draw_calls = self.geom_draw_calls.lock().unwrap_or_else(|e| e.into_inner());
-        if draw_calls.is_empty() { return; }
+        let draw_calls = self
+            .geom_draw_calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if draw_calls.is_empty() {
+            return;
+        }
 
         pass.set_vertex_buffer(0, self.geom_vertex_buffer.slice(..));
 
         for draw in &*draw_calls {
-            if draw.vertex_count == 0 { continue; }
+            if draw.vertex_count == 0 {
+                continue;
+            }
             let pipeline = match draw.pipeline_type.as_str() {
                 "shape_fill" => Some(&self.geom_pipelines.shape_fill_pipeline),
                 "shape_fill_additive" => Some(&self.geom_pipelines.shape_fill_additive_pipeline),
@@ -73,7 +80,10 @@ impl RenderGraphDraw for MilkDropGeometryDraw {
             };
             if let Some(pipe) = pipeline {
                 pass.set_pipeline(pipe);
-                pass.draw(draw.vertex_offset..(draw.vertex_offset + draw.vertex_count), 0..1);
+                pass.draw(
+                    draw.vertex_offset..(draw.vertex_offset + draw.vertex_count),
+                    0..1,
+                );
             }
         }
     }
@@ -209,7 +219,10 @@ pub fn recreate_shadertoy_bind_groups(
     device: &wgpu::Device,
     audio_view: &wgpu::TextureView,
 ) {
-    let dummy_view = effect.dummy_texture().as_ref().map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+    let dummy_view = effect
+        .dummy_texture()
+        .as_ref()
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
     let dummy_ref = dummy_view.as_ref().unwrap();
     let sampler = effect.sampler().unwrap();
     let bgl = effect.bind_group_layout().unwrap();
@@ -244,9 +257,13 @@ pub fn recreate_shadertoy_bind_groups(
                     },
                 ];
 
-                let mut channel_views: std::collections::HashMap<u32, &wgpu::TextureView> = std::collections::HashMap::new();
+                let mut channel_views: std::collections::HashMap<u32, &wgpu::TextureView> =
+                    std::collections::HashMap::new();
                 for input in &pass.inputs {
-                    let view: &wgpu::TextureView = if input.type_ == "music" || input.type_ == "musicstream" || input.type_ == "mic" {
+                    let view: &wgpu::TextureView = if input.type_ == "music"
+                        || input.type_ == "musicstream"
+                        || input.type_ == "mic"
+                    {
                         audio_view
                     } else if input.type_ == "buffer" {
                         let fp = input.filepath.as_deref().unwrap_or("");
@@ -279,11 +296,20 @@ pub fn recreate_shadertoy_bind_groups(
                             let is_feedback = dest_idx >= src_idx;
                             if let Some((v0, v1)) = rg.feedback_texture_views.get(dest_name) {
                                 let sw = *swapped.get(dest_name).unwrap_or(&false);
-                                if is_feedback { if sw { v0 } else { v1 } }
-                                else { if sw { v1 } else { v0 } }
-                            } else { dummy_ref }
-                        } else { dummy_ref }
-                    } else { dummy_ref };
+                                if is_feedback {
+                                    if sw { v0 } else { v1 }
+                                } else {
+                                    if sw { v1 } else { v0 }
+                                }
+                            } else {
+                                dummy_ref
+                            }
+                        } else {
+                            dummy_ref
+                        }
+                    } else {
+                        dummy_ref
+                    };
                     channel_views.insert(input.channel as u32, view);
                 }
 
@@ -327,7 +353,10 @@ pub fn recreate_isf_bind_groups(
     feedback_view: Option<&wgpu::TextureView>,
 ) {
     if effect.isf_metadata.passes.is_empty() {
-        let dummy_view = effect.dummy_texture().as_ref().map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+        let dummy_view = effect
+            .dummy_texture()
+            .as_ref()
+            .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
         let dummy_ref = dummy_view.as_ref().unwrap();
         let feed_view = feedback_view.unwrap_or(dummy_ref);
 
@@ -352,7 +381,10 @@ pub fn recreate_isf_bind_groups(
         return;
     }
 
-    let dummy_view = effect.dummy_texture().as_ref().map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+    let dummy_view = effect
+        .dummy_texture()
+        .as_ref()
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
     let dummy_ref = dummy_view.as_ref().unwrap();
     let sampler = effect.sampler().unwrap();
     let bgl = effect.bind_group_layout().unwrap();
@@ -377,7 +409,11 @@ pub fn recreate_isf_bind_groups(
                 };
                 let view = if let Some((v0, v1)) = rg.feedback_texture_views.get(&tex_name) {
                     let sw = *swapped.get(&tex_name).unwrap_or(&false);
-                    if is_fb { if sw { v0 } else { v1 } } else { if sw { v1 } else { v0 } }
+                    if is_fb {
+                        if sw { v0 } else { v1 }
+                    } else {
+                        if sw { v1 } else { v0 }
+                    }
                 } else if !is_fb {
                     rg.texture_views.get(&tex_name).unwrap_or(dummy_ref)
                 } else {
@@ -385,19 +421,46 @@ pub fn recreate_isf_bind_groups(
                 };
 
                 let mut entries = vec![
-                    wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: storage_buffer.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(dummy_ref) },
-                    wgpu::BindGroupEntry { binding: 24, resource: wgpu::BindingResource::Sampler(sampler) },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: storage_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(dummy_ref),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 24,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
                 ];
                 if let Some(buf) = isf_buf {
-                    entries.push(wgpu::BindGroupEntry { binding: 2, resource: buf.as_entire_binding() });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: buf.as_entire_binding(),
+                    });
                 }
-                entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(view) });
-                entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(sampler) });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(view),
+                });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                });
                 for n in 1..10 {
-                    entries.push(wgpu::BindGroupEntry { binding: (4 + n * 2) as u32, resource: wgpu::BindingResource::TextureView(dummy_ref) });
-                    entries.push(wgpu::BindGroupEntry { binding: (4 + n * 2 + 1) as u32, resource: wgpu::BindingResource::Sampler(sampler) });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: (4 + n * 2) as u32,
+                        resource: wgpu::BindingResource::TextureView(dummy_ref),
+                    });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: (4 + n * 2 + 1) as u32,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    });
                 }
 
                 let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -412,17 +475,34 @@ pub fn recreate_isf_bind_groups(
             if node.name.starts_with("Pass ") {
                 let pass_idx: usize = node.name["Pass ".len()..].parse().unwrap_or(0);
                 let mut entries = vec![
-                    wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: storage_buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: storage_buffer.as_entire_binding(),
+                    },
                 ];
                 if let Some(buf) = isf_buf {
-                    entries.push(wgpu::BindGroupEntry { binding: 2, resource: buf.as_entire_binding() });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: buf.as_entire_binding(),
+                    });
                 }
-                entries.push(wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(dummy_ref) });
-                entries.push(wgpu::BindGroupEntry { binding: 24, resource: wgpu::BindingResource::Sampler(sampler) });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(dummy_ref),
+                });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 24,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                });
 
                 let mut channel_views: Vec<(u32, &wgpu::TextureView)> = Vec::new();
-                let has_audio_input = isf_inputs.iter().any(|p| p.type_ == "audio" || p.type_ == "audioFFT");
+                let has_audio_input = isf_inputs
+                    .iter()
+                    .any(|p| p.type_ == "audio" || p.type_ == "audioFFT");
                 let mut next_channel = if has_audio_input { 2 } else { 1 };
                 let mut mapped_first_image = false;
 
@@ -453,7 +533,11 @@ pub fn recreate_isf_bind_groups(
                         let is_fb = other_pass_idx >= pass_idx;
                         let view = if let Some((v0, v1)) = rg.feedback_texture_views.get(target) {
                             let sw = *swapped.get(target).unwrap_or(&false);
-                            if is_fb { if sw { v0 } else { v1 } } else { if sw { v1 } else { v0 } }
+                            if is_fb {
+                                if sw { v0 } else { v1 }
+                            } else {
+                                if sw { v1 } else { v0 }
+                            }
                         } else if !is_fb {
                             rg.texture_views.get(target).unwrap_or(dummy_ref)
                         } else {
@@ -464,9 +548,19 @@ pub fn recreate_isf_bind_groups(
                 }
 
                 for n in 0..10 {
-                    let view = channel_views.iter().find(|(ch, _)| *ch == n).map(|(_, v)| *v).unwrap_or(dummy_ref);
-                    entries.push(wgpu::BindGroupEntry { binding: (4 + n * 2) as u32, resource: wgpu::BindingResource::TextureView(view) });
-                    entries.push(wgpu::BindGroupEntry { binding: (4 + n * 2 + 1) as u32, resource: wgpu::BindingResource::Sampler(sampler) });
+                    let view = channel_views
+                        .iter()
+                        .find(|(ch, _)| *ch == n)
+                        .map(|(_, v)| *v)
+                        .unwrap_or(dummy_ref);
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: (4 + n * 2) as u32,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: (4 + n * 2 + 1) as u32,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    });
                 }
 
                 let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -492,7 +586,10 @@ pub fn recreate_milkdrop_bind_groups(
     device: &wgpu::Device,
     audio_view: &wgpu::TextureView,
 ) {
-    let dummy_view = effect.dummy_texture().as_ref().map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+    let dummy_view = effect
+        .dummy_texture()
+        .as_ref()
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
     let dummy_ref = dummy_view.as_ref().unwrap();
     let sampler = effect.sampler().unwrap();
     let bgl = effect.bind_group_layout().unwrap();
@@ -504,8 +601,18 @@ pub fn recreate_milkdrop_bind_groups(
     let noise_mq = effect.noise_textures().as_ref().map(|nt| &nt.mq.1);
     let noise_hq = effect.noise_textures().as_ref().map(|nt| &nt.hq.1);
     let noise_vol = effect.noise_textures().as_ref().map(|nt| &nt.vol_hq.1);
-    let blur_views: Vec<_> = (0..3).map(|i| effect.blur_textures().get(i).and_then(|o| o.as_ref().map(|(_, v)| v))).collect();
-    let rand_view = effect.rand_textures().get(0).and_then(|o| o.as_ref().map(|(_, v)| v));
+    let blur_views: Vec<_> = (0..3)
+        .map(|i| {
+            effect
+                .blur_textures()
+                .get(i)
+                .and_then(|o| o.as_ref().map(|(_, v)| v))
+        })
+        .collect();
+    let rand_view = effect
+        .rand_textures()
+        .get(0)
+        .and_then(|o| o.as_ref().map(|(_, v)| v));
 
     // Create bind groups in an immutable-borrow scope
     let new_bgs: Vec<(usize, Option<wgpu::BindGroup>)> = {
@@ -520,8 +627,14 @@ pub fn recreate_milkdrop_bind_groups(
             }
 
             let mut entries = vec![
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: storage_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: storage_buffer.as_entire_binding(),
+                },
             ];
 
             let input_view: &wgpu::TextureView = if !node.inputs.is_empty() {
@@ -532,19 +645,42 @@ pub fn recreate_milkdrop_bind_groups(
                 };
                 if let Some((v0, v1)) = rg.feedback_texture_views.get(&tex_name) {
                     let sw = *swapped.get(&tex_name).unwrap_or(&false);
-                    if is_fb { if sw { v0 } else { v1 } } else { if sw { v1 } else { v0 } }
-                } else { dummy_ref }
-            } else { dummy_ref };
+                    if is_fb {
+                        if sw { v0 } else { v1 }
+                    } else {
+                        if sw { v1 } else { v0 }
+                    }
+                } else {
+                    dummy_ref
+                }
+            } else {
+                dummy_ref
+            };
 
-            entries.push(wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(input_view) });
-            entries.push(wgpu::BindGroupEntry { binding: 24, resource: wgpu::BindingResource::Sampler(sampler) });
+            entries.push(wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(input_view),
+            });
+            entries.push(wgpu::BindGroupEntry {
+                binding: 24,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            });
 
             if let Some(buf) = md_buf {
-                entries.push(wgpu::BindGroupEntry { binding: 25, resource: buf.as_entire_binding() });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 25,
+                    resource: buf.as_entire_binding(),
+                });
             }
 
-            entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(audio_view) });
-            entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(sampler) });
+            entries.push(wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(audio_view),
+            });
+            entries.push(wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            });
 
             for n in 1..10 {
                 let view: &wgpu::TextureView = match n {
@@ -559,8 +695,14 @@ pub fn recreate_milkdrop_bind_groups(
                     8 => rand_view.unwrap_or(dummy_ref),
                     _ => dummy_ref,
                 };
-                entries.push(wgpu::BindGroupEntry { binding: (4 + n * 2) as u32, resource: wgpu::BindingResource::TextureView(view) });
-                entries.push(wgpu::BindGroupEntry { binding: (4 + n * 2 + 1) as u32, resource: wgpu::BindingResource::Sampler(sampler) });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: (4 + n * 2) as u32,
+                    resource: wgpu::BindingResource::TextureView(view),
+                });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: (4 + n * 2 + 1) as u32,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                });
             }
 
             let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -603,8 +745,12 @@ impl DynamicEffect {
         let name = name.into();
         if let Some(engine) = math_engine {
             DynamicEffect::MilkDrop(MilkDropEffect::new(
-                name, engine, warp_wgsl_source, composite_wgsl_source,
-                per_pixel_wgsl_source, has_custom_warp,
+                name,
+                engine,
+                warp_wgsl_source,
+                composite_wgsl_source,
+                per_pixel_wgsl_source,
+                has_custom_warp,
             ))
         } else if let Some(metadata) = isf_metadata {
             DynamicEffect::Isf(IsfEffect::new(name, metadata, _wgsl_source))
@@ -664,10 +810,18 @@ impl VisualEffect for DynamicEffect {
         feedback_view: Option<&wgpu::TextureView>,
     ) {
         match self {
-            DynamicEffect::Wgsl(e) => e.render(encoder, target_view, intermediate_view, feedback_view),
-            DynamicEffect::ShaderToy(e) => e.render(encoder, target_view, intermediate_view, feedback_view),
-            DynamicEffect::Isf(e) => e.render(encoder, target_view, intermediate_view, feedback_view),
-            DynamicEffect::MilkDrop(e) => e.render(encoder, target_view, intermediate_view, feedback_view),
+            DynamicEffect::Wgsl(e) => {
+                e.render(encoder, target_view, intermediate_view, feedback_view)
+            }
+            DynamicEffect::ShaderToy(e) => {
+                e.render(encoder, target_view, intermediate_view, feedback_view)
+            }
+            DynamicEffect::Isf(e) => {
+                e.render(encoder, target_view, intermediate_view, feedback_view)
+            }
+            DynamicEffect::MilkDrop(e) => {
+                e.render(encoder, target_view, intermediate_view, feedback_view)
+            }
         }
     }
 
@@ -679,10 +833,18 @@ impl VisualEffect for DynamicEffect {
         audio_view_isf_wave: &wgpu::TextureView,
     ) {
         match self {
-            DynamicEffect::Wgsl(e) => e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave),
-            DynamicEffect::ShaderToy(e) => e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave),
-            DynamicEffect::Isf(e) => e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave),
-            DynamicEffect::MilkDrop(e) => e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave),
+            DynamicEffect::Wgsl(e) => {
+                e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave)
+            }
+            DynamicEffect::ShaderToy(e) => {
+                e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave)
+            }
+            DynamicEffect::Isf(e) => {
+                e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave)
+            }
+            DynamicEffect::MilkDrop(e) => {
+                e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave)
+            }
         }
     }
 
@@ -698,10 +860,38 @@ impl VisualEffect for DynamicEffect {
         intermediate_view: &wgpu::TextureView,
     ) {
         match self {
-            DynamicEffect::Wgsl(e) => e.bind_textures(device, audio_view, audio_view_isf_fft, audio_view_isf_wave, feedback_view, intermediate_view),
-            DynamicEffect::ShaderToy(e) => e.bind_textures(device, audio_view, audio_view_isf_fft, audio_view_isf_wave, feedback_view, intermediate_view),
-            DynamicEffect::Isf(e) => e.bind_textures(device, audio_view, audio_view_isf_fft, audio_view_isf_wave, feedback_view, intermediate_view),
-            DynamicEffect::MilkDrop(e) => e.bind_textures(device, audio_view, audio_view_isf_fft, audio_view_isf_wave, feedback_view, intermediate_view),
+            DynamicEffect::Wgsl(e) => e.bind_textures(
+                device,
+                audio_view,
+                audio_view_isf_fft,
+                audio_view_isf_wave,
+                feedback_view,
+                intermediate_view,
+            ),
+            DynamicEffect::ShaderToy(e) => e.bind_textures(
+                device,
+                audio_view,
+                audio_view_isf_fft,
+                audio_view_isf_wave,
+                feedback_view,
+                intermediate_view,
+            ),
+            DynamicEffect::Isf(e) => e.bind_textures(
+                device,
+                audio_view,
+                audio_view_isf_fft,
+                audio_view_isf_wave,
+                feedback_view,
+                intermediate_view,
+            ),
+            DynamicEffect::MilkDrop(e) => e.bind_textures(
+                device,
+                audio_view,
+                audio_view_isf_fft,
+                audio_view_isf_wave,
+                feedback_view,
+                intermediate_view,
+            ),
         }
     }
 

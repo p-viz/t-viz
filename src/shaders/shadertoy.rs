@@ -1,7 +1,10 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-use super::transpile::{preprocess_for_naga, postprocess_wgsl, normalize_version, find_uniform_block_span, WGSL_ICANAL_PREAMBLE};
+use super::transpile::{
+    WGSL_ICANAL_PREAMBLE, find_uniform_block_span, normalize_version, postprocess_wgsl,
+    preprocess_for_naga,
+};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ShaderToyInput {
@@ -33,8 +36,7 @@ pub struct ShaderToyMetadata {
 // ── ShaderToy-specific static regexes ──
 
 static RE_MAIN_IMAGE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\bmainImage\b")
-        .expect("RE_MAIN_IMAGE: valid mainImage function pattern")
+    Regex::new(r"\bmainImage\b").expect("RE_MAIN_IMAGE: valid mainImage function pattern")
 });
 
 /// Strip circular `#define time iTime` / `#define resolution iResolution` aliases
@@ -51,7 +53,9 @@ fn strip_circular_defines(glsl: &str) -> String {
         let replacement = cap[1].to_string();
         result = re_time.replace(&result, "").to_string();
         let word_re = Regex::new(r"\btime\b").unwrap();
-        result = word_re.replace_all(&result, replacement.as_str()).to_string();
+        result = word_re
+            .replace_all(&result, replacement.as_str())
+            .to_string();
     }
 
     // Match `#define resolution iResolution` (with optional suffix like `.xy`)
@@ -60,7 +64,9 @@ fn strip_circular_defines(glsl: &str) -> String {
         let replacement = cap[1].to_string();
         result = re_res.replace(&result, "").to_string();
         let word_re = Regex::new(r"\bresolution\b").unwrap();
-        result = word_re.replace_all(&result, replacement.as_str()).to_string();
+        result = word_re
+            .replace_all(&result, replacement.as_str())
+            .to_string();
     }
 
     result
@@ -76,14 +82,14 @@ fn pre_expand_object_macros(glsl: &str) -> String {
     let mut result = glsl.to_string();
     for _ in 0..10 {
         let before = result.clone();
-        let candidates: Vec<(String, String)> = re_def.captures_iter(&before)
+        let candidates: Vec<(String, String)> = re_def
+            .captures_iter(&before)
             .filter(|c| {
                 let name = c[1].trim();
                 let val = c[2].trim();
                 // Only expand object-like (not function-like with params)
                 // and only if value contains ; or references iChannel
-                (val.contains(';') || val.contains("iChannel"))
-                && !name.contains('(')
+                (val.contains(';') || val.contains("iChannel")) && !name.contains('(')
             })
             .map(|c| (c[1].to_string(), c[2].to_string()))
             .collect();
@@ -93,7 +99,11 @@ fn pre_expand_object_macros(glsl: &str) -> String {
         }
 
         for (name, _) in &candidates {
-            let line_re = Regex::new(&format!(r"(?m)^\s*#\s*define\s+{}\s+.*?$", regex::escape(name))).unwrap();
+            let line_re = Regex::new(&format!(
+                r"(?m)^\s*#\s*define\s+{}\s+.*?$",
+                regex::escape(name)
+            ))
+            .unwrap();
             result = line_re.replace(&result, "").to_string();
         }
 
@@ -118,7 +128,8 @@ fn rewrite_inverse_calls(glsl: &str) -> String {
         // Detect matrix type from argument usage — go by context
         // Default to mat4 identity
         format!("mat4(1.0)")
-    }).to_string()
+    })
+    .to_string()
 }
 
 /// Strip bare `uniform float|int|vec[234] \w+;` declarations without layout qualifiers.
@@ -140,7 +151,8 @@ fn expand_ichannel_defines(glsl: &str) -> String {
         let captures: Vec<(String, String)>;
         {
             let re2 = Regex::new(r"(?m)^\s*#\s*define\s+(\w+)\s+iChannel(\d)\s*$").unwrap();
-            captures = re2.captures_iter(&before)
+            captures = re2
+                .captures_iter(&before)
                 .map(|c| (c[1].to_string(), c[2].to_string()))
                 .collect();
         }
@@ -149,7 +161,9 @@ fn expand_ichannel_defines(glsl: &str) -> String {
         }
         for (name, ch) in &captures {
             let word_re = Regex::new(&format!(r"\b{}\b", regex::escape(name))).unwrap();
-            result = word_re.replace_all(&result, &format!("iChannel{}", ch)).to_string();
+            result = word_re
+                .replace_all(&result, &format!("iChannel{}", ch))
+                .to_string();
         }
         if result == before {
             break;
@@ -184,7 +198,13 @@ fn rewrite_unsized_array_initializers(glsl: &str) -> String {
                 for (i, ch) in before[args_start..].char_indices() {
                     match ch {
                         '(' => depth += 1,
-                        ')' => { depth -= 1; if depth == 0 { end_pos = Some(args_start + i); break; } }
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end_pos = Some(args_start + i);
+                                break;
+                            }
+                        }
                         ',' if depth == 1 => count += 1,
                         _ => {}
                     }
@@ -237,7 +257,9 @@ pub fn inject_shadertoy_preamble(glsl_source: &str) -> String {
         normalized.to_string()
     };
 
-    let renamed = RE_MAIN_IMAGE.replace_all(&source_after_uniform, "shadertoy_main").to_string();
+    let renamed = RE_MAIN_IMAGE
+        .replace_all(&source_after_uniform, "shadertoy_main")
+        .to_string();
 
     let wrapper = format!(
         "{}\n\nvoid main() {{\n    vec2 fragCoord = gl_FragCoord.xy;\n\
@@ -383,7 +405,7 @@ pub fn transpile_preset(source: &str) -> Result<String, String> {
     // 4. Pre-expand #define X iChannelN so texture call replacement can find them
     let expanded = expand_ichannel_defines(&no_circ);
     // 5. Rewrite unsized array initializers vec3[] -> vec3[N]
-let fixed_arrays = rewrite_unsized_array_initializers(&expanded);
+    let fixed_arrays = rewrite_unsized_array_initializers(&expanded);
     // 6. Strip sampler2D forward declarations (resolve_sampler2d_parameters
     //    double-processes them alongside the function def, corrupting args)
     let no_fwd = {
@@ -428,7 +450,9 @@ pub fn has_shadertoy_entry_point(glsl_source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaders::transpile::{check_compatibility, normalize_version, detect_ichannel_references};
+    use crate::shaders::transpile::{
+        check_compatibility, detect_ichannel_references, normalize_version,
+    };
 
     // A complete Shadertoy shader matching the format of real presets (no #version directive)
     // The preamble injected by inject_shadertoy_preamble adds #version 440 core and wraps mainImage
@@ -444,9 +468,15 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         let result = transpile_preset(GLSL_SHADER);
         assert!(result.is_ok(), "ES300 transpile failed: {:?}", result.err());
         let wgsl = result.unwrap();
-        assert!(wgsl.contains("fn fs_main("), "Output should contain fs_main entry point");
+        assert!(
+            wgsl.contains("fn fs_main("),
+            "Output should contain fs_main entry point"
+        );
         assert!(!wgsl.contains("fn main("));
-        assert!(wgsl.contains("AudioBlock"), "Output should contain AudioBlock uniform");
+        assert!(
+            wgsl.contains("AudioBlock"),
+            "Output should contain AudioBlock uniform"
+        );
     }
 
     #[test]
@@ -473,14 +503,18 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     #[test]
     fn test_has_shadertoy_entry_point_true() {
-        assert!(has_shadertoy_entry_point("void mainImage(out vec4 c, in vec2 fragCoord) {}"));
+        assert!(has_shadertoy_entry_point(
+            "void mainImage(out vec4 c, in vec2 fragCoord) {}"
+        ));
     }
 
     #[test]
     fn test_has_shadertoy_entry_point_false() {
         assert!(!has_shadertoy_entry_point("void main() {}"));
         assert!(!has_shadertoy_entry_point("void mainImage() {}"));
-        assert!(!has_shadertoy_entry_point("void someFunc(out vec4 c, in vec2 p) {}"));
+        assert!(!has_shadertoy_entry_point(
+            "void someFunc(out vec4 c, in vec2 p) {}"
+        ));
     }
 
     #[test]
@@ -549,7 +583,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 }"#;
         let result = inject_shadertoy_preamble(src);
         let count = result.matches("uniform AudioBlock").count();
-        assert_eq!(count, 1, "uniform AudioBlock should only be defined once in the output");
+        assert_eq!(
+            count, 1,
+            "uniform AudioBlock should only be defined once in the output"
+        );
     }
 
     #[test]
@@ -591,11 +628,25 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             fragColor = texture(iChannel0, uv);
         }"#;
         let result = transpile_preset(src);
-        assert!(result.is_ok(), "Transpile with iChannel should succeed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Transpile with iChannel should succeed: {:?}",
+            result.err()
+        );
         let wgsl = result.unwrap();
-        assert!(wgsl.contains("iChannel0"), "WGSL should reference iChannel0 texture");
-        assert!(wgsl.contains("fn fs_main("), "WGSL should contain fragment shader entry point");
-        assert!(wgsl.contains("textureSample(iChannel0, iChannelSampler0, uv)"), "WGSL did not contain expected textureSample:\n{}", wgsl);
+        assert!(
+            wgsl.contains("iChannel0"),
+            "WGSL should reference iChannel0 texture"
+        );
+        assert!(
+            wgsl.contains("fn fs_main("),
+            "WGSL should contain fragment shader entry point"
+        );
+        assert!(
+            wgsl.contains("textureSample(iChannel0, iChannelSampler0, uv)"),
+            "WGSL did not contain expected textureSample:\n{}",
+            wgsl
+        );
 
         // Multiple iChannels with textureLod
         let src2 = r#"void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -606,7 +657,11 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             fragColor = col1 + col2 + col3;
         }"#;
         let result2 = transpile_preset(src2);
-        assert!(result2.is_ok(), "Transpile with multiple iChannels failed: {:?}", result2.err());
+        assert!(
+            result2.is_ok(),
+            "Transpile with multiple iChannels failed: {:?}",
+            result2.err()
+        );
         let wgsl2 = result2.unwrap();
         assert!(wgsl2.contains("textureSample(iChannel0, iChannelSampler0, "));
         assert!(wgsl2.contains("textureSampleLevel(iChannel1, iChannelSampler1, "));
@@ -625,9 +680,14 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                 backends: wgpu::Backends::all(),
                 ..Default::default()
             });
-            let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await;
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await;
             if let Some(adapter) = adapter {
-                if let Ok((device, queue)) = adapter.request_device(&wgpu::DeviceDescriptor::default(), None).await {
+                if let Ok((device, queue)) = adapter
+                    .request_device(&wgpu::DeviceDescriptor::default(), None)
+                    .await
+                {
                     (Some(device), Some(queue), true)
                 } else {
                     (None, None, false)
@@ -644,13 +704,16 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             let entry = entry.expect("Failed to read directory entry");
             let path = entry.path();
             let ext = path.extension().and_then(|s| s.to_str());
-            
+
             if ext == Some("glsl") || ext == Some("json") {
                 let mut shader_source = match super::super::loader::read_shader_source(&path) {
                     Ok(s) => s,
-                    Err(e) => { errors.push((path.display().to_string(), format!("read: {}", e))); continue; }
+                    Err(e) => {
+                        errors.push((path.display().to_string(), format!("read: {}", e)));
+                        continue;
+                    }
                 };
-                
+
                 if has_gpu {
                     if let (Some(dev), Some(q)) = (device.as_ref(), queue.as_ref()) {
                         let render_config = crate::renderer::RenderConfig {
@@ -662,9 +725,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                             transition_speed: crate::renderer::TransitionSpeed::Standard,
                             grid_refresh_rate: 60,
                         };
-                        match super::super::loader::load_shader_as_effect(&mut shader_source, dev, &render_config) {
+                        match super::super::loader::load_shader_as_effect(
+                            &mut shader_source,
+                            dev,
+                            &render_config,
+                        ) {
                             Ok(mut effect) => {
-                                println!("Preset: {:?} -> metadata: {:?}", path.file_name().unwrap(), shader_source.shadertoy_metadata);
+                                println!(
+                                    "Preset: {:?} -> metadata: {:?}",
+                                    path.file_name().unwrap(),
+                                    shader_source.shadertoy_metadata
+                                );
 
                                 let mut features = crate::fft::features::AudioFeatures::default();
                                 features.bass = 1.0;
@@ -674,17 +745,35 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                                 features.bins = [0.5; 512];
                                 features.waveform = [0.5; 512];
 
-                                let audio_texture = crate::renderer::texture::create_audio_texture(dev);
-                                audio_texture.write_combined_data(q, &features.bins, &features.bins, &features.waveform);
+                                let audio_texture =
+                                    crate::renderer::texture::create_audio_texture(dev);
+                                audio_texture.write_combined_data(
+                                    q,
+                                    &features.bins,
+                                    &features.bins,
+                                    &features.waveform,
+                                );
 
                                 effect.update(q, &features, 1.0, 0.016, (800, 600));
-                                effect.bind_audio_texture(dev, &audio_texture.view, &audio_texture.view, &audio_texture.view);
+                                effect.bind_audio_texture(
+                                    dev,
+                                    &audio_texture.view,
+                                    &audio_texture.view,
+                                    &audio_texture.view,
+                                );
 
-                                let render_target = crate::renderer::texture::create_render_texture(dev, &render_config);
-                                let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+                                let render_target = crate::renderer::texture::create_render_texture(
+                                    dev,
+                                    &render_config,
+                                );
+                                let mut encoder =
+                                    dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                        label: None,
+                                    });
                                 effect.render(&mut encoder, &render_target.view, None, None);
 
-                                let (readback_buffer, padded_bytes_per_row) = crate::renderer::texture::create_readback_buffer(dev, 800, 600);
+                                let (readback_buffer, padded_bytes_per_row) =
+                                    crate::renderer::texture::create_readback_buffer(dev, 800, 600);
                                 crate::renderer::texture::copy_texture_to_readback_buffer(
                                     &mut encoder,
                                     &render_target.texture,
@@ -712,9 +801,16 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                                         break;
                                     }
                                 }
-                                println!("Testing compilation and render of: {:?} -> all_black: {}", path.file_name().unwrap(), all_black);
+                                println!(
+                                    "Testing compilation and render of: {:?} -> all_black: {}",
+                                    path.file_name().unwrap(),
+                                    all_black
+                                );
                             }
-                            Err(e) => { errors.push((path.display().to_string(), format!("compile: {}", e))); }
+                            Err(e) => {
+                                errors
+                                    .push((path.display().to_string(), format!("compile: {}", e)));
+                            }
                         }
                     }
                 }
@@ -727,9 +823,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         for (name, reason) in &errors {
             eprintln!("ShaderToy preset FAIL: {} -> {}", name, reason);
         }
-        assert!(errors.is_empty(), "{} ShaderToy preset(s) failed compilation", errors.len());
+        assert!(
+            errors.is_empty(),
+            "{} ShaderToy preset(s) failed compilation",
+            errors.len()
+        );
     }
-
 }
-
-

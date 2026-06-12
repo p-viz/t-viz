@@ -62,16 +62,12 @@ pub fn detect_capabilities() -> Capabilities {
                 | TerminalKind::Alacritty
         );
 
-    let supports_unicode = !(term == "linux"
-        || term == "xterm"
-        || term == "vt100"
-        || term == "vt220");
+    let supports_unicode =
+        !(term == "linux" || term == "xterm" || term == "vt100" || term == "vt220");
 
     let supports_braille = matches!(
         terminal_kind,
-        TerminalKind::Kitty
-            | TerminalKind::WezTerm
-            | TerminalKind::WindowsTerminal
+        TerminalKind::Kitty | TerminalKind::WezTerm | TerminalKind::WindowsTerminal
     );
 
     Capabilities {
@@ -85,7 +81,11 @@ pub fn detect_capabilities() -> Capabilities {
 pub fn capabilities_string(caps: &Capabilities) -> String {
     format!(
         "True color: {}, Unicode: {}, Braille: {}, Terminal: {}",
-        if caps.supports_true_color { "yes" } else { "no" },
+        if caps.supports_true_color {
+            "yes"
+        } else {
+            "no"
+        },
         if caps.supports_unicode { "yes" } else { "no" },
         if caps.supports_braille { "yes" } else { "no" },
         caps.terminal_kind,

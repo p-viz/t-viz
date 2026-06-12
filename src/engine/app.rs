@@ -4,21 +4,21 @@ use std::time::{Duration, Instant};
 
 use crate::audio::{duration_from_format, parse_m3u, scan_audio_files};
 use crate::config::Cli;
-use crate::controls::input::{KeyEvent, KeyboardInput};
 use crate::controls::TerminalGuard;
-use crate::engine::frame::{process_frame, FrameContext};
-use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
+use crate::controls::input::{KeyEvent, KeyboardInput};
 use crate::engine::Engine;
+use crate::engine::frame::{FrameContext, process_frame};
+use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
 use crate::fft::bands;
-use crate::fft::eq_bins::{EqBinCenters, LinearBinCenters, FFT_SIZE, NUM_EQ_BINS};
+use crate::fft::eq_bins::{EqBinCenters, FFT_SIZE, LinearBinCenters, NUM_EQ_BINS};
 use crate::fft::features::BeatDetector;
 use crate::fft::processor::FFTProcessor;
 use crate::renderer::{GpuRenderer, RenderConfig, TransitionSpeed};
-use crate::shaders::{clear_error_log, log_shader_error};
-use crate::shaders::loader::discover_shaders_with_check;
 use crate::shaders::HotReloadHandler;
-use crate::shaders::hot_reload::watch_shader_directory;
 use crate::shaders::ShaderFormat;
+use crate::shaders::hot_reload::watch_shader_directory;
+use crate::shaders::loader::discover_shaders_with_check;
+use crate::shaders::{clear_error_log, log_shader_error};
 use crate::transport::Transport;
 use crate::vis::{EffectRegistry, PresetSource};
 
@@ -97,9 +97,8 @@ impl VisualizerApp {
 
         // Load from --media flag, start loopback by default, or fall back to demo mode
         if let Some(ref path) = cli.media {
-            let path = std::fs::canonicalize(path).map_err(|e| {
-                format!("Failed to resolve path '{}': {}", path.display(), e)
-            })?;
+            let path = std::fs::canonicalize(path)
+                .map_err(|e| format!("Failed to resolve path '{}': {}", path.display(), e))?;
 
             if !path.exists() {
                 return Err(format!("Specified path does not exist: {}", path.display()).into());
@@ -108,7 +107,11 @@ impl VisualizerApp {
             if path.is_dir() {
                 let files = scan_audio_files(&path, true);
                 if files.is_empty() {
-                    return Err(format!("No supported audio files found in folder: {}", path.display()).into());
+                    return Err(format!(
+                        "No supported audio files found in folder: {}",
+                        path.display()
+                    )
+                    .into());
                 }
                 state.set_playlist(files);
                 let first = state.playlist[0].clone();
@@ -120,7 +123,8 @@ impl VisualizerApp {
                 state.transition(AppState::Playing);
                 engine.play()?;
             } else {
-                let ext = path.extension()
+                let ext = path
+                    .extension()
                     .and_then(|s| s.to_str())
                     .map(|s| s.to_lowercase())
                     .unwrap_or_default();
@@ -128,7 +132,11 @@ impl VisualizerApp {
                 if ext == "m3u" || ext == "m3u8" {
                     let files = parse_m3u(&path);
                     if files.is_empty() {
-                        return Err(format!("No valid audio files found in playlist: {}", path.display()).into());
+                        return Err(format!(
+                            "No valid audio files found in playlist: {}",
+                            path.display()
+                        )
+                        .into());
                     }
                     state.set_playlist(files);
                     let first = state.playlist[0].clone();
@@ -209,14 +217,21 @@ impl VisualizerApp {
         }));
 
         // Initialize GPU renderer (headless wgpu)
-        let startup_config = render_config.lock().expect("failed to lock render_config").clone();
+        let startup_config = render_config
+            .lock()
+            .expect("failed to lock render_config")
+            .clone();
         let mut gpu_renderer = pollster::block_on(GpuRenderer::new(&startup_config))?;
 
         // Initialize terminal transport
         let transport = Transport::new(&startup_config);
-        tracing::info!("Terminal: {}", crate::transport::capabilities_string(transport.capabilities()));
+        tracing::info!(
+            "Terminal: {}",
+            crate::transport::capabilities_string(transport.capabilities())
+        );
 
-        let pixel_buffer = vec![0u8; (gpu_renderer.config.width * gpu_renderer.config.height * 4) as usize];
+        let pixel_buffer =
+            vec![0u8; (gpu_renderer.config.width * gpu_renderer.config.height * 4) as usize];
 
         // Create EffectRegistry and register built-in presets
         let mut registry = EffectRegistry::new();
@@ -240,22 +255,40 @@ impl VisualizerApp {
                     }
                     _ => None,
                 };
-                let format = if diag.is_some() { ShaderFormat::Incompatible } else { format };
+                let format = if diag.is_some() {
+                    ShaderFormat::Incompatible
+                } else {
+                    format
+                };
 
-                let mut name = preset_path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown").to_string();
-                if let Some(json_name) = crate::shaders::loader::try_extract_json_name(&preset_path) {
+                let mut name = preset_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+                if let Some(json_name) = crate::shaders::loader::try_extract_json_name(&preset_path)
+                {
                     name = json_name;
                 }
 
                 if format == ShaderFormat::Incompatible {
                     if let Some(d) = diag {
-                        tracing::warn!("Skipping {}: {}", preset_path.display(), d.human_readable());
+                        tracing::warn!(
+                            "Skipping {}: {}",
+                            preset_path.display(),
+                            d.human_readable()
+                        );
                         skipped_presets.push((name, d.human_readable()));
                     } else {
                         tracing::warn!("Skipping {}: incompatible shader", preset_path.display());
                         skipped_presets.push((name, "incompatible shader".to_string()));
                     }
-                } else if let Some(r) = gpu_renderer.effects.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                } else if let Some(r) = gpu_renderer
+                    .effects
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_mut()
+                {
                     r.register_external(name, preset_path.clone(), format, diag);
                 }
             } else {
@@ -267,7 +300,11 @@ impl VisualizerApp {
                 tracing::info!("No preset files found in {}", cli.preset);
             }
             for (path, format, diagnostic) in &discovered {
-                let mut name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown").to_string();
+                let mut name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("unknown")
+                    .to_string();
                 if let Some(json_name) = crate::shaders::loader::try_extract_json_name(path) {
                     name = json_name;
                 }
@@ -281,7 +318,12 @@ impl VisualizerApp {
                     }
                     continue;
                 }
-                if let Some(r) = gpu_renderer.effects.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                if let Some(r) = gpu_renderer
+                    .effects
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_mut()
+                {
                     r.register_external(name, path.clone(), format.clone(), diagnostic.clone());
                 }
             }
@@ -295,7 +337,10 @@ impl VisualizerApp {
             log_shader_error(name, reason);
         }
         if !skipped_presets.is_empty() {
-            tracing::info!("{} preset(s) skipped due to incompatibility", skipped_presets.len());
+            tracing::info!(
+                "{} preset(s) skipped due to incompatibility",
+                skipped_presets.len()
+            );
         }
 
         let shared_state = Arc::new(Mutex::new(EngineState::new()));
@@ -304,7 +349,13 @@ impl VisualizerApp {
         // Start watcher
         let watcher = if preset_path.is_dir() || preset_path.is_file() {
             let (watch_dir, watch_file) = if preset_path.is_file() {
-                (preset_path.parent().unwrap_or(std::path::Path::new(".")).to_path_buf(), Some(preset_path.clone()))
+                (
+                    preset_path
+                        .parent()
+                        .unwrap_or(std::path::Path::new("."))
+                        .to_path_buf(),
+                    Some(preset_path.clone()),
+                )
             } else {
                 (preset_path.clone(), None)
             };
@@ -334,7 +385,10 @@ impl VisualizerApp {
         state.total_presets = gpu_renderer.effect_count();
 
         if preset_interval.as_secs() > 0 {
-            tracing::info!("Preset auto-advance interval: {}s", preset_interval.as_secs());
+            tracing::info!(
+                "Preset auto-advance interval: {}s",
+                preset_interval.as_secs()
+            );
         } else {
             tracing::info!("Preset auto-advance disabled (--preset-interval 0)");
         }
@@ -346,7 +400,7 @@ impl VisualizerApp {
             engine,
             state,
             fft_processor,
-spectrum_copy,
+            spectrum_copy,
             left_spectrum,
             right_spectrum,
             current_sample_rate,
@@ -381,7 +435,11 @@ spectrum_copy,
     }
 
     fn run_loop(&mut self) {
-        VisualizerApp::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.shared_state);
+        VisualizerApp::trigger_prefetch_for_current(
+            &self.gpu_renderer,
+            &self.state,
+            &self.shared_state,
+        );
         let mut last_frame = Instant::now();
 
         loop {
@@ -408,7 +466,11 @@ spectrum_copy,
             let new_cols = cols as u32;
             let new_rows = rows as u32;
             let (last_term_cols, last_term_rows) = {
-                let cfg = self.render_config.lock().expect("failed to lock render_config").clone();
+                let cfg = self
+                    .render_config
+                    .lock()
+                    .expect("failed to lock render_config")
+                    .clone();
                 (cfg.grid_width, cfg.grid_height)
             };
             if new_cols != last_term_cols || new_rows != last_term_rows {
@@ -425,9 +487,13 @@ spectrum_copy,
                     cfg.grid_width = resize_w;
                     cfg.grid_height = resize_h;
                     cfg.width = resize_w * scale;
-                    cfg.height = ((resize_h as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
+                    cfg.height =
+                        ((resize_h as f32 * scale as f32) / cell_aspect_ratio).round() as u32;
                 }
-                self.pixel_buffer.resize((self.gpu_renderer.config.width * self.gpu_renderer.config.height * 4) as usize, 0);
+                self.pixel_buffer.resize(
+                    (self.gpu_renderer.config.width * self.gpu_renderer.config.height * 4) as usize,
+                    0,
+                );
             }
         }
 
@@ -480,7 +546,11 @@ spectrum_copy,
                             }
                             Ok(actual_pos) => {
                                 self.state.elapsed = actual_pos;
-                                tracing::info!("Seek forward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                                tracing::info!(
+                                    "Seek forward {}s → position: {:?}",
+                                    seek_delta.as_secs(),
+                                    actual_pos
+                                );
                             }
                         }
                     }
@@ -497,7 +567,11 @@ spectrum_copy,
                             }
                             Ok(actual_pos) => {
                                 self.state.elapsed = actual_pos;
-                                tracing::info!("Seek backward {}s → position: {:?}", seek_delta.as_secs(), actual_pos);
+                                tracing::info!(
+                                    "Seek backward {}s → position: {:?}",
+                                    seek_delta.as_secs(),
+                                    actual_pos
+                                );
                             }
                         }
                     }
@@ -578,17 +652,41 @@ spectrum_copy,
                     let old_index = self.gpu_renderer.active_effect_index();
                     self.state.cycle_preset_prev_with_shuffle();
                     self.gpu_renderer.activate_effect(self.state.current_preset);
-                    let transition_ms = self.gpu_renderer.config.transition_speed.transition_duration_ms();
-                    self.gpu_renderer.handle_preset_switch(old_index, self.state.current_preset, transition_ms / 1000.0);
-                    Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.shared_state);
+                    let transition_ms = self
+                        .gpu_renderer
+                        .config
+                        .transition_speed
+                        .transition_duration_ms();
+                    self.gpu_renderer.handle_preset_switch(
+                        old_index,
+                        self.state.current_preset,
+                        transition_ms / 1000.0,
+                    );
+                    Self::trigger_prefetch_for_current(
+                        &self.gpu_renderer,
+                        &self.state,
+                        &self.shared_state,
+                    );
                 }
                 KeyEvent::PresetNext => {
                     let old_index = self.gpu_renderer.active_effect_index();
                     self.state.cycle_preset_with_shuffle();
                     self.gpu_renderer.activate_effect(self.state.current_preset);
-                    let transition_ms = self.gpu_renderer.config.transition_speed.transition_duration_ms();
-                    self.gpu_renderer.handle_preset_switch(old_index, self.state.current_preset, transition_ms / 1000.0);
-                    Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.shared_state);
+                    let transition_ms = self
+                        .gpu_renderer
+                        .config
+                        .transition_speed
+                        .transition_duration_ms();
+                    self.gpu_renderer.handle_preset_switch(
+                        old_index,
+                        self.state.current_preset,
+                        transition_ms / 1000.0,
+                    );
+                    Self::trigger_prefetch_for_current(
+                        &self.gpu_renderer,
+                        &self.state,
+                        &self.shared_state,
+                    );
                 }
             }
         }
@@ -603,8 +701,16 @@ spectrum_copy,
             let old_index = self.gpu_renderer.active_effect_index();
             self.state.cycle_preset_with_shuffle();
             self.gpu_renderer.activate_effect(self.state.current_preset);
-            let transition_ms = self.gpu_renderer.config.transition_speed.transition_duration_ms();
-            self.gpu_renderer.handle_preset_switch(old_index, self.state.current_preset, transition_ms / 1000.0);
+            let transition_ms = self
+                .gpu_renderer
+                .config
+                .transition_speed
+                .transition_duration_ms();
+            self.gpu_renderer.handle_preset_switch(
+                old_index,
+                self.state.current_preset,
+                transition_ms / 1000.0,
+            );
             tracing::info!(
                 "Auto-advanced to preset {} ({})",
                 self.state.current_preset,
@@ -642,7 +748,7 @@ spectrum_copy,
             }
         }
 
-true
+        true
     }
 
     pub fn run(&mut self) {

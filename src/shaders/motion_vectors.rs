@@ -1,6 +1,6 @@
 use crate::shaders::math_context::get_context_f64;
-use evalexpr::HashMapContext;
 use crate::shaders::vertex_types::{DynamicDrawCall, GeometryVertex};
+use evalexpr::HashMapContext;
 
 pub fn evaluate_motion_vectors(
     context: &HashMapContext,
@@ -14,10 +14,12 @@ pub fn evaluate_motion_vectors(
         return;
     }
 
-    let mv_x = get_context_f64(context, "mv_x", crate::config::get_milkdrop_default("mv_x")) as usize;
-    let mv_y = get_context_f64(context, "mv_y", crate::config::get_milkdrop_default("mv_y")) as usize;
+    let mv_x =
+        get_context_f64(context, "mv_x", crate::config::get_milkdrop_default("mv_x")) as usize;
+    let mv_y =
+        get_context_f64(context, "mv_y", crate::config::get_milkdrop_default("mv_y")) as usize;
     let mv_l = get_context_f64(context, "mv_l", crate::config::get_milkdrop_default("mv_l"));
-    
+
     let mv_r = get_context_f64(context, "mv_r", crate::config::get_milkdrop_default("mv_r")) as f32;
     let mv_g = get_context_f64(context, "mv_g", crate::config::get_milkdrop_default("mv_g")) as f32;
     let mv_b = get_context_f64(context, "mv_b", crate::config::get_milkdrop_default("mv_b")) as f32;
@@ -30,8 +32,16 @@ pub fn evaluate_motion_vectors(
     let zoom = get_context_f64(context, "zoom", crate::config::get_milkdrop_default("zoom"));
     let rot = get_context_f64(context, "rot", crate::config::get_milkdrop_default("rot"));
 
-    let mv_dx = get_context_f64(context, "mv_dx", crate::config::get_milkdrop_default("mv_dx"));
-    let mv_dy = get_context_f64(context, "mv_dy", crate::config::get_milkdrop_default("mv_dy"));
+    let mv_dx = get_context_f64(
+        context,
+        "mv_dx",
+        crate::config::get_milkdrop_default("mv_dx"),
+    );
+    let mv_dy = get_context_f64(
+        context,
+        "mv_dy",
+        crate::config::get_milkdrop_default("mv_dy"),
+    );
 
     if mv_x == 0 || mv_y == 0 {
         return;
@@ -40,10 +50,18 @@ pub fn evaluate_motion_vectors(
     let start_offset = out_vertices.len() as u32;
 
     for gy in 0..mv_y {
-        let y_base = if mv_y > 1 { gy as f64 / (mv_y - 1) as f64 } else { 0.5 };
+        let y_base = if mv_y > 1 {
+            gy as f64 / (mv_y - 1) as f64
+        } else {
+            0.5
+        };
         let y = (y_base + mv_dy).clamp(0.0, 1.0);
         for gx in 0..mv_x {
-            let x_base = if mv_x > 1 { gx as f64 / (mv_x - 1) as f64 } else { 0.5 };
+            let x_base = if mv_x > 1 {
+                gx as f64 / (mv_x - 1) as f64
+            } else {
+                0.5
+            };
             let x = (x_base + mv_dx).clamp(0.0, 1.0);
 
             // Compute displacements

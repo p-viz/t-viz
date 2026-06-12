@@ -1,12 +1,18 @@
+use super::VisualEffect;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline;
-use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, FullscreenQuadDraw, CompositeGridDraw};
-use crate::shaders::math_engine::{MathEngine, WarpVertex, GeometryVertex, DynamicDrawCall};
-use super::VisualEffect;
-use crate::vis::{bind_group, GeometryPipelines, MilkDropPipelines};
-use crate::vis::dynamic_effect::{MilkDropDecayDraw, MilkDropVideoEchoDraw, MilkDropGeometryDraw, MilkDropWarpDraw, MilkDropBorderDraw, NoiseTextures};
-use bytemuck::cast_slice;
+use crate::renderer::{
+    CompositeGridDraw, FullscreenQuadDraw, NodeInput, PassLoadOp, RenderConfig, RenderGraph,
+    RenderGraphNode, ShaderUniforms,
+};
+use crate::shaders::math_engine::{DynamicDrawCall, GeometryVertex, MathEngine, WarpVertex};
+use crate::vis::dynamic_effect::{
+    MilkDropBorderDraw, MilkDropDecayDraw, MilkDropGeometryDraw, MilkDropVideoEchoDraw,
+    MilkDropWarpDraw, NoiseTextures,
+};
+use crate::vis::{GeometryPipelines, MilkDropPipelines, bind_group};
 use bytemuck::Zeroable;
+use bytemuck::cast_slice;
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
@@ -162,8 +168,7 @@ impl MilkDropEffect {
             for x in 0..width {
                 let bin_idx = ((x as f32) * bins_per_col) as usize;
                 let bin_val = bins[bin_idx.min(511)];
-                let h = ((x as u64) | ((y as u64) << 16))
-                    .wrapping_mul(0x9E3779B97F4A7C15);
+                let h = ((x as u64) | ((y as u64) << 16)).wrapping_mul(0x9E3779B97F4A7C15);
                 let noise_base = ((h >> 32) as u32) as f32 / 4294967296.0;
                 let noise = noise_base * (0.3 + bin_val * 0.7);
                 let pixel = (noise * 255.0).clamp(0.0, 255.0) as u8;
@@ -187,7 +192,11 @@ impl MilkDropEffect {
                 bytes_per_row: Some(width * 4),
                 rows_per_image: Some(height),
             },
-            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
     }
 
@@ -235,7 +244,11 @@ impl MilkDropEffect {
                 bytes_per_row: Some(atlas_width * 4),
                 rows_per_image: Some(atlas_height),
             },
-            wgpu::Extent3d { width: atlas_width, height: atlas_height, depth_or_array_layers: 1 },
+            wgpu::Extent3d {
+                width: atlas_width,
+                height: atlas_height,
+                depth_or_array_layers: 1,
+            },
         );
     }
 
@@ -273,13 +286,25 @@ impl MilkDropEffect {
 
                 let px = (u * 2.0 - 1.0) * aspect_x;
                 let py = (v * 2.0 - 1.0) * aspect_y;
-                let rad = (px * px + py * py).sqrt() / (aspect_x * aspect_x + aspect_y * aspect_y).sqrt();
+                let rad =
+                    (px * px + py * py).sqrt() / (aspect_x * aspect_x + aspect_y * aspect_y).sqrt();
                 let mut ang = py.atan2(px);
                 if ang < 0.0 {
                     ang += 6.2831853071796;
                 }
 
-                vertices.push([sx, sy, u + half_tex_w, v + half_tex_h, rad, ang, 1.0, 1.0, 1.0, 1.0]);
+                vertices.push([
+                    sx,
+                    sy,
+                    u + half_tex_w,
+                    v + half_tex_h,
+                    rad,
+                    ang,
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                ]);
             }
         }
 
@@ -318,32 +343,46 @@ impl MilkDropEffect {
             }
         }
 
-        self.composite_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Composite Grid Vertex Buffer"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        })));
-        self.composite_index_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Composite Grid Index Buffer"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: wgpu::BufferUsages::INDEX,
-        })));
+        self.composite_vertex_buffer = Some(Arc::new(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Composite Grid Vertex Buffer"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            },
+        )));
+        self.composite_index_buffer = Some(Arc::new(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Composite Grid Index Buffer"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: wgpu::BufferUsages::INDEX,
+            },
+        )));
         self.composite_index_count = indices.len() as u32;
         self.composite_vertices = vertices;
     }
 
-    fn init_blur(&mut self, device: &wgpu::Device, config: &RenderConfig, pipeline_layout: &wgpu::PipelineLayout) {
+    fn init_blur(
+        &mut self,
+        device: &wgpu::Device,
+        config: &RenderConfig,
+        pipeline_layout: &wgpu::PipelineLayout,
+    ) {
         for level in 0..3 {
             let w = (config.width >> (level + 1)).max(1);
             let h = (config.height >> (level + 1)).max(1);
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(&format!("Blur{} Texture", level + 1)),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: config.texture_format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             });
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -400,43 +439,49 @@ impl MilkDropEffect {
             label: Some("Blur FS"),
             source: wgpu::ShaderSource::Wgsl(Cow::Owned(fs_src.to_string())),
         });
-        self.blur_pipeline = Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Blur Pipeline"),
-            layout: Some(pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &vs,
-                entry_point: "vs_main",
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &fs,
-                entry_point: "fs_main",
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.texture_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+        self.blur_pipeline = Some(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Blur Pipeline"),
+                layout: Some(pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &vs,
+                    entry_point: "vs_main",
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &fs,
+                    entry_point: "fs_main",
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: config.texture_format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        }));
+        );
     }
 
     fn init_rand_textures(&mut self, device: &wgpu::Device) {
         for n in 0..16 {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(&format!("Rand{:02} Texture", n)),
-                size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -456,7 +501,8 @@ impl VisualEffect for MilkDropEffect {
     }
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
-        let layout_entries = crate::vis::dynamic_effect::create_base_layout_entries(true, false, true);
+        let layout_entries =
+            crate::vis::dynamic_effect::create_base_layout_entries(true, false, true);
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(&format!("{} BGL", self.name)),
             entries: &layout_entries,
@@ -492,40 +538,68 @@ impl VisualEffect for MilkDropEffect {
         q_data[41] = crate::config::get_milkdrop_default("fvideoechozoom") as f32;
         q_data[42] = crate::config::get_milkdrop_default("fvideoechoalpha") as f32;
         q_data[43] = crate::config::get_milkdrop_default("nvideoechoorientation") as f32;
-        self.milkdrop_uniform_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(&format!("{} MilkDrop QVars Storage", self.name)),
-            contents: bytemuck::cast_slice(&q_data),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        }));
+        self.milkdrop_uniform_buffer = Some(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{} MilkDrop QVars Storage", self.name)),
+                contents: bytemuck::cast_slice(&q_data),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            },
+        ));
 
-        let dummy_mesh = vec![WarpVertex { position: [0.0, 0.0], uv: [0.0, 0.0] }; 6];
-        self.vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(&format!("{} Mesh Vertex Buffer", self.name)),
-            contents: bytemuck::cast_slice(&dummy_mesh),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        })));
+        let dummy_mesh = vec![
+            WarpVertex {
+                position: [0.0, 0.0],
+                uv: [0.0, 0.0]
+            };
+            6
+        ];
+        self.vertex_buffer = Some(Arc::new(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{} Mesh Vertex Buffer", self.name)),
+                contents: bytemuck::cast_slice(&dummy_mesh),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            },
+        )));
         self.mesh_vertex_count = 6;
 
-        let dummy_geom = vec![GeometryVertex { position: [0.0, 0.0], color: [0.0, 0.0, 0.0, 0.0] }; 65536];
-        self.geom_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(&format!("{} Geometry Vertex Buffer", self.name)),
-            contents: bytemuck::cast_slice(&dummy_geom),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        })));
+        let dummy_geom = vec![
+            GeometryVertex {
+                position: [0.0, 0.0],
+                color: [0.0, 0.0, 0.0, 0.0]
+            };
+            65536
+        ];
+        self.geom_vertex_buffer = Some(Arc::new(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{} Geometry Vertex Buffer", self.name)),
+                contents: bytemuck::cast_slice(&dummy_geom),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            },
+        )));
 
-        self.geom_pipelines = Some(Arc::new(GeometryPipelines::new(device, config.texture_format)));
+        self.geom_pipelines = Some(Arc::new(GeometryPipelines::new(
+            device,
+            config.texture_format,
+        )));
 
         let dummy_border = vec![0.0f32; 288];
-        self.border_vertex_buffer = Some(Arc::new(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(&format!("{} Border Vertex Buffer", self.name)),
-            contents: bytemuck::cast_slice(&dummy_border),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        })));
+        self.border_vertex_buffer = Some(Arc::new(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{} Border Vertex Buffer", self.name)),
+                contents: bytemuck::cast_slice(&dummy_border),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            },
+        )));
 
         let lq_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Noise LQ Texture"),
-            size: wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1,
+            size: wgpu::Extent3d {
+                width: 256,
+                height: 256,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -533,8 +607,13 @@ impl VisualEffect for MilkDropEffect {
         });
         let mq_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Noise MQ Texture"),
-            size: wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1,
+            size: wgpu::Extent3d {
+                width: 256,
+                height: 256,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -542,8 +621,13 @@ impl VisualEffect for MilkDropEffect {
         });
         let hq_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Noise HQ Texture"),
-            size: wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1,
+            size: wgpu::Extent3d {
+                width: 256,
+                height: 256,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -551,8 +635,13 @@ impl VisualEffect for MilkDropEffect {
         });
         let vol_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Noise Vol Atlas Texture"),
-            size: wgpu::Extent3d { width: 1024, height: 32, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1,
+            size: wgpu::Extent3d {
+                width: 1024,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -571,8 +660,13 @@ impl VisualEffect for MilkDropEffect {
 
         let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Dummy iChannel Texture"),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -748,7 +842,8 @@ impl VisualEffect for MilkDropEffect {
             if let Some(ref tex) = self.dummy_texture {
                 queue.write_texture(
                     wgpu::ImageCopyTexture {
-                        texture: tex, mip_level: 0,
+                        texture: tex,
+                        mip_level: 0,
                         origin: wgpu::Origin3d::ZERO,
                         aspect: wgpu::TextureAspect::All,
                     },
@@ -758,14 +853,24 @@ impl VisualEffect for MilkDropEffect {
                         bytes_per_row: Some(8),
                         rows_per_image: Some(1),
                     },
-                    wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                    wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
                 );
             }
             if let Some(ref nt) = self.noise_textures {
                 Self::write_spectrum_noise_2d(queue, &nt.lq.0, 256, 256, &features.bins);
                 Self::write_spectrum_noise_2d(queue, &nt.mq.0, 256, 256, &features.bins);
                 Self::write_spectrum_noise_2d(queue, &nt.hq.0, 256, 256, &features.bins);
-                Self::write_spectrum_noise_volume_atlas(queue, &nt.vol_hq.0, 32, 32, &features.bins);
+                Self::write_spectrum_noise_volume_atlas(
+                    queue,
+                    &nt.vol_hq.0,
+                    32,
+                    32,
+                    &features.bins,
+                );
             }
         }
 
@@ -790,26 +895,65 @@ impl VisualEffect for MilkDropEffect {
                 v[8] = hue[2];
                 v[9] = hue[3];
             }
-            queue.write_buffer(vb.as_ref(), 0, bytemuck::cast_slice(&self.composite_vertices));
+            queue.write_buffer(
+                vb.as_ref(),
+                0,
+                bytemuck::cast_slice(&self.composite_vertices),
+            );
         }
 
-        self.math_engine.run_per_frame(features, time, dt, resolution);
+        self.math_engine
+            .run_per_frame(features, time, dt, resolution);
 
-        self.decay_factor = self.math_engine.get_param_float("fdecay", crate::config::get_milkdrop_default("fdecay")) as f32;
+        self.decay_factor = self
+            .math_engine
+            .get_param_float("fdecay", crate::config::get_milkdrop_default("fdecay"))
+            as f32;
         let decay_blend = self.decay_factor;
-        self.milkdrop_decay_factor.store(decay_blend.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        self.milkdrop_decay_factor
+            .store(decay_blend.to_bits(), std::sync::atomic::Ordering::Relaxed);
 
-        let ob_a = self.math_engine.get_param_float("ob_a", crate::config::get_milkdrop_default("ob_a")) as f32;
-        let ib_a = self.math_engine.get_param_float("ib_a", crate::config::get_milkdrop_default("ib_a")) as f32;
+        let ob_a = self
+            .math_engine
+            .get_param_float("ob_a", crate::config::get_milkdrop_default("ob_a"))
+            as f32;
+        let ib_a = self
+            .math_engine
+            .get_param_float("ib_a", crate::config::get_milkdrop_default("ib_a"))
+            as f32;
         if ob_a > 0.001 || ib_a > 0.001 {
-            let ob_size = self.math_engine.get_param_float("ob_size", crate::config::get_milkdrop_default("ob_size")) as f32;
-            let ib_size = self.math_engine.get_param_float("ib_size", crate::config::get_milkdrop_default("ib_size")) as f32;
-            let ob_r = self.math_engine.get_param_float("ob_r", crate::config::get_milkdrop_default("ob_r")) as f32;
-            let ob_g = self.math_engine.get_param_float("ob_g", crate::config::get_milkdrop_default("ob_g")) as f32;
-            let ob_b = self.math_engine.get_param_float("ob_b", crate::config::get_milkdrop_default("ob_b")) as f32;
-            let ib_r = self.math_engine.get_param_float("ib_r", crate::config::get_milkdrop_default("ib_r")) as f32;
-            let ib_g = self.math_engine.get_param_float("ib_g", crate::config::get_milkdrop_default("ib_g")) as f32;
-            let ib_b = self.math_engine.get_param_float("ib_b", crate::config::get_milkdrop_default("ib_b")) as f32;
+            let ob_size = self
+                .math_engine
+                .get_param_float("ob_size", crate::config::get_milkdrop_default("ob_size"))
+                as f32;
+            let ib_size = self
+                .math_engine
+                .get_param_float("ib_size", crate::config::get_milkdrop_default("ib_size"))
+                as f32;
+            let ob_r = self
+                .math_engine
+                .get_param_float("ob_r", crate::config::get_milkdrop_default("ob_r"))
+                as f32;
+            let ob_g = self
+                .math_engine
+                .get_param_float("ob_g", crate::config::get_milkdrop_default("ob_g"))
+                as f32;
+            let ob_b = self
+                .math_engine
+                .get_param_float("ob_b", crate::config::get_milkdrop_default("ob_b"))
+                as f32;
+            let ib_r = self
+                .math_engine
+                .get_param_float("ib_r", crate::config::get_milkdrop_default("ib_r"))
+                as f32;
+            let ib_g = self
+                .math_engine
+                .get_param_float("ib_g", crate::config::get_milkdrop_default("ib_g"))
+                as f32;
+            let ib_b = self
+                .math_engine
+                .get_param_float("ib_b", crate::config::get_milkdrop_default("ib_b"))
+                as f32;
 
             let ob_outer = 1.0;
             let ob_inner = 1.0 - ob_size;
@@ -819,14 +963,46 @@ impl VisualEffect for MilkDropEffect {
             let mut border_data = [0.0f32; 288];
 
             let outer_tris: [[[f32; 2]; 3]; 8] = [
-                [[ ob_outer,  ob_outer], [ ob_inner,  ob_inner], [ ob_outer, -ob_outer]],
-                [[ ob_inner,  ob_inner], [ ob_inner, -ob_inner], [ ob_outer, -ob_outer]],
-                [[-ob_outer,  ob_outer], [ ob_outer,  ob_outer], [-ob_inner,  ob_inner]],
-                [[ ob_outer,  ob_outer], [ ob_inner,  ob_inner], [-ob_inner,  ob_inner]],
-                [[-ob_outer, -ob_outer], [-ob_inner, -ob_inner], [-ob_outer,  ob_outer]],
-                [[-ob_inner, -ob_inner], [-ob_inner,  ob_inner], [-ob_outer,  ob_outer]],
-                [[ ob_outer, -ob_outer], [ ob_inner, -ob_inner], [-ob_outer, -ob_outer]],
-                [[ ob_inner, -ob_inner], [-ob_inner, -ob_inner], [-ob_outer, -ob_outer]],
+                [
+                    [ob_outer, ob_outer],
+                    [ob_inner, ob_inner],
+                    [ob_outer, -ob_outer],
+                ],
+                [
+                    [ob_inner, ob_inner],
+                    [ob_inner, -ob_inner],
+                    [ob_outer, -ob_outer],
+                ],
+                [
+                    [-ob_outer, ob_outer],
+                    [ob_outer, ob_outer],
+                    [-ob_inner, ob_inner],
+                ],
+                [
+                    [ob_outer, ob_outer],
+                    [ob_inner, ob_inner],
+                    [-ob_inner, ob_inner],
+                ],
+                [
+                    [-ob_outer, -ob_outer],
+                    [-ob_inner, -ob_inner],
+                    [-ob_outer, ob_outer],
+                ],
+                [
+                    [-ob_inner, -ob_inner],
+                    [-ob_inner, ob_inner],
+                    [-ob_outer, ob_outer],
+                ],
+                [
+                    [ob_outer, -ob_outer],
+                    [ob_inner, -ob_inner],
+                    [-ob_outer, -ob_outer],
+                ],
+                [
+                    [ob_inner, -ob_inner],
+                    [-ob_inner, -ob_inner],
+                    [-ob_outer, -ob_outer],
+                ],
             ];
             for (ti, tri) in outer_tris.iter().enumerate() {
                 for (vi, v) in tri.iter().enumerate() {
@@ -841,14 +1017,46 @@ impl VisualEffect for MilkDropEffect {
             }
 
             let inner_tris: [[[f32; 2]; 3]; 8] = [
-                [[ ib_outer,  ib_outer], [ ib_inner,  ib_inner], [ ib_outer, -ib_outer]],
-                [[ ib_inner,  ib_inner], [ ib_inner, -ib_inner], [ ib_outer, -ib_outer]],
-                [[-ib_outer,  ib_outer], [ ib_outer,  ib_outer], [-ib_inner,  ib_inner]],
-                [[ ib_outer,  ib_outer], [ ib_inner,  ib_inner], [-ib_inner,  ib_inner]],
-                [[-ib_outer, -ib_outer], [-ib_inner, -ib_inner], [-ib_outer,  ib_outer]],
-                [[-ib_inner, -ib_inner], [-ib_inner,  ib_inner], [-ib_outer,  ib_outer]],
-                [[ ib_outer, -ib_outer], [ ib_inner, -ib_inner], [-ib_outer, -ib_outer]],
-                [[ ib_inner, -ib_inner], [-ib_inner, -ib_inner], [-ib_outer, -ib_outer]],
+                [
+                    [ib_outer, ib_outer],
+                    [ib_inner, ib_inner],
+                    [ib_outer, -ib_outer],
+                ],
+                [
+                    [ib_inner, ib_inner],
+                    [ib_inner, -ib_inner],
+                    [ib_outer, -ib_outer],
+                ],
+                [
+                    [-ib_outer, ib_outer],
+                    [ib_outer, ib_outer],
+                    [-ib_inner, ib_inner],
+                ],
+                [
+                    [ib_outer, ib_outer],
+                    [ib_inner, ib_inner],
+                    [-ib_inner, ib_inner],
+                ],
+                [
+                    [-ib_outer, -ib_outer],
+                    [-ib_inner, -ib_inner],
+                    [-ib_outer, ib_outer],
+                ],
+                [
+                    [-ib_inner, -ib_inner],
+                    [-ib_inner, ib_inner],
+                    [-ib_outer, ib_outer],
+                ],
+                [
+                    [ib_outer, -ib_outer],
+                    [ib_inner, -ib_inner],
+                    [-ib_outer, -ib_outer],
+                ],
+                [
+                    [ib_inner, -ib_inner],
+                    [-ib_inner, -ib_inner],
+                    [-ib_outer, -ib_outer],
+                ],
             ];
             for (ti, tri) in inner_tris.iter().enumerate() {
                 for (vi, v) in tri.iter().enumerate() {
@@ -880,7 +1088,11 @@ impl VisualEffect for MilkDropEffect {
 
         let mut geom_verts = Vec::new();
         self.geom_draw_calls.clear();
-        self.math_engine.evaluate_custom_geometry(features, &mut geom_verts, &mut self.geom_draw_calls);
+        self.math_engine.evaluate_custom_geometry(
+            features,
+            &mut geom_verts,
+            &mut self.geom_draw_calls,
+        );
 
         if !geom_verts.is_empty() {
             if geom_verts.len() > 65536 {
@@ -898,10 +1110,15 @@ impl VisualEffect for MilkDropEffect {
             }
         }
 
-        *self.milkdrop_geom_draw_calls.lock().unwrap_or_else(|e| e.into_inner()) = self.geom_draw_calls.clone();
-        self.milkdrop_warp_vertex_count.store(self.mesh_vertex_count, std::sync::atomic::Ordering::Relaxed);
+        *self
+            .milkdrop_geom_draw_calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = self.geom_draw_calls.clone();
+        self.milkdrop_warp_vertex_count
+            .store(self.mesh_vertex_count, std::sync::atomic::Ordering::Relaxed);
 
-        self.uniforms.update_with_milkdrop(features, time, dt, resolution, true);
+        self.uniforms
+            .update_with_milkdrop(features, time, dt, resolution, true);
         queue.write_buffer(
             self.uniform_buffer.as_ref().unwrap(),
             0,
@@ -1036,7 +1253,10 @@ impl VisualEffect for MilkDropEffect {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: blur1_view,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: None,
                 ..Default::default()
@@ -1046,14 +1266,19 @@ impl VisualEffect for MilkDropEffect {
             pass.draw(0..3, 0..1);
         }
 
-        if let (Some((_, blur1_view)), Some((_, blur2_view))) = (&self.blur_textures[0], &self.blur_textures[1]) {
+        if let (Some((_, blur1_view)), Some((_, blur2_view))) =
+            (&self.blur_textures[0], &self.blur_textures[1])
+        {
             let blur2_bg = make_blur_bg(blur1_view);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Blur2 Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: blur2_view,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: None,
                 ..Default::default()
@@ -1063,14 +1288,19 @@ impl VisualEffect for MilkDropEffect {
             pass.draw(0..3, 0..1);
         }
 
-        if let (Some((_, blur2_view)), Some((_, blur3_view))) = (&self.blur_textures[1], &self.blur_textures[2]) {
+        if let (Some((_, blur2_view)), Some((_, blur3_view))) =
+            (&self.blur_textures[1], &self.blur_textures[2])
+        {
             let blur3_bg = make_blur_bg(blur2_view);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Blur3 Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: blur3_view,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: None,
                 ..Default::default()

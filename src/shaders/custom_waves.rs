@@ -30,7 +30,9 @@ pub fn evaluate_waves(
     for w_idx in 0..4 {
         let enabled_key = format!("wavecode_{}_enabled", w_idx);
         let enabled = get_context_f64(context, &enabled_key, 0.0) != 0.0;
-        if !enabled { continue; }
+        if !enabled {
+            continue;
+        }
 
         let w_r = get_context_f64(context, &format!("wavecode_{}_r", w_idx), 1.0);
         let w_g = get_context_f64(context, &format!("wavecode_{}_g", w_idx), 1.0);
@@ -38,23 +40,27 @@ pub fn evaluate_waves(
         let w_a = get_context_f64(context, &format!("wavecode_{}_a", w_idx), 1.0);
         let w_x = get_context_f64(context, &format!("wavecode_{}_x", w_idx), 0.5);
         let w_y = get_context_f64(context, &format!("wavecode_{}_y", w_idx), 0.5);
-        let samples = get_context_f64(context, &format!("wavecode_{}_samples", w_idx), 512.0) as usize;
+        let samples =
+            get_context_f64(context, &format!("wavecode_{}_samples", w_idx), 512.0) as usize;
         let samples = samples.clamp(1, 1024);
-        let b_spectrum = get_context_f64(context, &format!("wavecode_{}_bspectrum", w_idx), 0.0) != 0.0;
+        let b_spectrum =
+            get_context_f64(context, &format!("wavecode_{}_bspectrum", w_idx), 0.0) != 0.0;
         let w_mode = get_context_f64(context, &format!("wavecode_{}_mode", w_idx), 1.0) as usize;
         let b_use_dots = if w_mode == 0 {
             true
         } else {
             get_context_f64(context, &format!("wavecode_{}_busedots", w_idx), 0.0) != 0.0
         };
-        let b_draw_thick = get_context_f64(context, &format!("wavecode_{}_bdrawthick", w_idx), 0.0) != 0.0;
-        let b_additive = get_context_f64(context, &format!("wavecode_{}_badditive", w_idx), 0.0) != 0.0;
+        let b_draw_thick =
+            get_context_f64(context, &format!("wavecode_{}_bdrawthick", w_idx), 0.0) != 0.0;
+        let b_additive =
+            get_context_f64(context, &format!("wavecode_{}_badditive", w_idx), 0.0) != 0.0;
         let scaling = get_context_f64(context, &format!("wavecode_{}_scaling", w_idx), 1.0);
         let smoothing = get_context_f64(context, &format!("wavecode_{}_smoothing", w_idx), 0.0);
         let sep = get_context_f64(context, &format!("wavecode_{}_sep", w_idx), 1.0) as usize;
 
         let mut wave_frame_vars = custom_wave_states[w_idx].clone();
-        
+
         // Clear standard read-only inputs so they don't shadow updates from parent context
         wave_frame_vars.retain(|k, _| {
             if k.len() > 1 && k.as_bytes()[0] == b'q' {
@@ -62,11 +68,27 @@ pub fn evaluate_waves(
                     return n < 1 || n > 32;
                 }
             }
-            !matches!(k.as_str(),
-                "time" | "fps" | "frame" | "bass" | "mid" | "treble" | "treb"
-                | "bass_att" | "mid_att" | "treble_att" | "treb_att"
-                | "aspectx" | "aspecty" | "pixelsx" | "pixelsy"
-                | "resolution_w" | "resolution_h" | "meshx" | "meshy"
+            !matches!(
+                k.as_str(),
+                "time"
+                    | "fps"
+                    | "frame"
+                    | "bass"
+                    | "mid"
+                    | "treble"
+                    | "treb"
+                    | "bass_att"
+                    | "mid_att"
+                    | "treble_att"
+                    | "treb_att"
+                    | "aspectx"
+                    | "aspecty"
+                    | "pixelsx"
+                    | "pixelsy"
+                    | "resolution_w"
+                    | "resolution_h"
+                    | "meshx"
+                    | "meshy"
             )
         });
 
@@ -101,7 +123,8 @@ pub fn evaluate_waves(
         let f_b = get_map_f64(&wave_frame_vars, "b", w_b);
         let f_a = get_map_f64(&wave_frame_vars, "a", w_a);
         for i in 1..=8 {
-            custom_wave_t_vars[w_idx][i - 1] = get_map_f64(&wave_frame_vars, T_VAR_NAMES[i - 1], 0.0);
+            custom_wave_t_vars[w_idx][i - 1] =
+                get_map_f64(&wave_frame_vars, T_VAR_NAMES[i - 1], 0.0);
         }
 
         let samples_val = get_map_f64(&wave_frame_vars, "samples", samples as f64);
@@ -185,7 +208,13 @@ pub fn evaluate_waves(
         // already has its own scaling (gain * 32.0 + equalization) and should
         // not receive the 128.0 factor.
         let pcm_normalization = 128.0;
-        let mult = scaling * wave_scale * (if b_spectrum { 0.15 } else { 0.004 * pcm_normalization });
+        let mult = scaling
+            * wave_scale
+            * (if b_spectrum {
+                0.15
+            } else {
+                0.004 * pcm_normalization
+            });
 
         for i in 0..sample_count {
             smoothed_val_l[i] *= mult;
@@ -201,7 +230,13 @@ pub fn evaluate_waves(
         upsert(&mut point_vars, "y", Value::Float(w_y));
         for t_key in T_VAR_NAMES {
             if !point_vars.contains_key(t_key) {
-                upsert(&mut point_vars, t_key, Value::Float(custom_wave_t_vars[w_idx][t_key[1..].parse::<usize>().unwrap() - 1]));
+                upsert(
+                    &mut point_vars,
+                    t_key,
+                    Value::Float(
+                        custom_wave_t_vars[w_idx][t_key[1..].parse::<usize>().unwrap() - 1],
+                    ),
+                );
             }
         }
 
@@ -237,8 +272,8 @@ pub fn evaluate_waves(
             let pb = get_map_f64(&point_vars, "b", f_b);
             let pa = get_map_f64(&point_vars, "a", f_a);
 
-            let position_x = ((px * 2.0 - 1.0)) as f32;
-            let position_y = ((py * 2.0 - 1.0)) as f32;
+            let position_x = (px * 2.0 - 1.0) as f32;
+            let position_y = (py * 2.0 - 1.0) as f32;
 
             wave_vertices.push(GeometryVertex {
                 position: [position_x, position_y],
@@ -254,7 +289,8 @@ pub fn evaluate_waves(
                 (true, false) => "point",
                 (false, true) => "line_additive",
                 (false, false) => "line",
-            }.to_string();
+            }
+            .to_string();
 
             let offset = out_vertices.len() as u32;
             let count = wave_vertices.len() as u32;
@@ -282,8 +318,8 @@ pub fn evaluate_waves(
 mod tests {
     use super::*;
     use crate::fft::features::AudioFeatures;
-    use crate::shaders::math_engine::MathEngine;
     use crate::shaders::equation_parser::parse_equations;
+    use crate::shaders::math_engine::MathEngine;
     use std::collections::HashMap;
 
     fn features_with_waveform(value: f32) -> AudioFeatures {
@@ -301,10 +337,14 @@ mod tests {
         initial.insert("wavecode_0_samples".to_string(), 4.0);
         let empty = [vec![], vec![], vec![], vec![]];
         MathEngine::new(
-            &[], &[], &[],
-            &empty, &empty,
+            &[],
+            &[],
+            &[],
+            &empty,
+            &empty,
             &[vec!["x = value1".to_string()], vec![], vec![], vec![]],
-            &empty, &empty,
+            &empty,
+            &empty,
             initial,
         )
     }
@@ -315,10 +355,20 @@ mod tests {
         let features = features_with_waveform(0.7);
         let mut vertices = Vec::new();
         let mut draw_calls = Vec::new();
-        let mut states = [HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new()];
+        let mut states = [
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        ];
         let mut t_vars = [[0.0; 8]; 4];
         let per_frame_ast = [vec![], vec![], vec![], vec![]];
-        let per_point_ast = [parse_equations(&["x = value1".to_string()]), vec![], vec![], vec![]];
+        let per_point_ast = [
+            parse_equations(&["x = value1".to_string()]),
+            vec![],
+            vec![],
+            vec![],
+        ];
 
         evaluate_waves(
             &engine.context,
@@ -332,8 +382,11 @@ mod tests {
         );
         // smoothing=0 → smoothed = 0.7, value1 = 0.7 * 0.004 * 128.0 = 0.3584
         // x = 0.3584, position = (0.3584 * 2.0 - 1.0) = -0.2832
-        assert!((vertices[0].position[0] - -0.2832).abs() < 1e-6,
-                "smoothing=0 should pass current value through, got {}", vertices[0].position[0]);
+        assert!(
+            (vertices[0].position[0] - -0.2832).abs() < 1e-6,
+            "smoothing=0 should pass current value through, got {}",
+            vertices[0].position[0]
+        );
     }
 
     #[test]
@@ -343,10 +396,20 @@ mod tests {
         let features = features_with_waveform(0.5);
         let mut vertices = Vec::new();
         let mut draw_calls = Vec::new();
-        let mut states = [HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new()];
+        let mut states = [
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        ];
         let mut t_vars = [[0.0; 8]; 4];
         let per_frame_ast = [vec![], vec![], vec![], vec![]];
-        let per_point_ast = [parse_equations(&["x = value1".to_string()]), vec![], vec![], vec![]];
+        let per_point_ast = [
+            parse_equations(&["x = value1".to_string()]),
+            vec![],
+            vec![],
+            vec![],
+        ];
 
         evaluate_waves(
             &engine.context,
@@ -360,7 +423,10 @@ mod tests {
         );
         // First sample seeded with raw=0.5, value1 = 0.5 * 0.004 * 128.0 = 0.256
         // x=0.256, position = (0.256 * 2.0 - 1.0) = -0.488
-        assert!((vertices[0].position[0] - -0.488).abs() < 1e-6,
-                "smoothing=1.0 should warmup with first sample, got position={}", vertices[0].position[0]);
+        assert!(
+            (vertices[0].position[0] - -0.488).abs() < 1e-6,
+            "smoothing=1.0 should warmup with first sample, got position={}",
+            vertices[0].position[0]
+        );
     }
 }

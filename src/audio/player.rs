@@ -1,6 +1,6 @@
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use ringbuf::{HeapRb, traits::*};
 use rubato::{Fft, FixedSync, Resampler};
 
-use crate::audio::loader::{decode_packet_to_f32, LoadedAudio, TrackMeta};
+use crate::audio::loader::{LoadedAudio, TrackMeta, decode_packet_to_f32};
 use crate::audio::seek::{SeekError, SeekTarget};
 use crate::fft::eq_bins::FFT_SIZE;
 
@@ -114,7 +114,6 @@ impl AudioPlayer {
         let fft_buffer = Arc::new(Mutex::new(Vec::new()));
         let fft_buffer_size = FFT_SIZE * 2;
 
-
         Ok(Self {
             stream: None,
             ring_buffer,
@@ -142,9 +141,7 @@ impl AudioPlayer {
     /// the input stream callback writes directly to the FFT snapshot buffer.
     pub fn start_loopback(&mut self) -> Result<(), PlayerError> {
         let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or(PlayerError::NoDevice)?;
+        let device = host.default_output_device().ok_or(PlayerError::NoDevice)?;
 
         tracing::info!("Starting loopback capture from default output device");
 
@@ -156,7 +153,11 @@ impl AudioPlayer {
             })
             .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
 
-        tracing::info!("Loopback config: {}ch, {}Hz", config.channels, config.sample_rate.0);
+        tracing::info!(
+            "Loopback config: {}ch, {}Hz",
+            config.channels,
+            config.sample_rate.0
+        );
 
         fn on_error(err: cpal::StreamError) {
             tracing::error!("cpal loopback stream error: {}", err);
@@ -168,15 +169,20 @@ impl AudioPlayer {
         let fft_buf_size_cb = self.fft_buffer_size;
 
         let stream = device
-            .build_input_stream::<f32, _, _>(&config, move |input: &[f32], _: &cpal::InputCallbackInfo| {
-                if let Ok(mut fb) = fft_buf_cb.lock() {
-                    fb.extend_from_slice(input);
-                    if fb.len() > fft_buf_size_cb {
-                        let drain_len = fb.len() - fft_buf_size_cb;
-                        fb.drain(..drain_len);
+            .build_input_stream::<f32, _, _>(
+                &config,
+                move |input: &[f32], _: &cpal::InputCallbackInfo| {
+                    if let Ok(mut fb) = fft_buf_cb.lock() {
+                        fb.extend_from_slice(input);
+                        if fb.len() > fft_buf_size_cb {
+                            let drain_len = fb.len() - fft_buf_size_cb;
+                            fb.drain(..drain_len);
+                        }
                     }
-                }
-            }, on_error, None)
+                },
+                on_error,
+                None,
+            )
             .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
 
         stream
@@ -212,21 +218,28 @@ impl AudioPlayer {
 
         // Case 1: First play — get default output device
         let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or(PlayerError::NoDevice)?;
+        let device = host.default_output_device().ok_or(PlayerError::NoDevice)?;
 
-        tracing::info!("AudioPlayer::play file format: {}ch, {}Hz, {} total samples",
-            self.channels, self.sample_rate,
-            self.loaded_audio.as_ref().map(|a| a.lock().unwrap_or_else(|e| e.into_inner()).total_samples).unwrap_or(0));
+        tracing::info!(
+            "AudioPlayer::play file format: {}ch, {}Hz, {} total samples",
+            self.channels,
+            self.sample_rate,
+            self.loaded_audio
+                .as_ref()
+                .map(|a| a.lock().unwrap_or_else(|e| e.into_inner()).total_samples)
+                .unwrap_or(0)
+        );
 
         let config = cpal::StreamConfig {
             channels: 2,
             sample_rate: cpal::SampleRate(self.sample_rate),
             buffer_size: cpal::BufferSize::Default,
         };
-        tracing::info!("cpal requested config: {}ch (forced stereo), {}Hz",
-            config.channels, config.sample_rate.0);
+        tracing::info!(
+            "cpal requested config: {}ch (forced stereo), {}Hz",
+            config.channels,
+            config.sample_rate.0
+        );
 
         fn on_error(err: cpal::StreamError) {
             tracing::error!("cpal audio stream error: {}", err);
@@ -254,16 +267,17 @@ impl AudioPlayer {
                 Ok(s) => (s, config.sample_rate.0),
                 Err(e1) => {
                     tracing::warn!("failed with file config ({}): trying device default", e1);
-                    let default = device
-                        .default_output_config()
-                        .map_err(|e2| {
-                            PlayerError::BuildStream(format!(
-                                "exact config ({e1}), default config ({e2})"
-                             ))
-                        })?;
+                    let default = device.default_output_config().map_err(|e2| {
+                        PlayerError::BuildStream(format!(
+                            "exact config ({e1}), default config ({e2})"
+                        ))
+                    })?;
                     let default_cfg: cpal::StreamConfig = default.into();
-                    tracing::warn!("using device default: {}ch, {}Hz",
-                        default_cfg.channels, default_cfg.sample_rate.0);
+                    tracing::warn!(
+                        "using device default: {}ch, {}Hz",
+                        default_cfg.channels,
+                        default_cfg.sample_rate.0
+                    );
                     let dr = default_cfg.sample_rate.0;
                     let rb2 = self.ring_buffer.clone();
                     let fft_buf_cb2 = self.fft_buffer.clone();
@@ -282,9 +296,9 @@ impl AudioPlayer {
                             }
                         }
                     };
-                    let s = device.build_output_stream::<f32, _, _>(
-                        &default_cfg, cb2, on_error, None,
-                    ).map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+                    let s = device
+                        .build_output_stream::<f32, _, _>(&default_cfg, cb2, on_error, None)
+                        .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
                     (s, dr)
                 }
             }
@@ -300,7 +314,9 @@ impl AudioPlayer {
         let rb = self.ring_buffer.clone();
         let fft_buf = self.fft_buffer.clone();
         let _fft_buf_size = self.fft_buffer_size;
-        let loaded = self.loaded_audio.as_ref()
+        let loaded = self
+            .loaded_audio
+            .as_ref()
             .ok_or_else(|| PlayerError::Config("No audio loaded before play()".to_string()))?
             .clone();
         let stop = self.stop_flag.clone();
@@ -314,14 +330,14 @@ impl AudioPlayer {
 
         self.decode_handle = Some(thread::spawn(move || {
             track_ended_flag.store(false, Ordering::Release);
-             // chunk_frames=1024 is format-agnostic. Each packet is ~23ms of audio
+            // chunk_frames=1024 is format-agnostic. Each packet is ~23ms of audio
             // (1024 frames / 44100 Hz). Larger chunks reduce sleep granularity
             // error on Windows (1ms timer) and smooth resampler output timing.
             let chunk_frames = 1024usize;
             let mut accumulated: Vec<f32> = Vec::new();
             let mut pacing_start = std::time::Instant::now();
 
-           let mut resampler = if device_rate != file_rate {
+            let mut resampler = if device_rate != file_rate {
                 Some(
                     Fft::<f32>::new(
                         file_rate as usize,
@@ -403,7 +419,8 @@ impl AudioPlayer {
                         Err(e) => {
                             tracing::debug!(
                                 "Packet error: format={}ch@{}Hz track_id={} error={}",
-                                num_ch, file_rate,
+                                num_ch,
+                                file_rate,
                                 loaded.lock().map(|a| a.track_id).unwrap_or(0),
                                 e,
                             );
@@ -422,7 +439,7 @@ impl AudioPlayer {
                     None => break, // End of stream — exit loop
                 };
 
-               // Decode packet to interleaved f32 samples
+                // Decode packet to interleaved f32 samples
                 // Wrap in catch_unwind to recover from decoder panics (e.g. OGG Vorbis crashes).
                 let samples_result = panic::catch_unwind(AssertUnwindSafe(|| {
                     let mut audio = loaded.lock().unwrap_or_else(|e| e.into_inner());
@@ -434,7 +451,9 @@ impl AudioPlayer {
                     Ok(Err(e)) => {
                         tracing::debug!(
                             "Packet decode error: packet_duration={}us packet_size={} bytes error={}",
-                            packet.dur, packet.data.len(), e,
+                            packet.dur,
+                            packet.data.len(),
+                            e,
                         );
                         tracing::warn!("Decode error: {}", e);
                         continue;
@@ -467,7 +486,7 @@ impl AudioPlayer {
                     samples
                 };
 
-               // Resample and push to ring buffer
+                // Resample and push to ring buffer
                 if let Some(ref mut resampler) = resampler {
                     let ch = 2;
                     accumulated.extend(samples);
@@ -477,8 +496,9 @@ impl AudioPlayer {
                     let mut needed = resampler.input_frames_next();
                     while accumulated.len() >= needed * ch {
                         let chunk: Vec<f32> = accumulated.drain(..(needed * ch)).collect();
-                        let input =
-                            InterleavedSlice::new(&chunk, ch, needed).expect("InterleavedSlice::new: valid params (ch, needed are hardcoded)");
+                        let input = InterleavedSlice::new(&chunk, ch, needed).expect(
+                            "InterleavedSlice::new: valid params (ch, needed are hardcoded)",
+                        );
                         let max_output = resampler.output_frames_max();
                         let mut out_buf = vec![0.0f32; max_output * ch];
                         let mut output =
@@ -513,7 +533,7 @@ impl AudioPlayer {
                         needed = resampler.input_frames_next();
                     }
                     total_output_frames += cycle_output_frames;
-                 } else {
+                } else {
                     // Same rate — push decoded samples directly.
                     let clamped: Vec<f32> = samples.iter().map(|s| s.clamp(-1.0, 1.0)).collect();
                     let mut offset = 0;
@@ -534,15 +554,14 @@ impl AudioPlayer {
                     total_output_frames += clamped.len() as u64 / 2;
                 }
 
-               // Real-time pacing: sleep so the decode thread runs at audio rate.
+                // Real-time pacing: sleep so the decode thread runs at audio rate.
                 // total_output_frames tracks frames AFTER resampling (device_rate).
                 // Sleep based on device_rate, not file_rate, because output audio
                 // duration = output_frames / (device_rate * channels).
                 // When upsampling (44100->48000), output takes longer to play than
                 // the input audio duration. Using file_rate would under-sleep,
                 // causing ring buffer underruns (clicking).
-                let output_audio_secs = total_output_frames as f64
-                    / (device_rate as f64 * 2.0);
+                let output_audio_secs = total_output_frames as f64 / (device_rate as f64 * 2.0);
                 let wall_secs = pacing_start.elapsed().as_secs_f64();
                 if wall_secs < output_audio_secs {
                     thread::sleep(Duration::from_secs_f64(output_audio_secs - wall_secs));
@@ -698,24 +717,23 @@ impl AudioPlayer {
         }
 
         let result = (|| -> Result<Duration, SeekError> {
-            let loaded = self.loaded_audio.as_ref().ok_or_else(|| {
-                SeekError::DecodeError("no audio loaded".to_string())
-            })?;
+            let loaded = self
+                .loaded_audio
+                .as_ref()
+                .ok_or_else(|| SeekError::DecodeError("no audio loaded".to_string()))?;
 
-            let mut audio = loaded.lock().map_err(|e| {
-                SeekError::DecodeError(e.to_string())
-            })?;
+            let mut audio = loaded
+                .lock()
+                .map_err(|e| SeekError::DecodeError(e.to_string()))?;
 
             // Validate target position
-            let total_secs =
-                audio.format.total_samples as f64 / audio.format.sample_rate as f64;
+            let total_secs = audio.format.total_samples as f64 / audio.format.sample_rate as f64;
             if target.position.as_secs_f64() > total_secs {
                 return Err(SeekError::InvalidPosition);
             }
 
             let seconds = target.position.as_secs_f64();
-            let time = symphonia::core::units::Time::try_from_secs_f64(seconds)
-                .unwrap_or_default();
+            let time = symphonia::core::units::Time::try_from_secs_f64(seconds).unwrap_or_default();
             let track_id = audio.track_id; // Copy before mutable borrow
 
             let seek_result = audio.format_reader.seek(
@@ -737,13 +755,17 @@ impl AudioPlayer {
             };
 
             // Calculate actual seeked duration using track time_base
-            let track = audio.format_reader.tracks().iter().find(|t| t.id == track_id).ok_or_else(|| {
-                SeekError::DecodeError("track not found".to_string())
-            })?;
-            let time_base = track.time_base.ok_or_else(|| {
-                SeekError::DecodeError("no time base found".to_string())
-            })?;
-            let time = time_base.calc_time(seeked_to.actual_ts)
+            let track = audio
+                .format_reader
+                .tracks()
+                .iter()
+                .find(|t| t.id == track_id)
+                .ok_or_else(|| SeekError::DecodeError("track not found".to_string()))?;
+            let time_base = track
+                .time_base
+                .ok_or_else(|| SeekError::DecodeError("no time base found".to_string()))?;
+            let time = time_base
+                .calc_time(seeked_to.actual_ts)
                 .ok_or_else(|| SeekError::DecodeError("time calculation overflow".to_string()))?;
             let actual_duration = Duration::from_secs_f64(time.as_secs_f64());
 
@@ -826,7 +848,10 @@ mod tests {
     fn create_loaded_audio() -> LoadedAudio {
         use std::sync::atomic::{AtomicU32, Ordering};
         static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!("t_viz_test_player_{}", TEST_COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let dir = std::env::temp_dir().join(format!(
+            "t_viz_test_player_{}",
+            TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("test_player.wav");
 
@@ -930,20 +955,29 @@ mod tests {
         };
         let res = player.seek(target);
         assert!(res.is_ok());
-        assert!(!player.has_track_ended(), "seeking should reset track ended flag");
+        assert!(
+            !player.has_track_ended(),
+            "seeking should reset track ended flag"
+        );
     }
 
     #[test]
     fn test_stop_clears_pause_state() {
-        use std::sync::atomic::Ordering;
         use ringbuf::HeapRb;
+        use std::sync::atomic::Ordering;
         let ring = Arc::new(Mutex::new(HeapRb::<f32>::new(4096)));
         let fft_buf = Arc::new(Mutex::new(Vec::new()));
         let mut player = AudioPlayer::new_for_loopback(48000, 2, ring, fft_buf, 4096);
         player.pause_flag.store(true, Ordering::Release);
         player.paused_ack.store(true, Ordering::Release);
         player.stop();
-        assert!(!player.pause_flag.load(Ordering::Relaxed), "stop() must clear pause_flag");
-        assert!(!player.paused_ack.load(Ordering::Relaxed), "stop() must clear paused_ack");
+        assert!(
+            !player.pause_flag.load(Ordering::Relaxed),
+            "stop() must clear pause_flag"
+        );
+        assert!(
+            !player.paused_ack.load(Ordering::Relaxed),
+            "stop() must clear paused_ack"
+        );
     }
 }

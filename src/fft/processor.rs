@@ -33,7 +33,8 @@ impl FFTProcessor {
         // Create Hann window: 0.5 * (1 - cos(2*PI*i/(N-1)))
         let mut window = vec![0.0_f32; fft_size];
         for (i, w) in window.iter_mut().enumerate() {
-            *w = 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / (fft_size - 1) as f32).cos());
+            *w =
+                0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / (fft_size - 1) as f32).cos());
         }
 
         // Plan FFT forward transform
@@ -67,13 +68,24 @@ impl FFTProcessor {
         }
 
         let fft = self.fft.as_mut().expect("FFT processor not initialized");
-        let input_buffer = self.input_buffer.as_mut().expect("Input buffer not initialized");
-        let spectrum_buffer = self.spectrum_buffer.as_mut().expect("Spectrum buffer not initialized");
+        let input_buffer = self
+            .input_buffer
+            .as_mut()
+            .expect("Input buffer not initialized");
+        let spectrum_buffer = self
+            .spectrum_buffer
+            .as_mut()
+            .expect("Spectrum buffer not initialized");
         let window = &self.window;
 
         // Copy samples into input buffer
         let copy_len = samples.len().min(input_buffer.len());
-        for (_, (s, src)) in input_buffer.iter_mut().zip(samples.iter()).take(copy_len).enumerate() {
+        for (_, (s, src)) in input_buffer
+            .iter_mut()
+            .zip(samples.iter())
+            .take(copy_len)
+            .enumerate()
+        {
             *s = *src;
         }
         // Zero-fill remaining
@@ -90,10 +102,14 @@ impl FFTProcessor {
         // (MilkdropFFT.cpp::TimeToFrequencyDomain) takes |spectrumData[i]| directly and
         // multiplies by the equalization table. Dividing here would shrink the magnitudes
         // and require downstream gain hacks that distort the bin distribution.
-        fft.process(input_buffer, spectrum_buffer).expect("FFT processing failed");
+        fft.process(input_buffer, spectrum_buffer)
+            .expect("FFT processing failed");
 
         // Return slice to pre-allocated spectrum buffer
-        self.spectrum_buffer.as_ref().expect("Spectrum buffer not initialized").as_slice()
+        self.spectrum_buffer
+            .as_ref()
+            .expect("Spectrum buffer not initialized")
+            .as_slice()
     }
 
     /// Returns the FFT size used by this processor.
@@ -130,11 +146,14 @@ impl FFTProcessor {
         if !is_empty {
             self.process(samples);
         }
-        
+
         let spectrum = if is_empty {
             &[]
         } else {
-            self.spectrum_buffer.as_ref().expect("Spectrum buffer not initialized").as_slice()
+            self.spectrum_buffer
+                .as_ref()
+                .expect("Spectrum buffer not initialized")
+                .as_slice()
         };
         let bands = compute_band_energy(spectrum, band_config, &mut self.band_history);
         AudioFeatures::from_band_energy(&bands)
@@ -149,10 +168,10 @@ mod tests {
     fn test_fft_processor_borrowed_spectrum() {
         let mut processor = FFTProcessor::new(8);
         let samples = [1.0f32, 0.0, -1.0, 0.0, 1.0, 0.0, -1.0, 0.0];
-        
+
         let spectrum = processor.process(&samples);
         assert_eq!(spectrum.len(), 8 / 2 + 1);
-        
+
         let samples_new = [0.0f32; 8];
         let spectrum_new = processor.process(&samples_new);
         assert_eq!(spectrum_new.len(), 5);
@@ -162,5 +181,3 @@ mod tests {
         }
     }
 }
-
-

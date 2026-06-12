@@ -13,7 +13,6 @@ pub struct Cli {
     #[arg(long, default_value = "1.0")]
     pub gain: f32,
 
-
     /// Transition speed between presets (slow/standard/fast)
     #[arg(long, default_value = "standard")]
     pub transition_speed: String,
@@ -23,7 +22,12 @@ pub struct Cli {
     pub refresh_rate: u32,
 
     /// Path to a preset directory or file (default: presets/). Loads all presets from a directory or a single preset file.
-    #[arg(long, default_value = "presets", alias = "shader-dir", alias = "shader")]
+    #[arg(
+        long,
+        default_value = "presets",
+        alias = "shader-dir",
+        alias = "shader"
+    )]
     pub preset: String,
 
     /// Skip registering built-in presets (Equaliser Bars, Spectrogram).

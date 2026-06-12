@@ -2,23 +2,24 @@ use evalexpr::*;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use crate::shaders::equation_parser::parse_equations;
-use crate::shaders::math_context::{create_math_context, eval_node_with_fallback, get_context_f64, get_args, val_to_f64};
-use crate::shaders::milkdrop_rewriter::{rewrite_buffer_expressions, get_gmegabuf};
-use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::builtin_waves;
 use crate::shaders::custom_shapes;
 use crate::shaders::custom_waves;
+use crate::shaders::equation_parser::parse_equations;
+use crate::shaders::math_context::{
+    create_math_context, eval_node_with_fallback, get_args, get_context_f64, val_to_f64,
+};
+use crate::shaders::milkdrop_rewriter::{get_gmegabuf, rewrite_buffer_expressions};
 use crate::shaders::motion_vectors;
+use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::warp_mesh;
 
-pub use crate::shaders::vertex_types::{WarpVertex, GeometryVertex, DynamicDrawCall};
+pub use crate::shaders::vertex_types::{DynamicDrawCall, GeometryVertex, WarpVertex};
 
 // ── Static regex (compiled once per process lifetime) ──
 
 static RE_VAR: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b")
-        .expect("RE_VAR: valid variable name pattern")
+    regex::Regex::new(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b").expect("RE_VAR: valid variable name pattern")
 });
 
 pub struct MathEngine {
@@ -101,10 +102,17 @@ impl MathEngine {
         let read_megabuf_func = Function::new(move |arg| {
             let args = get_args(arg);
             if args.len() != 1 {
-                return Err(EvalexprError::CustomMessage("Expected 1 argument for read_megabuf".to_string()));
+                return Err(EvalexprError::CustomMessage(
+                    "Expected 1 argument for read_megabuf".to_string(),
+                ));
             }
             let idx = val_to_f64(&args[0])?.round() as usize;
-            let val = megabuf_c1.lock().unwrap_or_else(|e| e.into_inner()).get(&idx).copied().unwrap_or(0.0);
+            let val = megabuf_c1
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&idx)
+                .copied()
+                .unwrap_or(0.0);
             Ok(Value::Float(val))
         });
         let _ = context.set_function("read_megabuf".into(), read_megabuf_func);
@@ -113,11 +121,16 @@ impl MathEngine {
         let assign_megabuf_func = Function::new(move |arg| {
             let args = get_args(arg);
             if args.len() != 2 {
-                return Err(EvalexprError::CustomMessage("Expected 2 arguments for assign_megabuf".to_string()));
+                return Err(EvalexprError::CustomMessage(
+                    "Expected 2 arguments for assign_megabuf".to_string(),
+                ));
             }
             let idx = val_to_f64(&args[0])?.round() as usize;
             let val = val_to_f64(&args[1])?;
-            megabuf_c2.lock().unwrap_or_else(|e| e.into_inner()).insert(idx, val);
+            megabuf_c2
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(idx, val);
             Ok(Value::Float(val))
         });
         let _ = context.set_function("assign_megabuf".into(), assign_megabuf_func);
@@ -125,10 +138,17 @@ impl MathEngine {
         let read_gmegabuf_func = Function::new(|arg| {
             let args = get_args(arg);
             if args.len() != 1 {
-                return Err(EvalexprError::CustomMessage("Expected 1 argument for read_gmegabuf".to_string()));
+                return Err(EvalexprError::CustomMessage(
+                    "Expected 1 argument for read_gmegabuf".to_string(),
+                ));
             }
             let idx = val_to_f64(&args[0])?.round() as usize;
-            let val = get_gmegabuf().lock().unwrap_or_else(|e| e.into_inner()).get(&idx).copied().unwrap_or(0.0);
+            let val = get_gmegabuf()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&idx)
+                .copied()
+                .unwrap_or(0.0);
             Ok(Value::Float(val))
         });
         let _ = context.set_function("read_gmegabuf".into(), read_gmegabuf_func);
@@ -136,11 +156,16 @@ impl MathEngine {
         let assign_gmegabuf_func = Function::new(|arg| {
             let args = get_args(arg);
             if args.len() != 2 {
-                return Err(EvalexprError::CustomMessage("Expected 2 arguments for assign_gmegabuf".to_string()));
+                return Err(EvalexprError::CustomMessage(
+                    "Expected 2 arguments for assign_gmegabuf".to_string(),
+                ));
             }
             let idx = val_to_f64(&args[0])?.round() as usize;
             let val = val_to_f64(&args[1])?;
-            get_gmegabuf().lock().unwrap_or_else(|e| e.into_inner()).insert(idx, val);
+            get_gmegabuf()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(idx, val);
             Ok(Value::Float(val))
         });
         let _ = context.set_function("assign_gmegabuf".into(), assign_gmegabuf_func);
@@ -163,7 +188,9 @@ impl MathEngine {
 
         let mut found_vars = std::collections::HashSet::new();
 
-        let all_eqs = eq.per_frame_init.iter()
+        let all_eqs = eq
+            .per_frame_init
+            .iter()
             .chain(eq.per_frame.iter())
             .chain(eq.per_vertex.iter())
             .chain(eq.custom_wave_init.iter().flatten())
@@ -178,12 +205,46 @@ impl MathEngine {
                 let var_name = cap[0].to_lowercase();
                 let is_fn = matches!(
                     var_name.as_str(),
-                    "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" |
-                    "sqr" | "sqrt" | "pow" | "exp" | "log" | "log10" | "abs" |
-                    "sign" | "min" | "max" | "int" | "rand" | "equal" | "above" |
-                    "below" | "sigmoid" | "mod" | "if" | "loop" | "while" | "true" | "false" |
-                    "bnot" | "bor" | "band" | "shr" | "shl" | "b2n" | "inv" |
-                    "read_megabuf" | "assign_megabuf" | "read_gmegabuf" | "assign_gmegabuf"
+                    "sin"
+                        | "cos"
+                        | "tan"
+                        | "asin"
+                        | "acos"
+                        | "atan"
+                        | "atan2"
+                        | "sqr"
+                        | "sqrt"
+                        | "pow"
+                        | "exp"
+                        | "log"
+                        | "log10"
+                        | "abs"
+                        | "sign"
+                        | "min"
+                        | "max"
+                        | "int"
+                        | "rand"
+                        | "equal"
+                        | "above"
+                        | "below"
+                        | "sigmoid"
+                        | "mod"
+                        | "if"
+                        | "loop"
+                        | "while"
+                        | "true"
+                        | "false"
+                        | "bnot"
+                        | "bor"
+                        | "band"
+                        | "shr"
+                        | "shl"
+                        | "b2n"
+                        | "inv"
+                        | "read_megabuf"
+                        | "assign_megabuf"
+                        | "read_gmegabuf"
+                        | "assign_gmegabuf"
                 );
                 if !is_fn {
                     found_vars.insert(var_name);
@@ -227,7 +288,8 @@ impl MathEngine {
             }
             for i in 1..=8 {
                 let t_name = format!("t{}", i);
-                let t_val = wave_ctx.get_value(&t_name)
+                let t_val = wave_ctx
+                    .get_value(&t_name)
                     .and_then(|v| val_to_f64(v).ok())
                     .unwrap_or(0.0);
                 custom_wave_t_vars[w_idx][i - 1] = t_val;
@@ -390,41 +452,86 @@ impl MathEngine {
         self.treble_att = features.treble_att as f64;
 
         // Set inputs
-        let _ = self.context.set_value("time".into(), Value::Float(time as f64));
-        let _ = self.context.set_value("fps".into(), Value::Float(if dt > 0.0 { 1.0 / dt as f64 } else { 60.0 }));
-        let _ = self.context.set_value("frame".into(), Value::Float(self.frame_count));
-        let _ = self.context.set_value("bass".into(), Value::Float(features.bass_rel as f64));
-        let _ = self.context.set_value("mid".into(), Value::Float(features.mid_rel as f64));
-        let _ = self.context.set_value("treble".into(), Value::Float(features.treble_rel as f64));
-        let _ = self.context.set_value("treb".into(), Value::Float(features.treble_rel as f64));
-        let _ = self.context.set_value("bass_att".into(), Value::Float(self.bass_att));
-        let _ = self.context.set_value("mid_att".into(), Value::Float(self.mid_att));
-        let _ = self.context.set_value("treble_att".into(), Value::Float(self.treble_att));
-        let _ = self.context.set_value("treb_att".into(), Value::Float(self.treble_att));
+        let _ = self
+            .context
+            .set_value("time".into(), Value::Float(time as f64));
+        let _ = self.context.set_value(
+            "fps".into(),
+            Value::Float(if dt > 0.0 { 1.0 / dt as f64 } else { 60.0 }),
+        );
+        let _ = self
+            .context
+            .set_value("frame".into(), Value::Float(self.frame_count));
+        let _ = self
+            .context
+            .set_value("bass".into(), Value::Float(features.bass_rel as f64));
+        let _ = self
+            .context
+            .set_value("mid".into(), Value::Float(features.mid_rel as f64));
+        let _ = self
+            .context
+            .set_value("treble".into(), Value::Float(features.treble_rel as f64));
+        let _ = self
+            .context
+            .set_value("treb".into(), Value::Float(features.treble_rel as f64));
+        let _ = self
+            .context
+            .set_value("bass_att".into(), Value::Float(self.bass_att));
+        let _ = self
+            .context
+            .set_value("mid_att".into(), Value::Float(self.mid_att));
+        let _ = self
+            .context
+            .set_value("treble_att".into(), Value::Float(self.treble_att));
+        let _ = self
+            .context
+            .set_value("treb_att".into(), Value::Float(self.treble_att));
 
         // Set resolution/aspect ratio values
         let w = resolution.0 as f64;
         let h = resolution.1 as f64;
-        let aspectx = if w > 0.0 && h > 0.0 { (h / w).min(1.0) } else { 1.0 };
-        let aspecty = if w > 0.0 && h > 0.0 { (w / h).min(1.0) } else { 1.0 };
-        let _ = self.context.set_value("aspectx".into(), Value::Float(aspectx));
-        let _ = self.context.set_value("aspecty".into(), Value::Float(aspecty));
+        let aspectx = if w > 0.0 && h > 0.0 {
+            (h / w).min(1.0)
+        } else {
+            1.0
+        };
+        let aspecty = if w > 0.0 && h > 0.0 {
+            (w / h).min(1.0)
+        } else {
+            1.0
+        };
+        let _ = self
+            .context
+            .set_value("aspectx".into(), Value::Float(aspectx));
+        let _ = self
+            .context
+            .set_value("aspecty".into(), Value::Float(aspecty));
         let scale = if h > 0.0 { 1080.0 / h } else { 1.0 };
-        let _ = self.context.set_value("pixelsx".into(), Value::Float(w * scale));
-        let _ = self.context.set_value("pixelsy".into(), Value::Float(h * scale));
-        let _ = self.context.set_value("resolution_w".into(), Value::Float(w));
-        let _ = self.context.set_value("resolution_h".into(), Value::Float(h));
+        let _ = self
+            .context
+            .set_value("pixelsx".into(), Value::Float(w * scale));
+        let _ = self
+            .context
+            .set_value("pixelsy".into(), Value::Float(h * scale));
+        let _ = self
+            .context
+            .set_value("resolution_w".into(), Value::Float(w));
+        let _ = self
+            .context
+            .set_value("resolution_h".into(), Value::Float(h));
 
         // Reset standard parameters to default / preset initial values
         // Reset standard parameters to default / preset initial values
         for &(name, def) in crate::config::MILKDROP_DEFAULTS {
             let val = if name == "wave_a" {
-                self.params.get("wave_a")
+                self.params
+                    .get("wave_a")
                     .or_else(|| self.params.get("fwavealpha"))
                     .copied()
                     .unwrap_or(def as f32) as f64
             } else if name == "fdecay" {
-                self.params.get("decay")
+                self.params
+                    .get("decay")
                     .or_else(|| self.params.get("fdecay"))
                     .copied()
                     .unwrap_or(def as f32) as f64
@@ -433,10 +540,14 @@ impl MathEngine {
             };
             let _ = self.context.set_value(name.to_string(), Value::Float(val));
             if name == "fdecay" {
-                let _ = self.context.set_value("decay".to_string(), Value::Float(val));
+                let _ = self
+                    .context
+                    .set_value("decay".to_string(), Value::Float(val));
             }
             if name == "wave_a" {
-                let _ = self.context.set_value("fwavealpha".to_string(), Value::Float(val));
+                let _ = self
+                    .context
+                    .set_value("fwavealpha".to_string(), Value::Float(val));
             }
         }
 
@@ -493,23 +604,71 @@ impl MathEngine {
         // Per-pixel system variables (offset 32..40) — read from the same
         // HashMapContext where per_frame / per_vertex equations wrote to
         // them. Defaults match project-m semantics.
-        vals[32] = get_context_f64(&self.context, "dx", crate::config::get_milkdrop_default("dx")) as f32;
-        vals[33] = get_context_f64(&self.context, "dy", crate::config::get_milkdrop_default("dy")) as f32;
-        vals[34] = get_context_f64(&self.context, "cx", crate::config::get_milkdrop_default("cx")) as f32;
-        vals[35] = get_context_f64(&self.context, "cy", crate::config::get_milkdrop_default("cy")) as f32;
-        vals[36] = get_context_f64(&self.context, "sx", crate::config::get_milkdrop_default("sx")) as f32;
-        vals[37] = get_context_f64(&self.context, "sy", crate::config::get_milkdrop_default("sy")) as f32;
-        vals[38] = get_context_f64(&self.context, "warp", crate::config::get_milkdrop_default("warp")) as f32;
-        vals[39] = get_context_f64(&self.context, "zoom", crate::config::get_milkdrop_default("zoom")) as f32;
-        vals[40] = get_context_f64(&self.context, "rot", crate::config::get_milkdrop_default("rot")) as f32;
+        vals[32] = get_context_f64(
+            &self.context,
+            "dx",
+            crate::config::get_milkdrop_default("dx"),
+        ) as f32;
+        vals[33] = get_context_f64(
+            &self.context,
+            "dy",
+            crate::config::get_milkdrop_default("dy"),
+        ) as f32;
+        vals[34] = get_context_f64(
+            &self.context,
+            "cx",
+            crate::config::get_milkdrop_default("cx"),
+        ) as f32;
+        vals[35] = get_context_f64(
+            &self.context,
+            "cy",
+            crate::config::get_milkdrop_default("cy"),
+        ) as f32;
+        vals[36] = get_context_f64(
+            &self.context,
+            "sx",
+            crate::config::get_milkdrop_default("sx"),
+        ) as f32;
+        vals[37] = get_context_f64(
+            &self.context,
+            "sy",
+            crate::config::get_milkdrop_default("sy"),
+        ) as f32;
+        vals[38] = get_context_f64(
+            &self.context,
+            "warp",
+            crate::config::get_milkdrop_default("warp"),
+        ) as f32;
+        vals[39] = get_context_f64(
+            &self.context,
+            "zoom",
+            crate::config::get_milkdrop_default("zoom"),
+        ) as f32;
+        vals[40] = get_context_f64(
+            &self.context,
+            "rot",
+            crate::config::get_milkdrop_default("rot"),
+        ) as f32;
 
         // Video echo variables
-        vals[41] = get_context_f64(&self.context, "fvideoechozoom", crate::config::get_milkdrop_default("fvideoechozoom")) as f32;
-        vals[42] = get_context_f64(&self.context, "fvideoechoalpha", crate::config::get_milkdrop_default("fvideoechoalpha")) as f32;
+        vals[41] = get_context_f64(
+            &self.context,
+            "fvideoechozoom",
+            crate::config::get_milkdrop_default("fvideoechozoom"),
+        ) as f32;
+        vals[42] = get_context_f64(
+            &self.context,
+            "fvideoechoalpha",
+            crate::config::get_milkdrop_default("fvideoechoalpha"),
+        ) as f32;
         vals[43] = get_context_f64(
             &self.context,
             "nvideoechoorientation",
-            get_context_f64(&self.context, "nvideoorientation", crate::config::get_milkdrop_default("nvideoorientation")),
+            get_context_f64(
+                &self.context,
+                "nvideoorientation",
+                crate::config::get_milkdrop_default("nvideoorientation"),
+            ),
         ) as f32;
         vals
     }
@@ -585,7 +744,17 @@ mod tests {
         initial.insert("zoom".to_string(), 1.05);
 
         let empty_arr = [vec![], vec![], vec![], vec![]];
-        let mut engine = MathEngine::new(&[], &per_frame, &[], &empty_arr, &empty_arr, &empty_arr, &empty_arr, &empty_arr, initial);
+        let mut engine = MathEngine::new(
+            &[],
+            &per_frame,
+            &[],
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            initial,
+        );
         let features = crate::fft::features::AudioFeatures::default();
         engine.run_per_frame(&features, 2.0, 0.016, (800, 600));
 
@@ -593,31 +762,64 @@ mod tests {
         assert_eq!(q_vals[0], 5.0);
         assert_eq!(q_vals[1], 10.0);
 
-        let zoom_val = engine.context.get_value("zoom").unwrap().as_float().unwrap();
+        let zoom_val = engine
+            .context
+            .get_value("zoom")
+            .unwrap()
+            .as_float()
+            .unwrap();
         assert!((zoom_val - 1.05).abs() < 1e-6);
     }
 
     #[test]
     fn test_math_engine_aspect_scaling() {
-        let per_vertex = vec![
-            "zoom = rad * 2.0".to_string(),
-        ];
+        let per_vertex = vec!["zoom = rad * 2.0".to_string()];
         let mut initial = HashMap::new();
         initial.insert("zoom".to_string(), 1.0);
 
         let empty_arr = [vec![], vec![], vec![], vec![]];
-        let mut engine = MathEngine::new(&[], &[], &per_vertex, &empty_arr, &empty_arr, &empty_arr, &empty_arr, &empty_arr, initial);
+        let mut engine = MathEngine::new(
+            &[],
+            &[],
+            &per_vertex,
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            &empty_arr,
+            initial,
+        );
         let features = crate::fft::features::AudioFeatures::default();
         // With a resolution of 800x600, aspectx should be 0.75, aspecty 1.0.
         engine.run_per_frame(&features, 2.0, 0.016, (800, 600));
 
-        let aspectx = engine.context.get_value("aspectx").unwrap().as_float().unwrap();
-        let aspecty = engine.context.get_value("aspecty").unwrap().as_float().unwrap();
+        let aspectx = engine
+            .context
+            .get_value("aspectx")
+            .unwrap()
+            .as_float()
+            .unwrap();
+        let aspecty = engine
+            .context
+            .get_value("aspecty")
+            .unwrap()
+            .as_float()
+            .unwrap();
         assert!((aspectx - 0.75).abs() < 1e-6);
         assert!((aspecty - 1.0).abs() < 1e-6);
 
-        let pixelsx = engine.context.get_value("pixelsx").unwrap().as_float().unwrap();
-        let pixelsy = engine.context.get_value("pixelsy").unwrap().as_float().unwrap();
+        let pixelsx = engine
+            .context
+            .get_value("pixelsx")
+            .unwrap()
+            .as_float()
+            .unwrap();
+        let pixelsy = engine
+            .context
+            .get_value("pixelsy")
+            .unwrap()
+            .as_float()
+            .unwrap();
         assert!((pixelsx - 1440.0).abs() < 1e-6);
         assert!((pixelsy - 1080.0).abs() < 1e-6);
 
@@ -637,12 +839,7 @@ mod tests {
 
         let custom_wave_init = [vec![], vec![], vec![], vec![]];
         let custom_wave_per_frame = [vec![], vec![], vec![], vec![]];
-        let custom_wave_per_point = [
-            vec!["x = x + value1".to_string()],
-            vec![],
-            vec![],
-            vec![],
-        ];
+        let custom_wave_per_point = [vec!["x = x + value1".to_string()], vec![], vec![], vec![]];
 
         let mut engine = MathEngine::new(
             &[],
@@ -688,7 +885,7 @@ mod tests {
             "megabuf(5) = Q1 * 2.0".to_string(),
             "gmegabuf(10) = 99.9".to_string(),
         ];
-        
+
         let empty_arr = [vec![], vec![], vec![], vec![]];
         let mut engine = MathEngine::new(
             &[],
@@ -709,10 +906,16 @@ mod tests {
         assert_eq!(q1_val, 42.0);
 
         // Test buffer read using context
-        let val_megabuf = engine.context.call_function("read_megabuf", &Value::Float(5.0)).unwrap();
+        let val_megabuf = engine
+            .context
+            .call_function("read_megabuf", &Value::Float(5.0))
+            .unwrap();
         assert_eq!(val_megabuf.as_float().unwrap(), 84.0);
 
-        let val_gmegabuf = engine.context.call_function("read_gmegabuf", &Value::Float(10.0)).unwrap();
+        let val_gmegabuf = engine
+            .context
+            .call_function("read_gmegabuf", &Value::Float(10.0))
+            .unwrap();
         assert_eq!(val_gmegabuf.as_float().unwrap(), 99.9);
 
         // 2. Test persistent state in custom waves and shapes
@@ -721,19 +924,17 @@ mod tests {
         initial.insert("wavecode_0_enabled".to_string(), 1.0);
         initial.insert("shapecode_0_enabled".to_string(), 1.0);
 
-        let custom_wave_init = [
-            vec!["my_state = 10.0".to_string()],
-            vec![],
-            vec![],
-            vec![],
-        ];
+        let custom_wave_init = [vec!["my_state = 10.0".to_string()], vec![], vec![], vec![]];
         let custom_wave_per_frame = [
-            vec!["my_state = my_state + 5.0".to_string(), "t1 = my_state".to_string()],
+            vec![
+                "my_state = my_state + 5.0".to_string(),
+                "t1 = my_state".to_string(),
+            ],
             vec![],
             vec![],
             vec![],
         ];
-        
+
         let custom_shape_init = [
             vec!["my_shape_state = 100.0".to_string()],
             vec![],
@@ -769,7 +970,14 @@ mod tests {
         assert_eq!(engine_pers.custom_wave_t_vars[0][0], 15.0);
 
         // Shape state: init(100.0) + 20.0 = 120.0. x = 0.12
-        assert_eq!(engine_pers.custom_shape_states[0][0].get("my_shape_state").unwrap().as_float().unwrap(), 120.0);
+        assert_eq!(
+            engine_pers.custom_shape_states[0][0]
+                .get("my_shape_state")
+                .unwrap()
+                .as_float()
+                .unwrap(),
+            120.0
+        );
 
         // Second frame
         vertices.clear();
@@ -781,7 +989,14 @@ mod tests {
         assert_eq!(engine_pers.custom_wave_t_vars[0][0], 20.0);
 
         // Shape state: 120.0 + 20.0 = 140.0. x = 0.14
-        assert_eq!(engine_pers.custom_shape_states[0][0].get("my_shape_state").unwrap().as_float().unwrap(), 140.0);
+        assert_eq!(
+            engine_pers.custom_shape_states[0][0]
+                .get("my_shape_state")
+                .unwrap()
+                .as_float()
+                .unwrap(),
+            140.0
+        );
     }
 
     #[test]
@@ -805,10 +1020,20 @@ mod tests {
         let features = crate::fft::features::AudioFeatures::default();
         engine.run_per_frame(&features, 1.0, 0.016, (800, 600));
 
-        let wave_a = engine.context.get_value("wave_a").unwrap().as_float().unwrap();
+        let wave_a = engine
+            .context
+            .get_value("wave_a")
+            .unwrap()
+            .as_float()
+            .unwrap();
         assert!((wave_a - 0.001).abs() < 1e-6);
 
-        let fwavealpha = engine.context.get_value("fwavealpha").unwrap().as_float().unwrap();
+        let fwavealpha = engine
+            .context
+            .get_value("fwavealpha")
+            .unwrap()
+            .as_float()
+            .unwrap();
         assert!((fwavealpha - 0.001).abs() < 1e-6);
     }
 
@@ -920,7 +1145,10 @@ mod tests {
             }
             let preset = match crate::shaders::milkdrop::parse_milk_file(&path) {
                 Ok(p) => p,
-                Err(e) => { errors.push((path.display().to_string(), e)); continue; }
+                Err(e) => {
+                    errors.push((path.display().to_string(), e));
+                    continue;
+                }
             };
             let mut params = preset.params.clone();
             for (k, v) in &preset.q_vars {
@@ -944,7 +1172,7 @@ mod tests {
             features.bass_att = 1.2;
             features.mid_att = 1.1;
             features.treble_att = 1.3;
-            
+
             for frame in 0..10 {
                 engine.run_per_frame(&features, frame as f32 * 0.016, 0.016, (800, 600));
                 let mut vertices = Vec::new();
@@ -960,7 +1188,11 @@ mod tests {
         for (name, reason) in &errors {
             eprintln!("MilkDrop math engine FAIL: {} -> {}", name, reason);
         }
-        assert!(errors.is_empty(), "{} MilkDrop preset(s) failed math engine evaluation", errors.len());
+        assert!(
+            errors.is_empty(),
+            "{} MilkDrop preset(s) failed math engine evaluation",
+            errors.len()
+        );
     }
 
     fn empty_vecs() -> [Vec<String>; 4] {
@@ -976,9 +1208,14 @@ mod tests {
         // First preset: per_frame sets q1 to 7
         let per_frame_a = vec!["q1 = 7.0".to_string()];
         let mut engine = MathEngine::new(
-            &empty_strings(), &per_frame_a, &empty_strings(),
-            &empty_vecs(), &empty_vecs(), &empty_vecs(),
-            &empty_vecs(), &empty_vecs(),
+            &empty_strings(),
+            &per_frame_a,
+            &empty_strings(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
             HashMap::new(),
         );
         let features = crate::fft::features::AudioFeatures::default();
@@ -988,9 +1225,14 @@ mod tests {
         // Reinit with a different per_frame — q1 should now be 13
         let per_frame_b = vec!["q1 = 13.0".to_string()];
         engine.reinit(
-            &empty_strings(), &per_frame_b, &empty_strings(),
-            &empty_vecs(), &empty_vecs(), &empty_vecs(),
-            &empty_vecs(), &empty_vecs(),
+            &empty_strings(),
+            &per_frame_b,
+            &empty_strings(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
             HashMap::new(),
         );
         engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
@@ -1001,9 +1243,14 @@ mod tests {
     fn test_reinit_resets_frame_count_and_audio_att() {
         let per_frame = vec!["q1 = q1 + 1.0".to_string()];
         let mut engine = MathEngine::new(
-            &empty_strings(), &per_frame, &empty_strings(),
-            &empty_vecs(), &empty_vecs(), &empty_vecs(),
-            &empty_vecs(), &empty_vecs(),
+            &empty_strings(),
+            &per_frame,
+            &empty_strings(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
             HashMap::new(),
         );
         let mut features = crate::fft::features::AudioFeatures::default();
@@ -1023,9 +1270,14 @@ mod tests {
         // Reinit — q1 should reset to 0 + 1 = 1 (q1 starts at default 0),
         // and audio_att values are zeroed before run_per_frame recomputes them
         engine.reinit(
-            &empty_strings(), &per_frame, &empty_strings(),
-            &empty_vecs(), &empty_vecs(), &empty_vecs(),
-            &empty_vecs(), &empty_vecs(),
+            &empty_strings(),
+            &per_frame,
+            &empty_strings(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
             HashMap::new(),
         );
         // Just after reinit (before any run), audio_att should be 0
@@ -1042,9 +1294,14 @@ mod tests {
         let per_frame_init_a = vec!["base = 100.0".to_string()];
         let per_frame = vec!["q1 = base".to_string()];
         let mut engine = MathEngine::new(
-            &per_frame_init_a, &per_frame, &empty_strings(),
-            &empty_vecs(), &empty_vecs(), &empty_vecs(),
-            &empty_vecs(), &empty_vecs(),
+            &per_frame_init_a,
+            &per_frame,
+            &empty_strings(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
             HashMap::new(),
         );
         let features = crate::fft::features::AudioFeatures::default();
@@ -1055,9 +1312,14 @@ mod tests {
         // copies base to q1. After reinit, the init eqs should re-run.
         let per_frame_init_b = vec!["base = 200.0".to_string()];
         engine.reinit(
-            &per_frame_init_b, &per_frame, &empty_strings(),
-            &empty_vecs(), &empty_vecs(), &empty_vecs(),
-            &empty_vecs(), &empty_vecs(),
+            &per_frame_init_b,
+            &per_frame,
+            &empty_strings(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
             HashMap::new(),
         );
         engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
@@ -1069,9 +1331,14 @@ mod tests {
         // Assign to gmegabuf slot 0 across an engine lifetime
         let per_frame_a = vec!["assign_gmegabuf(0, 42.0)".to_string()];
         let mut engine = MathEngine::new(
-            &empty_strings(), &per_frame_a, &empty_strings(),
-            &empty_vecs(), &empty_vecs(), &empty_vecs(),
-            &empty_vecs(), &empty_vecs(),
+            &empty_strings(),
+            &per_frame_a,
+            &empty_strings(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
             HashMap::new(),
         );
         let features = crate::fft::features::AudioFeatures::default();
@@ -1081,9 +1348,14 @@ mod tests {
         // Read the gmegabuf via per_frame — should be 42
         let per_frame_read = vec!["q1 = read_gmegabuf(0)".to_string()];
         engine.reinit(
-            &empty_strings(), &per_frame_read, &empty_strings(),
-            &empty_vecs(), &empty_vecs(), &empty_vecs(),
-            &empty_vecs(), &empty_vecs(),
+            &empty_strings(),
+            &per_frame_read,
+            &empty_strings(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
+            &empty_vecs(),
             HashMap::new(),
         );
         engine.run_per_frame(&features, 0.0, 0.016, (800, 600));

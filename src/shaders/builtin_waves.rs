@@ -19,7 +19,7 @@ fn smooth_wave(input_vertices: &[[f64; 2]], samples: usize) -> Vec<[f64; 2]> {
     if input_vertices.is_empty() {
         return Vec::new();
     }
-    
+
     let c1 = -0.15;
     let c2 = 1.15;
     let c3 = 1.15;
@@ -34,21 +34,21 @@ fn smooth_wave(input_vertices: &[[f64; 2]], samples: usize) -> Vec<[f64; 2]> {
     for input_index in 0..(samples - 1) {
         let index_above = index_above2;
         index_above2 = std::cmp::min(samples - 1, input_index + 2);
-        
+
         output_vertices[output_index] = input_vertices[input_index];
-        
+
         let x = (c1 * input_vertices[index_below][0]
             + c2 * input_vertices[input_index][0]
             + c3 * input_vertices[index_above][0]
             + c4 * input_vertices[index_above2][0])
             * inverse_sum;
-            
+
         let y = (c1 * input_vertices[index_below][1]
             + c2 * input_vertices[input_index][1]
             + c3 * input_vertices[index_above][1]
             + c4 * input_vertices[index_above2][1])
             * inverse_sum;
-            
+
         output_vertices[output_index + 1] = [x, y];
         index_below = input_index;
         output_index += 2;
@@ -120,7 +120,15 @@ fn clip_waveform_edges(
     let perpetual_dx = (angle2 + 1.57).cos();
     let perpetual_dy = (angle2 + 1.57).sin();
 
-    (out_edge_x, out_edge_y, distance_x, distance_y, perpetual_dx, perpetual_dy, sample_offset)
+    (
+        out_edge_x,
+        out_edge_y,
+        distance_x,
+        distance_y,
+        perpetual_dx,
+        perpetual_dy,
+        sample_offset,
+    )
 }
 
 pub fn evaluate_builtin_wave(
@@ -132,10 +140,18 @@ pub fn evaluate_builtin_wave(
     out_draw_calls: &mut Vec<DynamicDrawCall>,
 ) {
     let fshader = get_context_f64(context, "fshader", 0.0);
-    if fshader >= 1.0 { return; }
+    if fshader >= 1.0 {
+        return;
+    }
 
-    let wave_a = get_context_f64(context, "wave_a", get_context_f64(context, "fwavealpha", 0.8));
-    if wave_a <= 0.0 { return; }
+    let wave_a = get_context_f64(
+        context,
+        "wave_a",
+        get_context_f64(context, "fwavealpha", 0.8),
+    );
+    if wave_a <= 0.0 {
+        return;
+    }
 
     let wave_mode = (get_context_f64(context, "nwavemode", 0.0) as usize) % 16;
     let mut wave_r = get_context_f64(context, "wave_r", 1.0);
@@ -144,9 +160,17 @@ pub fn evaluate_builtin_wave(
     let wave_x = get_context_f64(context, "wave_x", 0.5);
     let wave_y = get_context_f64(context, "wave_y", 0.5);
     let wave_scale = get_context_f64(context, "fwavescale", 1.0);
-    let mut wave_mystery = get_context_f64(context, "fwavenwaveparam", get_context_f64(context, "wave_mystery", 0.0));
+    let mut wave_mystery = get_context_f64(
+        context,
+        "fwavenwaveparam",
+        get_context_f64(context, "wave_mystery", 0.0),
+    );
     let b_maximize = get_context_f64(context, "bmaximizewavecolor", 1.0) != 0.0;
-    let b_additive = get_context_f64(context, "badditivewaves", get_context_f64(context, "badditivewave", 0.0)) != 0.0;
+    let b_additive = get_context_f64(
+        context,
+        "badditivewaves",
+        get_context_f64(context, "badditivewave", 0.0),
+    ) != 0.0;
     let b_dots = get_context_f64(context, "bwaveusedots", 0.0) != 0.0;
     let b_wave_thick = get_context_f64(context, "bwavethick", 0.0) != 0.0;
     let b_mod_alpha = get_context_f64(context, "bmodwavealphabyvolume", 0.0) != 0.0;
@@ -194,7 +218,11 @@ pub fn evaluate_builtin_wave(
     }
 
     if b_mod_alpha && wave_mode != 3 {
-        let vol = get_context_f64(context, "volume", (features.bass_rel + features.mid_rel + features.treble_rel) as f64 * 0.333);
+        let vol = get_context_f64(
+            context,
+            "volume",
+            (features.bass_rel + features.mid_rel + features.treble_rel) as f64 * 0.333,
+        );
         let start = get_context_f64(context, "modwavealphastart", 0.75);
         let end = get_context_f64(context, "modwavealphaend", 0.95);
         if vol <= start {
@@ -207,7 +235,11 @@ pub fn evaluate_builtin_wave(
     }
     final_alpha = final_alpha.clamp(0.0, 1.0);
 
-    let wave_brighten = get_context_f64(context, "wave_brighten", get_context_f64(context, "bmaximizewavecolor", 1.0));
+    let wave_brighten = get_context_f64(
+        context,
+        "wave_brighten",
+        get_context_f64(context, "bmaximizewavecolor", 1.0),
+    );
     let (mut cr, mut cg, mut cb) = (wave_r, wave_g, wave_b);
     if wave_brighten > 0.0 {
         let max_val = cr.max(cg).max(cb);
@@ -272,7 +304,8 @@ pub fn evaluate_builtin_wave(
                 if i < samples / 10 {
                     let mut mix = i as f64 / (samples as f64 * 0.1);
                     mix = 0.5 - 0.5 * (mix * 3.1416).cos();
-                    let radius2 = 0.5 + 0.4 * pcm_data_r[i + samples + sample_offset] + wave_mystery;
+                    let radius2 =
+                        0.5 + 0.4 * pcm_data_r[i + samples + sample_offset] + wave_mystery;
                     radius = radius2 * (1.0 - mix) + radius * mix;
                 }
                 // aspecty (Rust) corresponds to m_aspectY (C++), aspectx (Rust) to m_aspectX (C++)
@@ -313,7 +346,10 @@ pub fn evaluate_builtin_wave(
             let inverse_samples = 1.0 / samples as f64;
 
             for i in 0..samples {
-                let x_raw = -1.0 + 2.0 * (i as f64 * inverse_samples) + m_wave_x + pcm_data_r[i + 25 + sample_offset] * 0.44;
+                let x_raw = -1.0
+                    + 2.0 * (i as f64 * inverse_samples)
+                    + m_wave_x
+                    + pcm_data_r[i + 25 + sample_offset] * 0.44;
                 let y_raw = pcm_data_l[i + sample_offset] * 0.47 + m_wave_y;
 
                 let (x, y) = if i > 1 {
@@ -348,7 +384,8 @@ pub fn evaluate_builtin_wave(
             if samples as f64 > resolution_w / 3.0 {
                 samples /= 3;
             }
-            let (edge_x, edge_y, dx, dy, pdx, pdy, offset) = clip_waveform_edges(1.57 * wave_mystery, m_wave_x, samples);
+            let (edge_x, edge_y, dx, dy, pdx, pdy, offset) =
+                clip_waveform_edges(1.57 * wave_mystery, m_wave_x, samples);
             for i in 0..samples {
                 let x = edge_x + dx * i as f64 + pdx * 0.25 * pcm_data_l[i + offset];
                 let y = edge_y + dy * i as f64 + pdy * 0.25 * pcm_data_l[i + offset];
@@ -361,22 +398,28 @@ pub fn evaluate_builtin_wave(
             if samples as f64 > resolution_w / 3.0 {
                 samples /= 3;
             }
-            let (edge_x, edge_y, dx, dy, pdx, pdy, offset) = clip_waveform_edges(1.57 * wave_mystery, m_wave_x, samples);
+            let (edge_x, edge_y, dx, dy, pdx, pdy, offset) =
+                clip_waveform_edges(1.57 * wave_mystery, m_wave_x, samples);
             let separation = wave_y * wave_y;
             for i in 0..samples {
-                let x1 = edge_x + dx * i as f64 + pdx * (0.25 * pcm_data_l[i + offset] + separation);
-                let y1 = edge_y + dy * i as f64 + pdy * (0.25 * pcm_data_l[i + offset] + separation);
+                let x1 =
+                    edge_x + dx * i as f64 + pdx * (0.25 * pcm_data_l[i + offset] + separation);
+                let y1 =
+                    edge_y + dy * i as f64 + pdy * (0.25 * pcm_data_l[i + offset] + separation);
                 wave1_raw.push([x1, y1]);
 
-                let x2 = edge_x + dx * i as f64 + pdx * (0.25 * pcm_data_r[i + offset] - separation);
-                let y2 = edge_y + dy * i as f64 + pdy * (0.25 * pcm_data_r[i + offset] - separation);
+                let x2 =
+                    edge_x + dx * i as f64 + pdx * (0.25 * pcm_data_r[i + offset] - separation);
+                let y2 =
+                    edge_y + dy * i as f64 + pdy * (0.25 * pcm_data_r[i + offset] - separation);
                 wave2_raw.push([x2, y2]);
             }
         }
         8 => {
             // SpectrumLine
             let samples = 256;
-            let (edge_x, edge_y, dx, dy, pdx, pdy, _offset) = clip_waveform_edges(1.57 * wave_mystery, m_wave_x, samples);
+            let (edge_x, edge_y, dx, dy, pdx, pdy, _offset) =
+                clip_waveform_edges(1.57 * wave_mystery, m_wave_x, samples);
             for i in 0..samples {
                 let val = (pcm_data_l[i * 2] + pcm_data_l[i * 2 + 1]).max(1e-5);
                 let f = 0.1 * val.ln();
@@ -391,7 +434,8 @@ pub fn evaluate_builtin_wave(
             if samples as f64 > resolution_w / 3.0 {
                 samples /= 3;
             }
-            let (edge_x, edge_y, dx, dy, pdx, pdy, offset) = clip_waveform_edges(1.57 * wave_mystery, m_wave_x, samples);
+            let (edge_x, edge_y, dx, dy, pdx, pdy, offset) =
+                clip_waveform_edges(1.57 * wave_mystery, m_wave_x, samples);
             for i in 0..samples {
                 let x = edge_x + dx * i as f64 + pdx * 0.35 * pcm_data_l[i + offset];
                 let y = edge_y + dy * i as f64 + pdy * 0.35 * pcm_data_l[i + offset];
@@ -404,13 +448,15 @@ pub fn evaluate_builtin_wave(
             if samples as f64 > resolution_w / 3.0 {
                 samples /= 3;
             }
-            let (edge_x1, edge_y1, dx1, dy1, pdx1, pdy1, offset1) = clip_waveform_edges(-0.75 + wave_mystery * 3.15, m_wave_x, samples);
+            let (edge_x1, edge_y1, dx1, dy1, pdx1, pdy1, offset1) =
+                clip_waveform_edges(-0.75 + wave_mystery * 3.15, m_wave_x, samples);
             for i in 0..samples {
                 let x = edge_x1 + dx1 * i as f64 + pdx1 * 0.35 * pcm_data_l[i + offset1];
                 let y = edge_y1 + dy1 * i as f64 + pdy1 * 0.35 * pcm_data_l[i + offset1];
                 wave1_raw.push([x, y]);
             }
-            let (edge_x2, edge_y2, dx2, dy2, pdx2, pdy2, offset2) = clip_waveform_edges(0.75 + wave_mystery * 3.15, m_wave_x, samples);
+            let (edge_x2, edge_y2, dx2, dy2, pdx2, pdy2, offset2) =
+                clip_waveform_edges(0.75 + wave_mystery * 3.15, m_wave_x, samples);
             for i in 0..samples {
                 let x = edge_x2 + dx2 * i as f64 + pdx2 * 0.35 * pcm_data_r[i + offset2];
                 let y = edge_y2 + dy2 * i as f64 + pdy2 * 0.35 * pcm_data_r[i + offset2];
@@ -423,7 +469,8 @@ pub fn evaluate_builtin_wave(
             if samples as f64 > resolution_w / 3.0 {
                 samples /= 3;
             }
-            let (edge_x, edge_y, dx, dy, pdx, pdy, offset) = clip_waveform_edges(1.57, m_wave_x, samples);
+            let (edge_x, edge_y, dx, dy, pdx, pdy, offset) =
+                clip_waveform_edges(1.57, m_wave_x, samples);
             for i in 0..samples {
                 let x1 = edge_x - 0.45 + dx * i as f64 + pdx * 0.35 * pcm_data_l[i + offset];
                 let y1 = edge_y + dy * i as f64 + pdy * 0.35 * pcm_data_l[i + offset];
@@ -485,11 +532,14 @@ pub fn evaluate_builtin_wave(
                 if (sample as f64) < samples as f64 / radius {
                     let mut mix = sample as f64 / tenth_samples;
                     mix = 0.7 - 0.7 * (mix * 3.1416).cos();
-                    let radius2 = 0.7 + 0.7 * pcm_data_r[sample + samples - sample_offset] + wave_mystery;
+                    let radius2 =
+                        0.7 + 0.7 * pcm_data_r[sample + samples - sample_offset] + wave_mystery;
                     radius = radius2 * (1.0 - mix) + radius * mix * 0.25;
                 }
-                let x = radius * (angle * 3.1416).cos() * aspectx / 1.5 + m_wave_x * 3.1416f64.cos();
-                let y = radius * (angle - time / 3.0).sin() * aspecty / 1.5 + m_wave_y * 3.1416f64.cos();
+                let x =
+                    radius * (angle * 3.1416).cos() * aspectx / 1.5 + m_wave_x * 3.1416f64.cos();
+                let y = radius * (angle - time / 3.0).sin() * aspecty / 1.5
+                    + m_wave_y * 3.1416f64.cos();
                 wave1_raw.push([x, y]);
             }
         }
@@ -515,20 +565,26 @@ pub fn evaluate_builtin_wave(
         (true, false) => "point",
         (false, true) => "line_additive",
         (false, false) => "line",
-    }.to_string();
+    }
+    .to_string();
 
     let convert_vertices = |smoothed: Vec<[f64; 2]>| -> Vec<GeometryVertex> {
-        smoothed.into_iter().map(|[x, y]| GeometryVertex {
-            position: [x as f32, y as f32],
-            color: [cr as f32, cg as f32, cb as f32, final_alpha as f32],
-        }).collect()
+        smoothed
+            .into_iter()
+            .map(|[x, y]| GeometryVertex {
+                position: [x as f32, y as f32],
+                color: [cr as f32, cg as f32, cb as f32, final_alpha as f32],
+            })
+            .collect()
     };
 
     let wave1_vertices_geom = convert_vertices(wave1_smoothed);
     let wave2_vertices_geom = convert_vertices(wave2_smoothed);
 
     let mut draw_wave = |vertices: Vec<GeometryVertex>| {
-        if vertices.is_empty() { return; }
+        if vertices.is_empty() {
+            return;
+        }
         let offset = out_vertices.len() as u32;
         let count = vertices.len() as u32;
         out_vertices.extend(vertices);

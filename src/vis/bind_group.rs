@@ -2,7 +2,9 @@ use wgpu;
 
 /// Create a texture view from a dummy texture.
 pub fn dummy_view_helper(tex: &Option<wgpu::Texture>) -> wgpu::TextureView {
-    tex.as_ref().expect("dummy_texture: created in DynamicEffect::init() or equivalent").create_view(&wgpu::TextureViewDescriptor::default())
+    tex.as_ref()
+        .expect("dummy_texture: created in DynamicEffect::init() or equivalent")
+        .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 /// Create the standard bind group for a DynamicEffect.
@@ -226,7 +228,7 @@ pub fn recreate_bind_groups_milkdrop(
         binding: 5,
         resource: wgpu::BindingResource::Sampler(sampler),
     });
-for n in 1..10 {
+    for n in 1..10 {
         let tex_binding = (4 + n * 2) as u32;
         let samp_binding = (4 + n * 2 + 1) as u32;
         let tex_view = if n >= 5 && n <= 7 {

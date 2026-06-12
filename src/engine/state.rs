@@ -112,7 +112,7 @@ impl EngineState {
             last_frame_time: Instant::now(),
             track_duration: None,
             info_mode: InfoBarMode::Minimal,
-           track_format: None,
+            track_format: None,
             track_meta: None,
             playlist: Vec::new(),
             current_track_index: 0,
@@ -215,7 +215,10 @@ impl EngineState {
     pub fn cycle_preset_with_shuffle(&mut self) {
         if self.preset_shuffle && !self.preset_shuffle_order.is_empty() {
             let order = &self.preset_shuffle_order;
-            let current_pos = order.iter().position(|&idx| idx == self.current_preset).unwrap_or(0);
+            let current_pos = order
+                .iter()
+                .position(|&idx| idx == self.current_preset)
+                .unwrap_or(0);
             let next_pos = (current_pos + 1) % order.len();
             self.current_preset = order[next_pos];
         } else {
@@ -232,7 +235,10 @@ impl EngineState {
     pub fn cycle_preset_prev_with_shuffle(&mut self) {
         if self.preset_shuffle && !self.preset_shuffle_order.is_empty() {
             let order = &self.preset_shuffle_order;
-            let current_pos = order.iter().position(|&idx| idx == self.current_preset).unwrap_or(0);
+            let current_pos = order
+                .iter()
+                .position(|&idx| idx == self.current_preset)
+                .unwrap_or(0);
             let prev_pos = (current_pos as i32 - 1 + order.len() as i32) as usize % order.len();
             self.current_preset = order[prev_pos];
         } else {
@@ -277,7 +283,8 @@ impl EngineState {
     /// When shuffle is active and shuffle_order is populated, maps the logical
     /// `current_track_index` to the shuffled playlist position.
     fn actual_track_index(&self) -> usize {
-        if self.shuffle && !self.shuffle_order.is_empty()
+        if self.shuffle
+            && !self.shuffle_order.is_empty()
             && self.current_track_index < self.shuffle_order.len()
         {
             self.shuffle_order[self.current_track_index]
@@ -392,7 +399,8 @@ impl EngineState {
         }
 
         let now = Instant::now();
-        let is_double_tap = self.last_prev_tap
+        let is_double_tap = self
+            .last_prev_tap
             .map(|t| now.duration_since(t).as_millis() < 500)
             .unwrap_or(false);
 
@@ -468,5 +476,3 @@ mod tests {
         assert_eq!(state.current_track_index, 0);
     }
 }
-
-

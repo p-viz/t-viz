@@ -63,7 +63,7 @@ impl KeyboardInput {
 
     /// Map a key code to a KeyEvent variant.
     /// When adding mappings with the SHIFT for example,
-    /// (KeyCode::Char('s'), KeyModifiers::SHIFT) does not get picked up by the app as PresetShuffle, however, (KeyCode::Char('S'), KeyModifiers::SHIFT) does 
+    /// (KeyCode::Char('s'), KeyModifiers::SHIFT) does not get picked up by the app as PresetShuffle, however, (KeyCode::Char('S'), KeyModifiers::SHIFT) does
     /// (KeyCode::Char('s'), KeyModifiers::NONE) => Some(KeyEvent::ToggleShuffle) continues to work as expceted and applies shuffle to audio
     /// Keyboard mapping now follows the same pattern for both Audio and Presets just using the uppercase output with SHIFT modifier for presets
     /// s for audio shuffle is (KeyCode::Char('s'), KeyModifiers::NONE) ad S for preset shuffle is (KeyCode::Char('S'), KeyModifiers::SHIFT)
@@ -118,11 +118,16 @@ impl KeyboardInput {
     pub fn setup() -> Result<(), String> {
         use crossterm::cursor::Hide;
         use crossterm::execute;
-        use crossterm::terminal::{enable_raw_mode, DisableLineWrap, EnterAlternateScreen};
+        use crossterm::terminal::{DisableLineWrap, EnterAlternateScreen, enable_raw_mode};
 
         enable_raw_mode().map_err(|e| e.to_string())?;
-        execute!(std::io::stdout(), EnterAlternateScreen, Hide, DisableLineWrap)
-            .map_err(|e| e.to_string())?;
+        execute!(
+            std::io::stdout(),
+            EnterAlternateScreen,
+            Hide,
+            DisableLineWrap
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -133,7 +138,7 @@ impl KeyboardInput {
     pub fn cleanup() {
         use crossterm::cursor::Show;
         use crossterm::execute;
-        use crossterm::terminal::{disable_raw_mode, EnableLineWrap, LeaveAlternateScreen};
+        use crossterm::terminal::{EnableLineWrap, LeaveAlternateScreen, disable_raw_mode};
 
         let _ = execute!(
             std::io::stdout(),
@@ -197,5 +202,3 @@ mod tests {
         assert_eq!(input.map_key(KeyCode::Char('z'), KeyModifiers::NONE), None);
     }
 }
-
-

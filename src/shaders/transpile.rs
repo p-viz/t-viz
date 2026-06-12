@@ -1,5 +1,5 @@
-use naga::front::glsl::{Frontend, Options};
 use naga::back::wgsl;
+use naga::front::glsl::{Frontend, Options};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -13,10 +13,14 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     pub fn human_readable(&self) -> String {
-        let span_hint = self.span.map(|(s, e)| {
-            format!(" (around byte {}–{})", s, e)
-        }).unwrap_or_default();
-        format!("Unsupported: {} — {}{}", self.feature, self.description, span_hint)
+        let span_hint = self
+            .span
+            .map(|(s, e)| format!(" (around byte {}–{})", s, e))
+            .unwrap_or_default();
+        format!(
+            "Unsupported: {} — {}{}",
+            self.feature, self.description, span_hint
+        )
     }
 }
 
@@ -106,15 +110,13 @@ static RE_ICHANNEL_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static RE_ICHANNEL_REF: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\biChannel(\d)\b")
-        .expect("RE_ICHANNEL_REF: valid iChannel reference pattern")
+    Regex::new(r"\biChannel(\d)\b").expect("RE_ICHANNEL_REF: valid iChannel reference pattern")
 });
 
 // ── Compatibility-check regexes (moved from shadertoy.rs) ──
 
 static RE_MAT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b(mat[34])\s*\("#)
-        .expect("RE_MAT: valid matrix constructor pattern")
+    Regex::new(r#"\b(mat[34])\s*\("#).expect("RE_MAT: valid matrix constructor pattern")
 });
 
 static RE_DECL: LazyLock<Regex> = LazyLock::new(|| {
@@ -187,7 +189,7 @@ fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
     vec_vars.insert("uv".to_string());
     vec_vars.insert("pos".to_string());
     vec_vars.insert("coord".to_string());
-    
+
     for cap in RE_DECL.captures_iter(glsl_source) {
         if let Some(var_name) = cap.get(2) {
             vec_vars.insert(var_name.as_str().to_string());
@@ -228,15 +230,38 @@ fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
                 .next()
                 .unwrap_or("");
 
-            let is_lhs_vector = vec_vars.contains(lhs_word) || 
-                matches!(lhs_word, "ivec2" | "vec2" | "ivec3" | "vec3" | "ivec4" | "vec4" | "uvec2" | "uvec3" | "uvec4");
+            let is_lhs_vector = vec_vars.contains(lhs_word)
+                || matches!(
+                    lhs_word,
+                    "ivec2"
+                        | "vec2"
+                        | "ivec3"
+                        | "vec3"
+                        | "ivec4"
+                        | "vec4"
+                        | "uvec2"
+                        | "uvec3"
+                        | "uvec4"
+                );
 
             if is_lhs_vector {
-                let is_rhs_vector = vec_vars.contains(rhs_word) || 
-                    matches!(rhs_word, "ivec2" | "vec2" | "ivec3" | "vec3" | "ivec4" | "vec4" | "uvec2" | "uvec3" | "uvec4");
+                let is_rhs_vector = vec_vars.contains(rhs_word)
+                    || matches!(
+                        rhs_word,
+                        "ivec2"
+                            | "vec2"
+                            | "ivec3"
+                            | "vec3"
+                            | "ivec4"
+                            | "vec4"
+                            | "uvec2"
+                            | "uvec3"
+                            | "uvec4"
+                    );
 
                 if !is_rhs_vector {
-                    let start = i.saturating_sub(lhs_word.len() + (lhs_slice.len() - lhs_trimmed.len()));
+                    let start =
+                        i.saturating_sub(lhs_word.len() + (lhs_slice.len() - lhs_trimmed.len()));
                     let end = i + 1 + (rhs_slice.len() - rhs_trimmed.len()) + rhs_word.len();
                     return Some(Diagnostic {
                         feature: "Scalar-Vector Binary Modulo".to_string(),
@@ -258,12 +283,16 @@ fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
 /// can parse the shader. Naga only accepts desktop GLSL (440/450/460);
 /// ES 300 shaders must have their version directive removed or rewritten.
 pub fn normalize_version(glsl_source: &str) -> String {
-    RE_VERSION_DIRECTIVE.replace(glsl_source, "#version 440 core").to_string()
+    RE_VERSION_DIRECTIVE
+        .replace(glsl_source, "#version 440 core")
+        .to_string()
 }
 
 /// Detect if the shader already has a uniform block declaration.
 pub fn detect_uniform_block(glsl_source: &str) -> Option<String> {
-    RE_UNIFORM_BLOCK.captures(glsl_source).map(|c| c[2].to_string())
+    RE_UNIFORM_BLOCK
+        .captures(glsl_source)
+        .map(|c| c[2].to_string())
 }
 
 fn find_uniform_block_end(glsl_source: &str, start: usize) -> Option<usize> {
@@ -284,8 +313,14 @@ fn find_uniform_block_end(glsl_source: &str, start: usize) -> Option<usize> {
 
 pub fn find_uniform_block_span(glsl_source: &str) -> Option<(usize, usize)> {
     if let Some(cap) = RE_UNIFORM_BLOCK.captures(glsl_source) {
-        let start = cap.get(0).expect("uniform_block_span: capture group 0 exists when RE_UNIFORM_BLOCK matches").start();
-        let after_brace = cap.get(0).expect("uniform_block_span: capture group 0 exists when RE_UNIFORM_BLOCK matches").end();
+        let start = cap
+            .get(0)
+            .expect("uniform_block_span: capture group 0 exists when RE_UNIFORM_BLOCK matches")
+            .start();
+        let after_brace = cap
+            .get(0)
+            .expect("uniform_block_span: capture group 0 exists when RE_UNIFORM_BLOCK matches")
+            .end();
         let end = find_uniform_block_end(glsl_source, after_brace)?;
         Some((start, end))
     } else {
@@ -328,11 +363,17 @@ pub fn replace_texture_calls(source: &str) -> String {
     let mut idx = 0;
     while idx < chars.len() {
         // Try matching "textureLod", "texelFetch", or "texture"
-        let is_keyword = if idx + 10 < chars.len() && chars[idx..idx+10].iter().collect::<String>() == "textureLod" {
+        let is_keyword = if idx + 10 < chars.len()
+            && chars[idx..idx + 10].iter().collect::<String>() == "textureLod"
+        {
             Some((10, "lod"))
-        } else if idx + 10 < chars.len() && chars[idx..idx+10].iter().collect::<String>() == "texelFetch" {
+        } else if idx + 10 < chars.len()
+            && chars[idx..idx + 10].iter().collect::<String>() == "texelFetch"
+        {
             Some((10, "fetch"))
-        } else if idx + 7 < chars.len() && chars[idx..idx+7].iter().collect::<String>() == "texture" {
+        } else if idx + 7 < chars.len()
+            && chars[idx..idx + 7].iter().collect::<String>() == "texture"
+        {
             Some((7, "sample"))
         } else {
             None
@@ -378,13 +419,22 @@ pub fn replace_texture_calls(source: &str) -> String {
                                     // Replace with helper function call
                                     match kind {
                                         "lod" => {
-                                            result.push_str(&format!("ichannel_sample_lod_{}({})", ch_num, remaining_args));
+                                            result.push_str(&format!(
+                                                "ichannel_sample_lod_{}({})",
+                                                ch_num, remaining_args
+                                            ));
                                         }
                                         "fetch" => {
-                                            result.push_str(&format!("ichannel_texel_fetch_{}({})", ch_num, remaining_args));
+                                            result.push_str(&format!(
+                                                "ichannel_texel_fetch_{}({})",
+                                                ch_num, remaining_args
+                                            ));
                                         }
                                         _ => {
-                                            result.push_str(&format!("ichannel_sample_{}({})", ch_num, remaining_args));
+                                            result.push_str(&format!(
+                                                "ichannel_sample_{}({})",
+                                                ch_num, remaining_args
+                                            ));
                                         }
                                     }
                                     idx = end_args + 1;
@@ -407,9 +457,9 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
     let mut result = String::new();
     let chars: Vec<char> = glsl.chars().collect();
     let mut idx = 0;
-    
+
     while idx < chars.len() {
-        if idx + 5 < chars.len() && chars[idx..idx+5].iter().collect::<String>() == "mat2(" {
+        if idx + 5 < chars.len() && chars[idx..idx + 5].iter().collect::<String>() == "mat2(" {
             let start = idx + 5;
             let mut depth = 0;
             let mut comma_found = false;
@@ -433,7 +483,7 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
                     _ => {}
                 }
             }
-            
+
             if let Some(end) = end_index {
                 if !comma_found {
                     let arg: String = chars[start..end].iter().collect();
@@ -443,11 +493,11 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
                 }
             }
         }
-        
+
         result.push(chars[idx]);
         idx += 1;
     }
-    
+
     result
 }
 
@@ -501,25 +551,25 @@ fn split_args_balanced(args_str: &str) -> Vec<String> {
 
 pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
     let mut result = glsl.to_string();
-    
+
     loop {
         let mut found = false;
         let glsl_clone = result.clone();
         let chars: Vec<char> = glsl_clone.chars().collect();
-        
+
         for cap in RE_FUNC_DEF_SAMPLER2D.captures_iter(&glsl_clone) {
             let full_match = cap.get(0).unwrap();
             let match_str = full_match.as_str();
             let full_args_span = cap.get(1).unwrap();
             let args_str = full_args_span.as_str();
-            
+
             // Skip forward declarations (match ends with `)` followed by whitespace and `;`)
             let _after_paren = &match_str[match_str.len()..];
             let after_trimmed = glsl_clone[full_match.end()..].trim_start();
             if after_trimmed.starts_with(';') {
                 continue;
             }
-            
+
             let mut param_index = None;
             let mut param_name = None;
             let parts: Vec<&str> = args_str.split(',').collect();
@@ -528,33 +578,41 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
                     param_index = Some(idx);
                     let words: Vec<&str> = part.split_whitespace().collect();
                     if let Some(name) = words.last() {
-                        let name_clean: String = name.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect();
+                        let name_clean: String = name
+                            .chars()
+                            .filter(|c| c.is_alphanumeric() || *c == '_')
+                            .collect();
                         param_name = Some(name_clean);
                     }
                     break;
                 }
             }
-            
+
             if let (Some(idx), Some(p_name)) = (param_index, param_name) {
                 let match_str = cap.get(0).unwrap().as_str();
                 let before_paren = match_str.split('(').next().unwrap_or("").trim();
-                let func_name = before_paren.split_whitespace().last().unwrap_or("").to_string();
-                
+                let func_name = before_paren
+                    .split_whitespace()
+                    .last()
+                    .unwrap_or("")
+                    .to_string();
+
                 if func_name.is_empty() {
                     continue;
                 }
-                
+
                 // Find all calls to func_name using balanced-paren scanning
                 let mut channel_name = "iChannel0".to_string();
                 let mut call_positions: Vec<(usize, usize)> = Vec::new(); // (start, end+1)
-                
+
                 let mut scan = 0;
                 while scan < chars.len() {
                     // Look for func_name followed by optional whitespace and '('
                     let name_chars: Vec<char> = func_name.chars().collect();
                     if scan + name_chars.len() <= chars.len()
                         && chars[scan..scan + name_chars.len()] == name_chars[..]
-                        && (scan == 0 || !chars[scan - 1].is_alphanumeric() && chars[scan - 1] != '_')
+                        && (scan == 0
+                            || !chars[scan - 1].is_alphanumeric() && chars[scan - 1] != '_')
                         && (scan + name_chars.len() >= chars.len()
                             || !chars[scan + name_chars.len()].is_alphanumeric()
                                 && chars[scan + name_chars.len()] != '_')
@@ -580,15 +638,15 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
                     }
                     scan += 1;
                 }
-                
+
                 let mut new_parts: Vec<String> = parts.iter().map(|s| s.to_string()).collect();
                 new_parts.remove(idx);
                 let new_args_str = new_parts.join(",");
-                
+
                 let new_signature = match_str.replace(args_str, &new_args_str);
-                
+
                 let mut temp_result = glsl_clone.replace(match_str, &new_signature);
-                
+
                 // Replace calls (process in reverse order to preserve indices)
                 call_positions.reverse();
                 for (call_start, call_end) in &call_positions {
@@ -609,21 +667,23 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
                     let new_call = format!("{}({})", func_name, new_inner);
                     temp_result = temp_result.replacen(full_call, &new_call, 1);
                 }
-                
+
                 let param_ref_re = Regex::new(&format!(r"\b{}\b", regex::escape(&p_name))).unwrap();
-                temp_result = param_ref_re.replace_all(&temp_result, &channel_name).to_string();
-                
+                temp_result = param_ref_re
+                    .replace_all(&temp_result, &channel_name)
+                    .to_string();
+
                 result = temp_result;
                 found = true;
                 break;
             }
         }
-        
+
         if !found {
             break;
         }
     }
-    
+
     result
 }
 
@@ -641,7 +701,9 @@ pub fn preprocess_for_naga(glsl: &str) -> String {
     result = rewrite_amod_swizzle(&result);
 
     // Convert local const int variables to defines for array sizing compatibility
-    result = RE_CONST_INT.replace_all(&result, "#define $1 $2").to_string();
+    result = RE_CONST_INT
+        .replace_all(&result, "#define $1 $2")
+        .to_string();
 
     // Strip precision statements
     result = RE_PRECISION.replace_all(&result, "").to_string();
@@ -650,10 +712,12 @@ pub fn preprocess_for_naga(glsl: &str) -> String {
     result = result.replace("texture2D", "texture");
 
     // Strip sampler2D declarations (standalone and in uniform blocks)
-    result = RE_UNIFORM_SAMPLER_ICHANNEL.replace_all(&result, "").to_string();
+    result = RE_UNIFORM_SAMPLER_ICHANNEL
+        .replace_all(&result, "")
+        .to_string();
     result = RE_SAMPLER2D_DECL.replace_all(&result, "").to_string();
 
-// Strip uniform block containing sampler2D (iChannelBlock)
+    // Strip uniform block containing sampler2D (iChannelBlock)
     result = RE_ICHANNEL_BLOCK.replace_all(&result, "").to_string();
 
     // Parse and replace texture/textureLod calls
@@ -676,7 +740,9 @@ pub fn postprocess_wgsl(wgsl: &str) -> String {
             "fn ichannel_sample_{}_($1: vec2<f32>) -> vec4<f32> {{\n    return textureSample(iChannel{}, iChannelSampler{}, $1);\n}}",
             n, n, n
         );
-        result = re_sample.replace_all(&result, &replacement_sample).to_string();
+        result = re_sample
+            .replace_all(&result, &replacement_sample)
+            .to_string();
 
         let re_sample_vec3 = regex::Regex::new(&format!(
             r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec3<f32>\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
@@ -686,7 +752,9 @@ pub fn postprocess_wgsl(wgsl: &str) -> String {
             "fn ichannel_sample_{}_($1: vec3<f32>) -> vec4<f32> {{\n    return textureSample(iChannel{}, iChannelSampler{}, $1.xy);\n}}",
             n, n, n
         );
-        result = re_sample_vec3.replace_all(&result, &replacement_sample_vec3).to_string();
+        result = re_sample_vec3
+            .replace_all(&result, &replacement_sample_vec3)
+            .to_string();
 
         let re_sample_bias = regex::Regex::new(&format!(
             r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
@@ -696,7 +764,9 @@ pub fn postprocess_wgsl(wgsl: &str) -> String {
             "fn ichannel_sample_{}_($1: vec2<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleBias(iChannel{}, iChannelSampler{}, $1, $2);\n}}",
             n, n, n
         );
-        result = re_sample_bias.replace_all(&result, &replacement_sample_bias).to_string();
+        result = re_sample_bias
+            .replace_all(&result, &replacement_sample_bias)
+            .to_string();
 
         let re_sample_bias_vec3 = regex::Regex::new(&format!(
             r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec3<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
@@ -706,7 +776,9 @@ pub fn postprocess_wgsl(wgsl: &str) -> String {
             "fn ichannel_sample_{}_($1: vec3<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleBias(iChannel{}, iChannelSampler{}, $1.xy, $2);\n}}",
             n, n, n
         );
-        result = re_sample_bias_vec3.replace_all(&result, &replacement_sample_bias_vec3).to_string();
+        result = re_sample_bias_vec3
+            .replace_all(&result, &replacement_sample_bias_vec3)
+            .to_string();
 
         let re_lod = regex::Regex::new(&format!(
             r"(?ms)fn\s+ichannel_sample_lod_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
@@ -726,7 +798,9 @@ pub fn postprocess_wgsl(wgsl: &str) -> String {
             "fn ichannel_sample_lod_{}_($1: vec3<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleLevel(iChannel{}, iChannelSampler{}, $1.xy, $2);\n}}",
             n, n, n
         );
-        result = re_lod_vec3.replace_all(&result, &replacement_lod_vec3).to_string();
+        result = re_lod_vec3
+            .replace_all(&result, &replacement_lod_vec3)
+            .to_string();
 
         let re_fetch = regex::Regex::new(&format!(
             r"(?ms)fn\s+ichannel_texel_fetch_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<i32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*i32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
@@ -736,7 +810,9 @@ pub fn postprocess_wgsl(wgsl: &str) -> String {
             "fn ichannel_texel_fetch_{}_($1: vec2<i32>, $2: i32) -> vec4<f32> {{\n    return textureLoad(iChannel{}, $1, $2);\n}}",
             n, n
         );
-        result = re_fetch.replace_all(&result, &replacement_fetch).to_string();
+        result = re_fetch
+            .replace_all(&result, &replacement_fetch)
+            .to_string();
     }
 
     result
@@ -749,15 +825,15 @@ pub fn ensure_all_paths_return(source: &str) -> String {
     let mut brace_level = 0;
     let mut in_line_comment = false;
     let mut in_block_comment = false;
-    
+
     #[derive(Clone)]
     struct FuncInfo {
         return_type: String,
         body_start_idx: usize,
     }
-    
+
     let mut current_func: Option<FuncInfo> = None;
-    
+
     while i < chars.len() {
         if in_line_comment {
             result.push(chars[i]);
@@ -775,7 +851,7 @@ pub fn ensure_all_paths_return(source: &str) -> String {
             i += 1;
             continue;
         }
-        
+
         if chars[i] == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
             in_line_comment = true;
             result.push('/');
@@ -790,7 +866,7 @@ pub fn ensure_all_paths_return(source: &str) -> String {
             i += 2;
             continue;
         }
-        
+
         if chars[i] == '{' {
             if brace_level == 0 {
                 if let Some(func_type) = find_function_return_type(&chars[..i]) {
@@ -805,7 +881,7 @@ pub fn ensure_all_paths_return(source: &str) -> String {
             i += 1;
             continue;
         }
-        
+
         if chars[i] == '}' {
             brace_level -= 1;
             if brace_level == 0 {
@@ -832,7 +908,7 @@ pub fn ensure_all_paths_return(source: &str) -> String {
                             "mat4" => "return mat4(1.0);",
                             _ => "return 0.0;",
                         };
-                        
+
                         let body = &result[func.body_start_idx..];
                         if !body_ends_with_return(body) {
                             result.push_str("\n");
@@ -847,7 +923,7 @@ pub fn ensure_all_paths_return(source: &str) -> String {
             i += 1;
             continue;
         }
-        
+
         result.push(chars[i]);
         i += 1;
     }
@@ -857,15 +933,15 @@ pub fn ensure_all_paths_return(source: &str) -> String {
 pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
     let mut clean_source = String::new();
     let mut assignments = String::new();
-    
+
     let chars: Vec<char> = source.chars().collect();
     let mut i = 0;
     let mut brace_level = 0;
     let mut in_line_comment = false;
     let mut in_block_comment = false;
-    
+
     let mut current_statement = String::new();
-    
+
     while i < chars.len() {
         if in_line_comment {
             if brace_level == 0 {
@@ -899,7 +975,7 @@ pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
             i += 1;
             continue;
         }
-        
+
         if chars[i] == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
             in_line_comment = true;
             if brace_level == 0 {
@@ -924,7 +1000,7 @@ pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
             i += 2;
             continue;
         }
-        
+
         if chars[i] == '{' {
             if brace_level == 0 {
                 clean_source.push_str(&current_statement);
@@ -941,29 +1017,44 @@ pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
             i += 1;
             continue;
         }
-        
+
         if brace_level == 0 {
             current_statement.push(chars[i]);
             if chars[i] == ';' {
                 let stmt = current_statement.trim();
-                let is_decl = (stmt.starts_with("float ") || stmt.starts_with("double ") || stmt.starts_with("int ") || stmt.starts_with("uint ") || stmt.starts_with("bool ") ||
-                               stmt.starts_with("vec2 ") || stmt.starts_with("vec3 ") || stmt.starts_with("vec4 ") ||
-                               stmt.starts_with("ivec2 ") || stmt.starts_with("ivec3 ") || stmt.starts_with("ivec4 ") ||
-                               stmt.starts_with("uvec2 ") || stmt.starts_with("uvec3 ") || stmt.starts_with("uvec4 ") ||
-                               stmt.starts_with("bvec2 ") || stmt.starts_with("bvec3 ") || stmt.starts_with("bvec4 ") ||
-                               stmt.starts_with("mat2 ") || stmt.starts_with("mat3 ") || stmt.starts_with("mat4 "))
-                              && stmt.contains('=') && !stmt.contains("const ");
-                
+                let is_decl = (stmt.starts_with("float ")
+                    || stmt.starts_with("double ")
+                    || stmt.starts_with("int ")
+                    || stmt.starts_with("uint ")
+                    || stmt.starts_with("bool ")
+                    || stmt.starts_with("vec2 ")
+                    || stmt.starts_with("vec3 ")
+                    || stmt.starts_with("vec4 ")
+                    || stmt.starts_with("ivec2 ")
+                    || stmt.starts_with("ivec3 ")
+                    || stmt.starts_with("ivec4 ")
+                    || stmt.starts_with("uvec2 ")
+                    || stmt.starts_with("uvec3 ")
+                    || stmt.starts_with("uvec4 ")
+                    || stmt.starts_with("bvec2 ")
+                    || stmt.starts_with("bvec3 ")
+                    || stmt.starts_with("bvec4 ")
+                    || stmt.starts_with("mat2 ")
+                    || stmt.starts_with("mat3 ")
+                    || stmt.starts_with("mat4 "))
+                    && stmt.contains('=')
+                    && !stmt.contains("const ");
+
                 if is_decl {
                     if let Some(eq_idx) = stmt.find('=') {
                         let left = stmt[..eq_idx].trim();
                         let right = stmt[eq_idx + 1..stmt.len() - 1].trim(); // exclude semicolon
-                        
+
                         let parts: Vec<&str> = left.split_whitespace().collect();
                         if parts.len() == 2 {
                             let type_name = parts[0];
                             let var_name = parts[1];
-                            
+
                             clean_source.push_str(&format!("{} {};\n", type_name, var_name));
                             assignments.push_str(&format!("    {} = {};\n", var_name, right));
                             current_statement.clear();
@@ -972,7 +1063,7 @@ pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
                         }
                     }
                 }
-                
+
                 clean_source.push_str(&current_statement);
                 current_statement.clear();
             } else if chars[i] == '\n' {
@@ -984,14 +1075,14 @@ pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
         } else {
             clean_source.push(chars[i]);
         }
-        
+
         i += 1;
     }
-    
+
     if !current_statement.is_empty() {
         clean_source.push_str(&current_statement);
     }
-    
+
     (clean_source, assignments)
 }
 
@@ -1054,7 +1145,7 @@ fn body_ends_with_return(body: &str) -> bool {
 
 fn find_function_return_type(chars: &[char]) -> Option<String> {
     let mut idx = chars.len();
-    
+
     // 1. Skip trailing whitespace
     while idx > 0 && chars[idx - 1].is_whitespace() {
         idx -= 1;
@@ -1062,7 +1153,7 @@ fn find_function_return_type(chars: &[char]) -> Option<String> {
     if idx == 0 || chars[idx - 1] != ')' {
         return None;
     }
-    
+
     // 2. Find matching opening parenthesis '('
     idx -= 1; // skip ')'
     let mut paren_count = 1;
@@ -1080,7 +1171,7 @@ fn find_function_return_type(chars: &[char]) -> Option<String> {
     if paren_count != 0 || idx == 0 {
         return None;
     }
-    
+
     // 3. We are at '('; skip it and skip whitespace backwards
     while idx > 0 && chars[idx - 1].is_whitespace() {
         idx -= 1;
@@ -1088,7 +1179,7 @@ fn find_function_return_type(chars: &[char]) -> Option<String> {
     if idx == 0 {
         return None;
     }
-    
+
     // 4. Read the function name (identifier) backwards
     let name_end = idx;
     while idx > 0 && (chars[idx - 1].is_alphanumeric() || chars[idx - 1] == '_') {
@@ -1098,7 +1189,7 @@ fn find_function_return_type(chars: &[char]) -> Option<String> {
     if name.is_empty() || name == "if" || name == "for" || name == "while" || name == "switch" {
         return None;
     }
-    
+
     // 5. Skip whitespace backwards to reach the return type
     while idx > 0 && chars[idx - 1].is_whitespace() {
         idx -= 1;
@@ -1106,7 +1197,7 @@ fn find_function_return_type(chars: &[char]) -> Option<String> {
     if idx == 0 {
         return None;
     }
-    
+
     // 6. Read the return type (identifier) backwards
     let type_end = idx;
     while idx > 0 && (chars[idx - 1].is_alphanumeric() || chars[idx - 1] == '_') {
@@ -1116,12 +1207,14 @@ fn find_function_return_type(chars: &[char]) -> Option<String> {
     if ret_type.is_empty() {
         return None;
     }
-    
+
     // Filter out keywords that are not types
-    let invalid_types = ["struct", "layout", "uniform", "buffer", "in", "out", "const", "varying", "flat", "smooth"];
+    let invalid_types = [
+        "struct", "layout", "uniform", "buffer", "in", "out", "const", "varying", "flat", "smooth",
+    ];
     if invalid_types.contains(&ret_type.as_str()) {
         return None;
     }
-    
+
     Some(ret_type)
 }

@@ -110,11 +110,7 @@ pub fn pixels_to_grid(
             if let Some(cell) = grid.get_mut(gx, gy) {
                 cell.character = character;
                 cell.fg = quantize_color(r, g, b, caps);
-                cell.bg = Color::Rgb {
-                    r: 0,
-                    g: 0,
-                    b: 0,
-                };
+                cell.bg = Color::Rgb { r: 0, g: 0, b: 0 };
             }
         }
     }
@@ -133,7 +129,7 @@ mod tests {
             terminal_kind: crate::transport::capabilities::TerminalKind::Unknown,
         };
         let glyph_renderer = GlyphRenderer::new(&caps);
-        
+
         // We create a grid of 3x1.
         // Cell 0: filled with pure red (255, 0, 0).
         // Cell 1: filled with pure green (0, 255, 0).
@@ -142,22 +138,29 @@ mod tests {
         let render_width = 3;
         let render_height = 2;
         let mut grid = CharGrid::new(3, 1);
-        
+
         let mut pixels = vec![0u8; (render_width * render_height * 4) as usize];
-        
+
         // Populate pixels (RGBA format)
         // Row 0: Red, Green, Blue
         pixels[0..4].copy_from_slice(&[255, 0, 0, 255]);
         pixels[4..8].copy_from_slice(&[0, 255, 0, 255]);
         pixels[8..12].copy_from_slice(&[0, 0, 255, 255]);
-        
+
         // Row 1: Red, Green, Blue
         pixels[12..16].copy_from_slice(&[255, 0, 0, 255]);
         pixels[16..20].copy_from_slice(&[0, 255, 0, 255]);
         pixels[20..24].copy_from_slice(&[0, 0, 255, 255]);
-        
-        pixels_to_grid(&pixels, render_width, render_height, &mut grid, &caps, &glyph_renderer);
-        
+
+        pixels_to_grid(
+            &pixels,
+            render_width,
+            render_height,
+            &mut grid,
+            &caps,
+            &glyph_renderer,
+        );
+
         // Assert that red and blue get the same character (both floored at the
         // visibility floor of 96, giving '▃'), while green is one level brighter
         // ('▄') due to its higher perceptual luminance.

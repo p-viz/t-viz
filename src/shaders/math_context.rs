@@ -55,11 +55,7 @@ impl<'a, C: ContextWithMutableVariables> Context for FallbackContext<'a, C> {
     fn get_value(&self, identifier: &str) -> Option<&Value> {
         static ZERO: Value = Value::Float(0.0);
         let val = self.inner.get_value(identifier);
-        if val.is_none() {
-            Some(&ZERO)
-        } else {
-            val
-        }
+        if val.is_none() { Some(&ZERO) } else { val }
     }
 
     fn call_function(&self, identifier: &str, argument: &Value) -> Result<Value, EvalexprError> {
@@ -207,7 +203,8 @@ pub fn eval_node_with_loop<C: ContextWithMutableVariables>(
             Operator::Assign => {
                 let children = node.children();
                 if children.len() == 2 {
-                    if let Operator::VariableIdentifierWrite { identifier } = children[0].operator() {
+                    if let Operator::VariableIdentifierWrite { identifier } = children[0].operator()
+                    {
                         let val = eval_node_with_loop(&children[1], context)?;
                         let val = match val {
                             Value::Int(i) => Value::Float(i as f64),
@@ -310,11 +307,16 @@ pub fn get_args(v: &Value) -> Vec<Value> {
 }
 
 pub fn get_context_f64<C: Context + ?Sized>(context: &C, name: &str, default: f64) -> f64 {
-    context.get_value(name).and_then(|v| val_to_f64(v).ok()).unwrap_or(default)
+    context
+        .get_value(name)
+        .and_then(|v| val_to_f64(v).ok())
+        .unwrap_or(default)
 }
 
 pub fn get_map_f64(map: &HashMap<String, Value>, name: &str, default: f64) -> f64 {
-    map.get(name).and_then(|v| val_to_f64(v).ok()).unwrap_or(default)
+    map.get(name)
+        .and_then(|v| val_to_f64(v).ok())
+        .unwrap_or(default)
 }
 
 pub fn add_fn_1<F>(context: &mut HashMapContext, name: &str, f: F)
@@ -326,7 +328,9 @@ where
         let args = get_args(arg);
         if args.len() != 1 {
             return Err(EvalexprError::CustomMessage(format!(
-                "Expected 1 argument for {}, found {}", name_str, args.len()
+                "Expected 1 argument for {}, found {}",
+                name_str,
+                args.len()
             )));
         }
         let val = val_to_f64(&args[0])?;
@@ -349,7 +353,9 @@ where
         let args = get_args(arg);
         if args.len() != 2 {
             return Err(EvalexprError::CustomMessage(format!(
-                "Expected 2 arguments for {}, found {}", name_str, args.len()
+                "Expected 2 arguments for {}, found {}",
+                name_str,
+                args.len()
             )));
         }
         let a = val_to_f64(&args[0])?;
@@ -390,12 +396,22 @@ pub fn create_math_context() -> HashMapContext {
     add_fn_1(&mut context, "log", |x| x.ln());
     add_fn_1(&mut context, "log10", |x| x.log10());
     add_fn_1(&mut context, "abs", |x| x.abs());
-    add_fn_1(&mut context, "sign", |x| if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 });
+    add_fn_1(&mut context, "sign", |x| {
+        if x > 0.0 {
+            1.0
+        } else if x < 0.0 {
+            -1.0
+        } else {
+            0.0
+        }
+    });
     add_fn_2(&mut context, "min", |x, y| x.min(y));
     add_fn_2(&mut context, "max", |x, y| x.max(y));
     add_fn_1(&mut context, "int", |x| (x as i64) as f64);
     add_fn_1(&mut context, "rand", |x| rand::random::<f64>() * x);
-    add_fn_2(&mut context, "equal", |a, b| if (a - b).abs() < 1e-9 { 1.0 } else { 0.0 });
+    add_fn_2(&mut context, "equal", |a, b| {
+        if (a - b).abs() < 1e-9 { 1.0 } else { 0.0 }
+    });
     add_fn_2(&mut context, "above", |a, b| if a > b { 1.0 } else { 0.0 });
     add_fn_2(&mut context, "below", |a, b| if a < b { 1.0 } else { 0.0 });
     add_fn_2(&mut context, "sigmoid", |x, y| 1.0 / (1.0 + (-x * y).exp()));
@@ -415,19 +431,30 @@ pub fn create_math_context() -> HashMapContext {
     // logical NOT (edge detection, state toggling, presence checks), and
     // projectM-eval implements it as logical NOT. The naming is historical.
     add_fn_1(&mut context, "bnot", |x| if x == 0.0 { 1.0 } else { 0.0 });
-    add_fn_2(&mut context, "bor", |a, b| ((a.round() as i64) | (b.round() as i64)) as f64);
-    add_fn_2(&mut context, "band", |a, b| ((a.round() as i64) & (b.round() as i64)) as f64);
-    add_fn_2(&mut context, "shr", |x, n| ((x.round() as i64) >> (n.round() as i64).max(0)) as f64);
-    add_fn_2(&mut context, "shl", |x, n| ((x.round() as i64) << (n.round() as i64).max(0)) as f64);
+    add_fn_2(&mut context, "bor", |a, b| {
+        ((a.round() as i64) | (b.round() as i64)) as f64
+    });
+    add_fn_2(&mut context, "band", |a, b| {
+        ((a.round() as i64) & (b.round() as i64)) as f64
+    });
+    add_fn_2(&mut context, "shr", |x, n| {
+        ((x.round() as i64) >> (n.round() as i64).max(0)) as f64
+    });
+    add_fn_2(&mut context, "shl", |x, n| {
+        ((x.round() as i64) << (n.round() as i64).max(0)) as f64
+    });
     add_fn_1(&mut context, "b2n", |x| if x > 0.0 { 1.0 } else { 0.0 });
-    add_fn_1(&mut context, "inv", |x| if x.abs() < 1e-12 { 0.0 } else { 1.0 / x });
+    add_fn_1(&mut context, "inv", |x| {
+        if x.abs() < 1e-12 { 0.0 } else { 1.0 / x }
+    });
 
     // if(cond, true_val, false_val)
     let if_func = Function::new(|arg| {
         let args = get_args(arg);
         if args.len() != 3 {
             return Err(EvalexprError::CustomMessage(format!(
-                "Expected 3 arguments for if, found {}", args.len()
+                "Expected 3 arguments for if, found {}",
+                args.len()
             )));
         }
         let cond = val_to_f64(&args[0])?;
@@ -451,7 +478,8 @@ pub fn create_math_context() -> HashMapContext {
         let args = get_args(arg);
         if args.len() != 2 {
             return Err(EvalexprError::CustomMessage(format!(
-                "Expected 2 arguments for loop, found {}", args.len()
+                "Expected 2 arguments for loop, found {}",
+                args.len()
             )));
         }
         Ok(args[1].clone())
@@ -463,7 +491,8 @@ pub fn create_math_context() -> HashMapContext {
         let args = get_args(arg);
         if args.len() != 2 {
             return Err(EvalexprError::CustomMessage(format!(
-                "Expected 2 arguments for while, found {}", args.len()
+                "Expected 2 arguments for while, found {}",
+                args.len()
             )));
         }
         Ok(args[1].clone())
@@ -570,13 +599,16 @@ mod tests {
         // loop(3, counter = counter + 1) should increment counter 3 times.
         // Initial counter = 0, after 3 iterations counter must be 3.
         let mut ctx = HashMapContext::new();
-        let _ = run_walker_stmts(
-            &["counter = 0", "loop(3, counter = counter + 1)"],
-            &mut ctx,
-        )
-        .unwrap();
-        let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
-        assert_eq!(counter, 3.0, "loop(3, ...) should iterate body 3 times with writes persisting");
+        let _ =
+            run_walker_stmts(&["counter = 0", "loop(3, counter = counter + 1)"], &mut ctx).unwrap();
+        let counter = ctx
+            .get_value("counter")
+            .and_then(|v| val_to_f64(v).ok())
+            .unwrap_or(0.0);
+        assert_eq!(
+            counter, 3.0,
+            "loop(3, ...) should iterate body 3 times with writes persisting"
+        );
     }
 
     #[test]
@@ -590,7 +622,10 @@ mod tests {
             &mut ctx,
         )
         .unwrap();
-        let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
+        let counter = ctx
+            .get_value("counter")
+            .and_then(|v| val_to_f64(v).ok())
+            .unwrap_or(0.0);
         assert_eq!(
             counter, 500000.0,
             "loop(600000, ...) should cap to 500000 iterations; expected counter=500000, got {}",
@@ -610,8 +645,14 @@ mod tests {
             &mut ctx,
         )
         .unwrap();
-        let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
-        assert_eq!(counter, 3.0, "while should iterate until condition is false");
+        let counter = ctx
+            .get_value("counter")
+            .and_then(|v| val_to_f64(v).ok())
+            .unwrap_or(0.0);
+        assert_eq!(
+            counter, 3.0,
+            "while should iterate until condition is false"
+        );
     }
 
     #[test]
@@ -626,8 +667,14 @@ mod tests {
             &mut ctx,
         )
         .unwrap();
-        let counter = ctx.get_value("counter").and_then(|v| val_to_f64(v).ok()).unwrap_or(0.0);
-        assert_eq!(counter, 4.0, "nested loop(2, loop(2, ...)) should iterate 4 times total");
+        let counter = ctx
+            .get_value("counter")
+            .and_then(|v| val_to_f64(v).ok())
+            .unwrap_or(0.0);
+        assert_eq!(
+            counter, 4.0,
+            "nested loop(2, loop(2, ...)) should iterate 4 times total"
+        );
     }
 
     #[test]
@@ -644,10 +691,17 @@ mod tests {
         let node = build_operator_tree("sin(0)").unwrap();
         let result = eval_node_with_loop(&node, &mut ctx).unwrap();
         let v = val_to_f64(&result).unwrap();
-        assert!(v.abs() < 1e-9, "sin(0) should be 0.0 via standard eval fallback, got {}", v);
+        assert!(
+            v.abs() < 1e-9,
+            "sin(0) should be 0.0 via standard eval fallback, got {}",
+            v
+        );
     }
 
-    fn run_fallback_walker_stmts(stmts: &[&str], ctx: &mut HashMapContext) -> Result<Value, EvalexprError> {
+    fn run_fallback_walker_stmts(
+        stmts: &[&str],
+        ctx: &mut HashMapContext,
+    ) -> Result<Value, EvalexprError> {
         for stmt in stmts {
             let node = build_operator_tree(stmt)?;
             eval_node_with_fallback(&node, ctx)?;
@@ -662,18 +716,30 @@ mod tests {
         // With standard eval/walker, this would fail with VariableIdentifierNotFound.
         // With eval_node_with_fallback, b should resolve to 0.0, so a = 1.0.
         let _ = run_fallback_walker_stmts(&["a = b + 1.0"], &mut ctx).unwrap();
-        let a = ctx.get_value("a").and_then(|v| val_to_f64(v).ok()).unwrap_or(-9.9);
-        assert_eq!(a, 1.0, "uninitialized variable b should resolve to 0.0, yielding a = 1.0");
+        let a = ctx
+            .get_value("a")
+            .and_then(|v| val_to_f64(v).ok())
+            .unwrap_or(-9.9);
+        assert_eq!(
+            a, 1.0,
+            "uninitialized variable b should resolve to 0.0, yielding a = 1.0"
+        );
 
         // Now test accumulator pattern: "atime = atime + 2.0".
         // First execution: atime starts as 0.0 -> sets atime = 2.0.
         let _ = run_fallback_walker_stmts(&["atime = atime + 2.0"], &mut ctx).unwrap();
-        let atime1 = ctx.get_value("atime").and_then(|v| val_to_f64(v).ok()).unwrap_or(-9.9);
+        let atime1 = ctx
+            .get_value("atime")
+            .and_then(|v| val_to_f64(v).ok())
+            .unwrap_or(-9.9);
         assert_eq!(atime1, 2.0);
 
         // Second execution: atime starts as 2.0 -> sets atime = 4.0.
         let _ = run_fallback_walker_stmts(&["atime = atime + 2.0"], &mut ctx).unwrap();
-        let atime2 = ctx.get_value("atime").and_then(|v| val_to_f64(v).ok()).unwrap_or(-9.9);
+        let atime2 = ctx
+            .get_value("atime")
+            .and_then(|v| val_to_f64(v).ok())
+            .unwrap_or(-9.9);
         assert_eq!(atime2, 4.0);
     }
 
@@ -708,30 +774,36 @@ mod tests {
         let mut ctx = create_math_context();
 
         // Division by zero
-        let res1 = eval_node_with_loop(&build_operator_tree("1.0 / 0.0").unwrap(), &mut ctx).unwrap();
+        let res1 =
+            eval_node_with_loop(&build_operator_tree("1.0 / 0.0").unwrap(), &mut ctx).unwrap();
         assert_eq!(val_to_f64(&res1).unwrap(), 0.0);
 
-        let res2 = eval_node_with_loop(&build_operator_tree("0.0 / 0.0").unwrap(), &mut ctx).unwrap();
+        let res2 =
+            eval_node_with_loop(&build_operator_tree("0.0 / 0.0").unwrap(), &mut ctx).unwrap();
         assert_eq!(val_to_f64(&res2).unwrap(), 0.0);
 
         // Modulo by zero
-        let res3 = eval_node_with_loop(&build_operator_tree("5.0 % 0.0").unwrap(), &mut ctx).unwrap();
+        let res3 =
+            eval_node_with_loop(&build_operator_tree("5.0 % 0.0").unwrap(), &mut ctx).unwrap();
         assert_eq!(val_to_f64(&res3).unwrap(), 0.0);
 
         // Invalid function inputs (asin(2.0), sqrt(-1.0))
-        let res4 = eval_node_with_loop(&build_operator_tree("asin(2.0)").unwrap(), &mut ctx).unwrap();
+        let res4 =
+            eval_node_with_loop(&build_operator_tree("asin(2.0)").unwrap(), &mut ctx).unwrap();
         assert_eq!(val_to_f64(&res4).unwrap(), 0.0);
 
-        let res5 = eval_node_with_loop(&build_operator_tree("sqrt(-1.0)").unwrap(), &mut ctx).unwrap();
+        let res5 =
+            eval_node_with_loop(&build_operator_tree("sqrt(-1.0)").unwrap(), &mut ctx).unwrap();
         assert_eq!(val_to_f64(&res5).unwrap(), 0.0);
 
-        let res6 = eval_node_with_loop(&build_operator_tree("tan(1.0 / 0.0)").unwrap(), &mut ctx).unwrap();
+        let res6 =
+            eval_node_with_loop(&build_operator_tree("tan(1.0 / 0.0)").unwrap(), &mut ctx).unwrap();
         assert_eq!(val_to_f64(&res6).unwrap(), 0.0);
 
         // Assignment of non-finite float
-        let _ = eval_node_with_loop(&build_operator_tree("a = 1.0 / 0.0").unwrap(), &mut ctx).unwrap();
+        let _ =
+            eval_node_with_loop(&build_operator_tree("a = 1.0 / 0.0").unwrap(), &mut ctx).unwrap();
         let a = ctx.get_value("a").and_then(|v| val_to_f64(v).ok()).unwrap();
         assert_eq!(a, 0.0);
     }
 }
-

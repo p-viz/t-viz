@@ -3,8 +3,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::audio::AudioFormat;
-use crate::engine::state::EngineState;
 use crate::engine::Engine;
+use crate::engine::state::EngineState;
 
 pub const DEFAULT_MUSIC_FOLDER: &str = "music";
 
@@ -28,7 +28,8 @@ pub fn scan_audio_files(dir: &Path, recursive: bool) -> Vec<String> {
             let sub_files = scan_audio_files(&path, true);
             files.extend(sub_files);
         } else if path.is_file() {
-            let ext = path.extension()
+            let ext = path
+                .extension()
                 .and_then(OsStr::to_str)
                 .map(|s| s.to_lowercase())
                 .unwrap_or_default();
@@ -51,7 +52,10 @@ pub fn load_default_music(state: &mut EngineState, engine: &mut Engine) -> bool 
     }
     let files = scan_audio_files(&music_path, true);
     if files.is_empty() {
-        tracing::info!("Default music folder '{}' found but contains no supported audio files", DEFAULT_MUSIC_FOLDER);
+        tracing::info!(
+            "Default music folder '{}' found but contains no supported audio files",
+            DEFAULT_MUSIC_FOLDER
+        );
         return false;
     }
     state.set_playlist(files);
@@ -66,11 +70,17 @@ pub fn load_default_music(state: &mut EngineState, engine: &mut Engine) -> bool 
             if let Err(e) = engine.play() {
                 tracing::error!("Failed to start playback: {}", e);
             }
-            tracing::info!("Loaded {} file(s) from default music folder", state.playlist.len());
+            tracing::info!(
+                "Loaded {} file(s) from default music folder",
+                state.playlist.len()
+            );
             true
         }
         Err(e) => {
-            tracing::error!("Failed to load first track from default music folder: {}", e);
+            tracing::error!(
+                "Failed to load first track from default music folder: {}",
+                e
+            );
             false
         }
     }
@@ -124,20 +134,22 @@ pub fn parse_m3u(path: &Path) -> Vec<String> {
 
         if let Some(ref pc) = parent_canon_opt {
             if !resolved_canon.starts_with(pc) {
-                tracing::warn!(
-                    "Skipping playlist entry outside parent dir: {}",
-                    trimmed
-                );
+                tracing::warn!("Skipping playlist entry outside parent dir: {}", trimmed);
                 continue;
             }
         }
 
-        let ext = resolved_canon.extension()
+        let ext = resolved_canon
+            .extension()
             .and_then(OsStr::to_str)
             .map(|s| s.to_lowercase())
             .unwrap_or_default();
         if !SUPPORTED.contains(&ext.as_str()) {
-            tracing::warn!("Skipping unsupported file type in playlist: {} (ext: {})", resolved_canon.display(), ext);
+            tracing::warn!(
+                "Skipping unsupported file type in playlist: {} (ext: {})",
+                resolved_canon.display(),
+                ext
+            );
             continue;
         }
 
@@ -179,11 +191,7 @@ mod tests {
         fs::write(&valid_mp3, b"fake").unwrap();
 
         // The escape entry points outside the playlist dir
-        fs::write(
-            &playlist,
-            "../../../somewhere/else/secret.mp3\nsong.mp3\n",
-        )
-        .unwrap();
+        fs::write(&playlist, "../../../somewhere/else/secret.mp3\nsong.mp3\n").unwrap();
 
         let result = parse_m3u(&playlist);
         // The escape entry is rejected; the valid entry is kept

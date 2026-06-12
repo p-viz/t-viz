@@ -1,12 +1,12 @@
 use std::fs::File;
 use std::path::Path;
 
-use symphonia::core::codecs::audio::{AudioDecoderOptions, AudioDecoder};
 use symphonia::core::codecs::audio::well_known::*;
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::meta::{MetadataOptions};
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::meta::MetadataOptions;
 
 /// Error types for audio loading operations.
 #[derive(Debug)]
@@ -76,7 +76,7 @@ impl AudioLoader {
     /// AudioFormat (sample_rate, channels, total_samples), and returns
     /// a LoadedAudio struct containing the decoder and format reader
     /// for streaming playback.
-  pub fn load(&self, path: &str) -> Result<(LoadedAudio, TrackMeta), AudioError> {
+    pub fn load(&self, path: &str) -> Result<(LoadedAudio, TrackMeta), AudioError> {
         // 1. Open file for symphonia decoding
         let file = File::open(path).map_err(|_| AudioError::NotFound)?;
         let mss = symphonia::core::io::MediaSourceStream::new(Box::new(file), Default::default());
@@ -96,9 +96,7 @@ impl AudioLoader {
         let mut format_reader = symphonia::default::get_probe()
             .probe(&hint, mss, fmt_opts, meta_opts)
             .map_err(|e| match e {
-                SymphoniaError::Unsupported(_) => {
-                    AudioError::UnsupportedFormat(e.to_string())
-                }
+                SymphoniaError::Unsupported(_) => AudioError::UnsupportedFormat(e.to_string()),
                 SymphoniaError::IoError(_) => AudioError::Format(e.to_string()),
                 _ => AudioError::Format(e.to_string()),
             })?;
@@ -132,34 +130,34 @@ impl AudioLoader {
         let track_id = track.id;
 
         // 4. Extract AudioFormat from track codec params
-        let codec_params = track.codec_params.as_ref()
-            .and_then(|cp| cp.audio());
+        let codec_params = track.codec_params.as_ref().and_then(|cp| cp.audio());
 
-        let sample_rate = codec_params
-            .and_then(|cp| cp.sample_rate)
-            .unwrap_or(44100);
+        let sample_rate = codec_params.and_then(|cp| cp.sample_rate).unwrap_or(44100);
         let channels = codec_params
             .and_then(|cp| cp.channels.as_ref())
             .map(|c| c.count() as u16)
             .unwrap_or(2);
 
         // Calculate total samples from duration/num_frames and time_base
-        let mut total_samples = if let (Some(time_base), Some(duration_frames)) =
-            (track.time_base, track.num_frames)
-        {
-            time_base
-                .calc_time(symphonia::core::units::Timestamp::from(duration_frames as i64))
-                .map(|time| (time.as_secs_f64() * sample_rate as f64) as u64)
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let mut total_samples =
+            if let (Some(time_base), Some(duration_frames)) = (track.time_base, track.num_frames) {
+                time_base
+                    .calc_time(symphonia::core::units::Timestamp::from(
+                        duration_frames as i64,
+                    ))
+                    .map(|time| (time.as_secs_f64() * sample_rate as f64) as u64)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
 
         // Fallback to track.duration if total_samples is 0 (useful for formats like M4A/AAC in Symphonia 0.6)
         if total_samples == 0 {
             if let (Some(time_base), Some(duration)) = (track.time_base, track.duration) {
                 total_samples = time_base
-                    .calc_time(symphonia::core::units::Timestamp::from(duration.get() as i64))
+                    .calc_time(symphonia::core::units::Timestamp::from(
+                        duration.get() as i64
+                    ))
                     .map(|time| (time.as_secs_f64() * sample_rate as f64) as u64)
                     .unwrap_or(0);
             }
@@ -171,28 +169,32 @@ impl AudioLoader {
         }
 
         // Extract codec name from track codec params
-        let codec_name = if let Some(audio_params) = track.codec_params.as_ref().and_then(|cp| cp.audio()) {
-            match audio_params.codec {
-                CODEC_ID_MP3 => "MP3".to_string(),
-                CODEC_ID_FLAC => "FLAC".to_string(),
-                CODEC_ID_AAC => "AAC".to_string(),
-                CODEC_ID_ALAC => "ALAC".to_string(),
-                CODEC_ID_VORBIS => "Vorbis".to_string(),
-                CODEC_ID_OPUS => "Opus".to_string(),
-                id if id == CODEC_ID_PCM_S16LE
-                    || id == CODEC_ID_PCM_S16BE
-                    || id == CODEC_ID_PCM_S24LE
-                    || id == CODEC_ID_PCM_S24BE
-                    || id == CODEC_ID_PCM_S32LE
-                    || id == CODEC_ID_PCM_S32BE
-                    || id == CODEC_ID_PCM_F32LE
-                    || id == CODEC_ID_PCM_F32BE
-                    || id == CODEC_ID_PCM_U8 => "PCM".to_string(),
-                _ => "Audio".to_string(),
-            }
-        } else {
-            "Audio".to_string()
-        };
+        let codec_name =
+            if let Some(audio_params) = track.codec_params.as_ref().and_then(|cp| cp.audio()) {
+                match audio_params.codec {
+                    CODEC_ID_MP3 => "MP3".to_string(),
+                    CODEC_ID_FLAC => "FLAC".to_string(),
+                    CODEC_ID_AAC => "AAC".to_string(),
+                    CODEC_ID_ALAC => "ALAC".to_string(),
+                    CODEC_ID_VORBIS => "Vorbis".to_string(),
+                    CODEC_ID_OPUS => "Opus".to_string(),
+                    id if id == CODEC_ID_PCM_S16LE
+                        || id == CODEC_ID_PCM_S16BE
+                        || id == CODEC_ID_PCM_S24LE
+                        || id == CODEC_ID_PCM_S24BE
+                        || id == CODEC_ID_PCM_S32LE
+                        || id == CODEC_ID_PCM_S32BE
+                        || id == CODEC_ID_PCM_F32LE
+                        || id == CODEC_ID_PCM_F32BE
+                        || id == CODEC_ID_PCM_U8 =>
+                    {
+                        "PCM".to_string()
+                    }
+                    _ => "Audio".to_string(),
+                }
+            } else {
+                "Audio".to_string()
+            };
 
         let audio_format = AudioFormat {
             sample_rate,
@@ -205,7 +207,9 @@ impl AudioLoader {
         let dec_opts: AudioDecoderOptions = Default::default();
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(
-                track.codec_params.as_ref()
+                track
+                    .codec_params
+                    .as_ref()
                     .ok_or_else(|| AudioError::Format("missing codec params".to_string()))?
                     .audio()
                     .ok_or_else(|| AudioError::Format("track is not audio".to_string()))?,
@@ -213,13 +217,16 @@ impl AudioLoader {
             )
             .map_err(|e| AudioError::Decode(e.to_string()))?;
 
-        Ok((LoadedAudio {
-            format: audio_format,
-            decoder,
-            format_reader,
-            total_samples,
-            track_id,
-        }, track_meta))
+        Ok((
+            LoadedAudio {
+                format: audio_format,
+                decoder,
+                format_reader,
+                total_samples,
+                track_id,
+            },
+            track_meta,
+        ))
     }
 }
 
@@ -309,7 +316,10 @@ mod tests {
         let (loaded, _meta) = result.unwrap();
         assert_eq!(loaded.format.sample_rate, 44100);
         assert_eq!(loaded.format.channels, 1);
-        assert!(loaded.format.total_samples > 0, "total_samples should be > 0");
+        assert!(
+            loaded.format.total_samples > 0,
+            "total_samples should be > 0"
+        );
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
@@ -359,4 +369,3 @@ mod tests {
         let _ = std::fs::remove_dir(&dir);
     }
 }
-

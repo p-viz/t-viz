@@ -3,10 +3,10 @@ pub mod player;
 pub mod scan;
 pub mod seek;
 
-pub use loader::{AudioError, AudioLoader, AudioFormat, LoadedAudio, TrackMeta};
+pub use loader::{AudioError, AudioFormat, AudioLoader, LoadedAudio, TrackMeta};
 pub use player::{AudioPlayer, PlayerError};
 pub use scan::*;
-pub use seek::{SeekTarget, SeekError};
+pub use seek::{SeekError, SeekTarget};
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,8 +55,8 @@ impl AudioEngine {
         let format = loaded.format.clone();
 
         // Create player from loaded audio (moves loaded into player)
-        let player = AudioPlayer::new(loaded, Some(meta))
-            .map_err(|e| AudioError::Decode(e.to_string()))?;
+        let player =
+            AudioPlayer::new(loaded, Some(meta)).map_err(|e| AudioError::Decode(e.to_string()))?;
 
         self.player = Some(player);
 
@@ -141,9 +141,10 @@ impl AudioEngine {
     /// assert!(res.is_err());
     /// ```
     pub fn seek(&mut self, position: Duration) -> Result<Duration, SeekError> {
-        let player = self.player.as_mut().ok_or_else(|| {
-            SeekError::DecodeError("no player created".to_string())
-        })?;
+        let player = self
+            .player
+            .as_mut()
+            .ok_or_else(|| SeekError::DecodeError("no player created".to_string()))?;
 
         let target = SeekTarget { position };
         player.seek(target)
@@ -151,7 +152,10 @@ impl AudioEngine {
 
     /// Return true if currently playing.
     pub fn is_playing(&self) -> bool {
-        self.player.as_ref().map(|p| p.is_playing()).unwrap_or(false)
+        self.player
+            .as_ref()
+            .map(|p| p.is_playing())
+            .unwrap_or(false)
     }
 
     /// Expose ring buffer reference for cpal playback callback.
@@ -173,12 +177,8 @@ impl AudioEngine {
 
     /// Get the number of channels of the currently loaded audio, or 2 if no audio loaded.
     pub fn channels(&self) -> u16 {
-        self.player
-            .as_ref()
-            .map(|p| p.channels())
-            .unwrap_or(2)
+        self.player.as_ref().map(|p| p.channels()).unwrap_or(2)
     }
-
 
     /// Check if the current track has ended (EOF detected by decode thread).
     pub fn track_ended(&self) -> bool {

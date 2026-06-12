@@ -31,7 +31,10 @@ impl GlyphRenderer {
                 GLYPHS[idx.min(GLYPHS.len() - 1)]
             }
             GlyphSet::BlockElements => {
-                const BLOCKS: &[char] = &[' ', '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}'];
+                const BLOCKS: &[char] = &[
+                    ' ', '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}',
+                    '\u{2587}', '\u{2588}',
+                ];
                 let idx = (luminance as usize) * (BLOCKS.len() - 1) / 255;
                 BLOCKS[idx.min(BLOCKS.len() - 1)]
             }

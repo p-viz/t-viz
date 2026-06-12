@@ -1,11 +1,14 @@
+use super::VisualEffect;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline;
-use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, FullscreenQuadDraw};
+use crate::renderer::{
+    FullscreenQuadDraw, NodeInput, PassLoadOp, RenderConfig, RenderGraph, RenderGraphNode,
+    ShaderUniforms,
+};
 use crate::shaders::isf::IsfMetadata;
 use crate::vis::isf_uniform;
-use super::VisualEffect;
-use bytemuck::cast_slice;
 use bytemuck::Zeroable;
+use bytemuck::cast_slice;
 use std::borrow::Cow;
 use wgpu::util::DeviceExt;
 
@@ -25,11 +28,7 @@ pub struct IsfEffect {
 }
 
 impl IsfEffect {
-    pub fn new(
-        name: impl Into<String>,
-        isf_metadata: IsfMetadata,
-        wgsl_source: String,
-    ) -> Self {
+    pub fn new(name: impl Into<String>, isf_metadata: IsfMetadata, wgsl_source: String) -> Self {
         Self {
             name: name.into(),
             bind_group_layout: None,
@@ -90,7 +89,11 @@ impl VisualEffect for IsfEffect {
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
         let isf_buffer_size = isf_uniform::calculate_isf_buffer_size(&self.isf_metadata.inputs);
-        let layout_entries = crate::vis::dynamic_effect::create_base_layout_entries(true, isf_buffer_size > 0, false);
+        let layout_entries = crate::vis::dynamic_effect::create_base_layout_entries(
+            true,
+            isf_buffer_size > 0,
+            false,
+        );
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(&format!("{} BGL", self.name)),
             entries: &layout_entries,
@@ -115,17 +118,24 @@ impl VisualEffect for IsfEffect {
 
         if isf_buffer_size > 0 {
             self.isf_uniform_data = isf_uniform::create_isf_uniform_data(&self.isf_metadata.inputs);
-            self.isf_uniform_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(&format!("{} ISF Uniforms", self.name)),
-                contents: &self.isf_uniform_data,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            }));
+            self.isf_uniform_buffer = Some(device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some(&format!("{} ISF Uniforms", self.name)),
+                    contents: &self.isf_uniform_data,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                },
+            ));
         }
 
         let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Dummy iChannel Texture"),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -174,14 +184,20 @@ impl VisualEffect for IsfEffect {
                     }
                 }
 
-                let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
+                let vs_module = device
+                    .create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
                 let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some(&format!("{} ISF Pass Shader: Pass {}", self.name, pass_idx)),
-                    source: wgpu::ShaderSource::Wgsl(Cow::Owned(pass.wgsl.as_ref().unwrap().clone())),
+                    source: wgpu::ShaderSource::Wgsl(Cow::Owned(
+                        pass.wgsl.as_ref().unwrap().clone(),
+                    )),
                 });
 
                 let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(&format!("{} ISF Pass Pipeline: Pass {}", self.name, pass_idx)),
+                    label: Some(&format!(
+                        "{} ISF Pass Pipeline: Pass {}",
+                        self.name, pass_idx
+                    )),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
                         module: &vs_module,
@@ -224,7 +240,8 @@ impl VisualEffect for IsfEffect {
 
             if let Some(ref last_target) = self.isf_metadata.passes.last().unwrap().target {
                 let blit_pipeline = {
-                    let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
+                    let vs_module = device
+                        .create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
                     let blit_wgsl = r#"
                         @group(0) @binding(0) var<uniform> uniforms: vec4<f32>;
                         @group(0) @binding(4) var t_diffuse: texture_2d<f32>;
@@ -282,7 +299,8 @@ impl VisualEffect for IsfEffect {
                 });
             }
         } else {
-            let vs_module = device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
+            let vs_module =
+                device.create_shader_module(wgpu::include_wgsl!("shaders/fullscreen_quad.wgsl"));
             let fs_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(&format!("{} Shader", self.name)),
                 source: wgpu::ShaderSource::Wgsl(Cow::Owned(self.wgsl_source.clone())),
@@ -359,7 +377,9 @@ impl VisualEffect for IsfEffect {
         let isf_data = self.serialize_isf_data();
         if !isf_data.is_empty() {
             queue.write_buffer(
-                self.isf_uniform_buffer.as_ref().expect("isf_uniform_buffer: set in init()"),
+                self.isf_uniform_buffer
+                    .as_ref()
+                    .expect("isf_uniform_buffer: set in init()"),
                 0,
                 &isf_data,
             );

@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::engine::app::VisualizerApp;
 use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
 use crate::fft::bands;
-use crate::fft::eq_bins::{LinearBinCenters, FFT_SIZE};
+use crate::fft::eq_bins::{FFT_SIZE, LinearBinCenters};
 use crate::fft::features::AudioFeatures;
 use crate::renderer::{GpuError, GpuRenderer};
 use crate::transport::convert;
@@ -30,11 +30,13 @@ pub fn process_frame(ctx: FrameContext) -> bool {
     }
 
     if app.state.skipped_message_frames_remaining > 0 {
-        app.state.skipped_message_frames_remaining = app.state.skipped_message_frames_remaining.saturating_sub(1);
+        app.state.skipped_message_frames_remaining =
+            app.state.skipped_message_frames_remaining.saturating_sub(1);
     }
 
     if app.state.demo_message_frames_remaining > 0 {
-        app.state.demo_message_frames_remaining = app.state.demo_message_frames_remaining.saturating_sub(1);
+        app.state.demo_message_frames_remaining =
+            app.state.demo_message_frames_remaining.saturating_sub(1);
     }
 
     let hot_reload_error = app.decrement_hot_reload_timer();
@@ -71,7 +73,10 @@ impl VisualizerApp {
         }
         let next_index = if state.preset_shuffle && !state.preset_shuffle_order.is_empty() {
             let order = &state.preset_shuffle_order;
-            let current_pos = order.iter().position(|&idx| idx == state.current_preset).unwrap_or(0);
+            let current_pos = order
+                .iter()
+                .position(|&idx| idx == state.current_preset)
+                .unwrap_or(0);
             order[(current_pos + 1) % order.len()]
         } else {
             (state.current_preset + 1) % state.total_presets
@@ -79,7 +84,10 @@ impl VisualizerApp {
 
         let prev_index = if state.preset_shuffle && !state.preset_shuffle_order.is_empty() {
             let order = &state.preset_shuffle_order;
-            let current_pos = order.iter().position(|&idx| idx == state.current_preset).unwrap_or(0);
+            let current_pos = order
+                .iter()
+                .position(|&idx| idx == state.current_preset)
+                .unwrap_or(0);
             order[(current_pos as i32 - 1 + order.len() as i32) as usize % order.len()]
         } else {
             if state.current_preset > 0 {
@@ -122,11 +130,17 @@ impl VisualizerApp {
                 if self.state.preset_shuffle {
                     self.state.preset_shuffle_order = (0..self.state.total_presets).collect();
                     use rand::seq::SliceRandom;
-                    self.state.preset_shuffle_order.shuffle(&mut rand::thread_rng());
+                    self.state
+                        .preset_shuffle_order
+                        .shuffle(&mut rand::thread_rng());
                 }
 
                 let _ = self.gpu_renderer.clear_crossfade();
-                Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.shared_state);
+                Self::trigger_prefetch_for_current(
+                    &self.gpu_renderer,
+                    &self.state,
+                    &self.shared_state,
+                );
             }
         }
     }
@@ -135,7 +149,8 @@ impl VisualizerApp {
         if self.cli.dev_mode {
             if let Ok(mut s) = self.shared_state.lock() {
                 if s.hot_reload_error_frames_remaining > 0 {
-                    s.hot_reload_error_frames_remaining = s.hot_reload_error_frames_remaining.saturating_sub(1);
+                    s.hot_reload_error_frames_remaining =
+                        s.hot_reload_error_frames_remaining.saturating_sub(1);
                     s.last_hot_reload_error.clone()
                 } else {
                     s.last_hot_reload_error.take()
@@ -146,7 +161,8 @@ impl VisualizerApp {
         } else {
             if let Ok(mut s) = self.shared_state.lock() {
                 if s.hot_reload_error_frames_remaining > 0 {
-                    s.hot_reload_error_frames_remaining = s.hot_reload_error_frames_remaining.saturating_sub(1);
+                    s.hot_reload_error_frames_remaining =
+                        s.hot_reload_error_frames_remaining.saturating_sub(1);
                     if s.hot_reload_error_frames_remaining == 0 {
                         s.last_hot_reload_error.take();
                     }
@@ -231,11 +247,23 @@ impl VisualizerApp {
                 ((sum_l / count as f32).sqrt(), (sum_r / count as f32).sqrt())
             } else {
                 let sum: f32 = guard.iter().map(|s| s * s).sum();
-                let rms = if sample_len > 0 { (sum / sample_len as f32).sqrt() } else { 0.0 };
+                let rms = if sample_len > 0 {
+                    (sum / sample_len as f32).sqrt()
+                } else {
+                    0.0
+                };
                 (rms, rms)
             };
 
-            (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r)
+            (
+                left_samples,
+                right_samples,
+                waveform,
+                left_waveform,
+                right_waveform,
+                rms_l,
+                rms_r,
+            )
         };
 
         let left_spectrum_ref = self.fft_processor.process(&left_samples);
@@ -253,21 +281,30 @@ impl VisualizerApp {
             );
         }
 
-        let bands_energy = bands::compute_band_energy(&self.spectrum_copy, &self.band_config, self.fft_processor.band_history_mut());
+        let bands_energy = bands::compute_band_energy(
+            &self.spectrum_copy,
+            &self.band_config,
+            self.fft_processor.band_history_mut(),
+        );
 
-        let (fft_attack, fft_decay) = if let Ok(ref mut registry_opt) = self.gpu_renderer.effects.lock() {
-            if let Some(ref mut registry) = **registry_opt {
-                if let Ok(effect) = registry.get_or_compile_effect(registry.active, &self.gpu_renderer.device, &self.gpu_renderer.config) {
-                    effect.get_fft_attack_decay()
+        let (fft_attack, fft_decay) =
+            if let Ok(ref mut registry_opt) = self.gpu_renderer.effects.lock() {
+                if let Some(ref mut registry) = **registry_opt {
+                    if let Ok(effect) = registry.get_or_compile_effect(
+                        registry.active,
+                        &self.gpu_renderer.device,
+                        &self.gpu_renderer.config,
+                    ) {
+                        effect.get_fft_attack_decay()
+                    } else {
+                        (0.15, 0.15)
+                    }
                 } else {
                     (0.15, 0.15)
                 }
             } else {
                 (0.15, 0.15)
-            }
-        } else {
-            (0.15, 0.15)
-        };
+            };
 
         let attack_coeff = if fft_attack > 0.0 {
             1.0 - (-dt / fft_attack).exp()
@@ -362,27 +399,75 @@ impl VisualizerApp {
         let imm_mid: f32 = mono_milkdrop_bins[85..170].iter().sum();
         let imm_treble: f32 = mono_milkdrop_bins[170..256].iter().sum();
 
-        let rate_bass = (if imm_bass > self.milkdrop_bass_avg { 0.2f32 } else { 0.5f32 }).powf(30.0 * dt);
-        let rate_mid = (if imm_mid > self.milkdrop_mid_avg { 0.2f32 } else { 0.5f32 }).powf(30.0 * dt);
-        let rate_treble = (if imm_treble > self.milkdrop_treble_avg { 0.2f32 } else { 0.5f32 }).powf(30.0 * dt);
+        let rate_bass = (if imm_bass > self.milkdrop_bass_avg {
+            0.2f32
+        } else {
+            0.5f32
+        })
+        .powf(30.0 * dt);
+        let rate_mid = (if imm_mid > self.milkdrop_mid_avg {
+            0.2f32
+        } else {
+            0.5f32
+        })
+        .powf(30.0 * dt);
+        let rate_treble = (if imm_treble > self.milkdrop_treble_avg {
+            0.2f32
+        } else {
+            0.5f32
+        })
+        .powf(30.0 * dt);
 
-        let rate_long = (if self.milkdrop_frame_count < 50 { 0.9f32 } else { 0.992f32 }).powf(30.0 * dt);
+        let rate_long = (if self.milkdrop_frame_count < 50 {
+            0.9f32
+        } else {
+            0.992f32
+        })
+        .powf(30.0 * dt);
 
         self.milkdrop_bass_avg = self.milkdrop_bass_avg * rate_bass + imm_bass * (1.0 - rate_bass);
         self.milkdrop_mid_avg = self.milkdrop_mid_avg * rate_mid + imm_mid * (1.0 - rate_mid);
-        self.milkdrop_treble_avg = self.milkdrop_treble_avg * rate_treble + imm_treble * (1.0 - rate_treble);
+        self.milkdrop_treble_avg =
+            self.milkdrop_treble_avg * rate_treble + imm_treble * (1.0 - rate_treble);
 
-        self.milkdrop_bass_long_avg = self.milkdrop_bass_long_avg * rate_long + imm_bass * (1.0 - rate_long);
-        self.milkdrop_mid_long_avg = self.milkdrop_mid_long_avg * rate_long + imm_mid * (1.0 - rate_long);
-        self.milkdrop_treble_long_avg = self.milkdrop_treble_long_avg * rate_long + imm_treble * (1.0 - rate_long);
+        self.milkdrop_bass_long_avg =
+            self.milkdrop_bass_long_avg * rate_long + imm_bass * (1.0 - rate_long);
+        self.milkdrop_mid_long_avg =
+            self.milkdrop_mid_long_avg * rate_long + imm_mid * (1.0 - rate_long);
+        self.milkdrop_treble_long_avg =
+            self.milkdrop_treble_long_avg * rate_long + imm_treble * (1.0 - rate_long);
 
-        let bass_rel = if self.milkdrop_bass_long_avg.abs() < 0.001 { 1.0f32 } else { imm_bass / self.milkdrop_bass_long_avg };
-        let mid_rel = if self.milkdrop_mid_long_avg.abs() < 0.001 { 1.0f32 } else { imm_mid / self.milkdrop_mid_long_avg };
-        let treble_rel = if self.milkdrop_treble_long_avg.abs() < 0.001 { 1.0f32 } else { imm_treble / self.milkdrop_treble_long_avg };
+        let bass_rel = if self.milkdrop_bass_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            imm_bass / self.milkdrop_bass_long_avg
+        };
+        let mid_rel = if self.milkdrop_mid_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            imm_mid / self.milkdrop_mid_long_avg
+        };
+        let treble_rel = if self.milkdrop_treble_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            imm_treble / self.milkdrop_treble_long_avg
+        };
 
-        let bass_att = if self.milkdrop_bass_long_avg.abs() < 0.001 { 1.0f32 } else { self.milkdrop_bass_avg / self.milkdrop_bass_long_avg };
-        let mid_att = if self.milkdrop_mid_long_avg.abs() < 0.001 { 1.0f32 } else { self.milkdrop_mid_avg / self.milkdrop_mid_long_avg };
-        let treble_att = if self.milkdrop_treble_long_avg.abs() < 0.001 { 1.0f32 } else { self.milkdrop_treble_avg / self.milkdrop_treble_long_avg };
+        let bass_att = if self.milkdrop_bass_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            self.milkdrop_bass_avg / self.milkdrop_bass_long_avg
+        };
+        let mid_att = if self.milkdrop_mid_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            self.milkdrop_mid_avg / self.milkdrop_mid_long_avg
+        };
+        let treble_att = if self.milkdrop_treble_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            self.milkdrop_treble_avg / self.milkdrop_treble_long_avg
+        };
 
         let total_energy_rel = bass_rel + mid_rel + treble_rel;
         let total_energy_att = bass_att + mid_att + treble_att;
@@ -403,7 +488,11 @@ impl VisualizerApp {
 
         let is_milkdrop = if let Ok(ref mut active_effect) = self.gpu_renderer.effects.lock() {
             if let Some(ref mut registry) = **active_effect {
-                if let Ok(effect) = registry.get_or_compile_effect(registry.active, &self.gpu_renderer.device, &self.gpu_renderer.config) {
+                if let Ok(effect) = registry.get_or_compile_effect(
+                    registry.active,
+                    &self.gpu_renderer.device,
+                    &self.gpu_renderer.config,
+                ) {
                     effect.is_milkdrop()
                 } else {
                     false
@@ -430,7 +519,12 @@ impl VisualizerApp {
             features.total_energy_rel = total_energy_rel;
             features.set_milkdrop_attenuation(bass_att, mid_att, treble_att, total_energy_att);
         } else {
-            features.set_milkdrop_attenuation(features.bass, features.mid, features.treble, features.total_energy);
+            features.set_milkdrop_attenuation(
+                features.bass,
+                features.mid,
+                features.treble,
+                features.total_energy,
+            );
         }
 
         let is_beat = self.beat_detector.detect(&features);
@@ -450,16 +544,23 @@ impl VisualizerApp {
         }
     }
 
-    pub fn downsample_and_output(&mut self, _features: &AudioFeatures, hot_reload_error: Option<String>) {
+    pub fn downsample_and_output(
+        &mut self,
+        _features: &AudioFeatures,
+        hot_reload_error: Option<String>,
+    ) {
         if self.transport.should_render() {
-            let mut readback_encoder = self.gpu_renderer.device.create_command_encoder(
-                &wgpu::CommandEncoderDescriptor {
-                    label: Some("Readback Encoder"),
-                },
-            );
+            let mut readback_encoder =
+                self.gpu_renderer
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Readback Encoder"),
+                    });
 
             self.gpu_renderer.begin_readback(&mut readback_encoder);
-            self.gpu_renderer.queue.submit(std::iter::once(readback_encoder.finish()));
+            self.gpu_renderer
+                .queue
+                .submit(std::iter::once(readback_encoder.finish()));
             self.gpu_renderer.map_current_write_buffer();
 
             match self.gpu_renderer.readback_pixels(&mut self.pixel_buffer) {
@@ -479,7 +580,9 @@ impl VisualizerApp {
                     } else {
                         self.state.current_file.as_deref().unwrap_or("Demo Mode")
                     };
-                    let play_state = if self.state.is_loopback { ">" } else {
+                    let play_state = if self.state.is_loopback {
+                        ">"
+                    } else {
                         match self.state.app_state {
                             AppState::Playing => ">",
                             AppState::Paused => "||",

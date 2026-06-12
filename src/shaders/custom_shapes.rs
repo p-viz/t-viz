@@ -73,16 +73,16 @@ pub fn evaluate_shapes(
             shape_states[s_idx].resize(num_inst, shape_init_states[s_idx].clone());
         }
 
+        #[allow(clippy::needless_range_loop)]
         for inst in 0..num_inst {
             let mut local_vars = shape_states[s_idx][inst].clone();
 
             // Clear standard read-only inputs so they don't shadow updates from parent context
             local_vars.retain(|k, _| {
-                if k.len() > 1 && k.as_bytes()[0] == b'q' {
-                    if let Ok(n) = k[1..].parse::<u32>() {
-                        return n < 1 || n > 32;
+                if k.len() > 1 && k.as_bytes()[0] == b'q'
+                    && let Ok(n) = k[1..].parse::<u32>() {
+                        return !(1..=32).contains(&n);
                     }
-                }
                 !matches!(
                     k.as_str(),
                     "time"

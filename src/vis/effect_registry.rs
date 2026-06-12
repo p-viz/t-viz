@@ -36,6 +36,12 @@ pub struct EffectRegistry {
     last_preset_skipped_reason: Option<String>,
 }
 
+impl Default for EffectRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EffectRegistry {
     pub fn new() -> Self {
         Self {
@@ -167,11 +173,10 @@ impl EffectRegistry {
                         .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
                     self.presets[idx].shader_source = Some(src);
                 }
-                if let Some(ref src) = self.presets[idx].shader_source {
-                    if !src.name.is_empty() && src.name != name {
+                if let Some(ref src) = self.presets[idx].shader_source
+                    && !src.name.is_empty() && src.name != name {
                         self.presets[idx].name = src.name.clone();
                     }
-                }
                 let effect_name = self.presets[idx].name.clone();
                 // Drop the shared borrow to self.presets[idx].shader_source
                 let shader_source = self.presets[idx]
@@ -324,12 +329,11 @@ impl EffectRegistry {
                     } else if let Err(e) = effect_res {
                         tracing::debug!("Prefetch compilation failed for '{}': {}", name, e);
                         crate::shaders::log_shader_error(&name, &e);
-                        if let Some(ref state_arc) = state {
-                            if let Ok(mut s) = state_arc.lock() {
+                        if let Some(ref state_arc) = state
+                            && let Ok(mut s) = state_arc.lock() {
                                 s.transient.last_hot_reload_error = Some(e.clone());
                                 s.transient.hot_reload_error_frames_remaining = 120;
                             }
-                        }
                     }
                 }
             })
@@ -374,7 +378,7 @@ impl EffectRegistry {
         }
 
         if !self.presets.is_empty() {
-            self.active = self.active % self.presets.len();
+            self.active %= self.presets.len();
         } else {
             self.active = 0;
         }

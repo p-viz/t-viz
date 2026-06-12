@@ -157,7 +157,7 @@ pub fn recreate_bind_groups_milkdrop(
         let samp_binding = (4 + n * 2 + 1) as u32;
         // Bind blur textures at iChannels 5-7 (bindings 14-19)
         // Bind rand atlas at iChannel 8 (bindings 20-21)
-        let tex_view = if n >= 5 && n <= 7 {
+        let tex_view = if (5..=7).contains(&n) {
             let blur_idx = (n - 5) as usize;
             if let Some((_, ref view)) = blur_textures[blur_idx] {
                 view
@@ -231,7 +231,7 @@ pub fn recreate_bind_groups_milkdrop(
     for n in 1..10 {
         let tex_binding = (4 + n * 2) as u32;
         let samp_binding = (4 + n * 2 + 1) as u32;
-        let tex_view = if n >= 5 && n <= 7 {
+        let tex_view = if (5..=7).contains(&n) {
             let blur_idx = (n - 5) as usize;
             if let Some((_, ref view)) = blur_textures[blur_idx] {
                 view

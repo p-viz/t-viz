@@ -324,11 +324,11 @@ pub fn recreate_shadertoy_bind_groups(
                 for n in 0..10 {
                     let view = channel_views.get(&n).copied().unwrap_or(dummy_ref);
                     entries.push(wgpu::BindGroupEntry {
-                        binding: (4 + n * 2) as u32,
+                        binding: (4 + n * 2),
                         resource: wgpu::BindingResource::TextureView(view),
                     });
                     entries.push(wgpu::BindGroupEntry {
-                        binding: (4 + n * 2 + 1) as u32,
+                        binding: (4 + n * 2 + 1),
                         resource: wgpu::BindingResource::Sampler(sampler),
                     });
                 }
@@ -578,11 +578,11 @@ pub fn recreate_isf_bind_groups(
                         .map(|(_, v)| *v)
                         .unwrap_or(dummy_ref);
                     entries.push(wgpu::BindGroupEntry {
-                        binding: (4 + n * 2) as u32,
+                        binding: (4 + n * 2),
                         resource: wgpu::BindingResource::TextureView(view),
                     });
                     entries.push(wgpu::BindGroupEntry {
-                        binding: (4 + n * 2 + 1) as u32,
+                        binding: (4 + n * 2 + 1),
                         resource: wgpu::BindingResource::Sampler(sampler),
                     });
                 }
@@ -642,8 +642,7 @@ pub fn recreate_milkdrop_bind_groups(
         })
         .collect();
     let rand_view = effect
-        .rand_textures()
-        .get(0)
+        .rand_textures().first()
         .and_then(|o| o.as_ref().map(|(_, v)| v));
 
     // Create bind groups in an immutable-borrow scope
@@ -720,7 +719,7 @@ pub fn recreate_milkdrop_bind_groups(
                     2 => noise_mq.unwrap_or(dummy_ref),
                     3 => noise_hq.unwrap_or(dummy_ref),
                     4 => noise_vol.unwrap_or(dummy_ref),
-                    5 | 6 | 7 => {
+                    5..=7 => {
                         let bi = (n - 5) as usize;
                         blur_views[bi].unwrap_or(dummy_ref)
                     }
@@ -754,6 +753,7 @@ pub fn recreate_milkdrop_bind_groups(
 }
 
 /// DynamicEffect dispatches to format-specific implementations.
+#[allow(clippy::large_enum_variant)]
 pub enum DynamicEffect {
     Wgsl(WgslEffect),
     ShaderToy(ShaderToyEffect),

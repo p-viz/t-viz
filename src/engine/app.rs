@@ -516,8 +516,8 @@ impl VisualizerApp {
                 KeyEvent::NextTrack => {
                     if self.state.core.is_loopback {
                         // No-Op
-                    } else if self.state.has_playlist() {
-                        if let Some(next_path) = self.state.next_track() {
+                    } else if self.state.has_playlist()
+                        && let Some(next_path) = self.state.next_track() {
                             tracing::info!("Next track: {}", next_path);
                             self.audio.stop();
                             self.state.playlist.current_file = Some(next_path.clone());
@@ -539,13 +539,12 @@ impl VisualizerApp {
                                 }
                             }
                         }
-                    }
                 }
                 KeyEvent::PreviousTrack => {
                     if self.state.core.is_loopback {
                         // No-Op
-                    } else if self.state.has_playlist() {
-                        if let Some(track_path) = self.state.previous_track() {
+                    } else if self.state.has_playlist()
+                        && let Some(track_path) = self.state.previous_track() {
                             tracing::info!("Previous track: {}", track_path);
                             self.audio.stop();
                             self.state.playlist.current_file = Some(track_path.clone());
@@ -567,7 +566,6 @@ impl VisualizerApp {
                                 }
                             }
                         }
-                    }
                 }
                 KeyEvent::ToggleInfo => {
                     self.state.cycle_info_mode();

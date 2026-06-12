@@ -68,11 +68,10 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
             )
         })?;
 
-        if let Some(json_name) = json_data.info.as_ref().and_then(|i| i.name.as_ref()) {
-            if !json_name.is_empty() {
+        if let Some(json_name) = json_data.info.as_ref().and_then(|i| i.name.as_ref())
+            && !json_name.is_empty() {
                 name = json_name.clone();
             }
-        }
 
         let image_pass = json_data
             .renderpass
@@ -128,8 +127,8 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
             let json_path = path.with_extension("json");
             let mut passes = Vec::new();
             let mut audio_channel = 0;
-            if json_path.exists() {
-                if let Ok(json_content) = fs::read_to_string(&json_path) {
+            if json_path.exists()
+                && let Ok(json_content) = fs::read_to_string(&json_path) {
                     #[derive(serde::Deserialize)]
                     struct ShaderToyJson {
                         renderpass: Vec<super::shadertoy::ShaderToyPass>,
@@ -166,7 +165,6 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
                         }
                     }
                 }
-            }
 
             if passes.is_empty() {
                 let mut inputs = Vec::new();
@@ -224,16 +222,14 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         raw_content.hash(&mut hasher);
         final_source.hash(&mut hasher);
-        if let Some(ref st_meta) = shadertoy_metadata {
-            if let Ok(json_str) = serde_json::to_string(st_meta) {
+        if let Some(ref st_meta) = shadertoy_metadata
+            && let Ok(json_str) = serde_json::to_string(st_meta) {
                 json_str.hash(&mut hasher);
             }
-        }
-        if let Some(ref isf_meta) = isf_metadata {
-            if let Ok(json_str) = serde_json::to_string(isf_meta) {
+        if let Some(ref isf_meta) = isf_metadata
+            && let Ok(json_str) = serde_json::to_string(isf_meta) {
                 json_str.hash(&mut hasher);
             }
-        }
         hasher.finish()
     };
 
@@ -560,13 +556,12 @@ fn discover_recursive_with_check(
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if !name.starts_with('.') {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && !name.starts_with('.') {
                     discover_recursive_with_check(&path, results);
                 }
-            }
-        } else if path.is_file() {
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        } else if path.is_file()
+            && let Some(ext) = path.extension().and_then(|e| e.to_str()) {
                 match ext {
                     "wgsl" | "glsl" | "frag" | "fs" | "milk" | "json" => {
                         if let Ok(content) = fs::read_to_string(&path) {
@@ -589,7 +584,6 @@ fn discover_recursive_with_check(
                     _ => {}
                 }
             }
-        }
     }
 }
 

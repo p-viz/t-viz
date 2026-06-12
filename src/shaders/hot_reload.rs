@@ -23,6 +23,7 @@ pub struct HotReloadHandler {
     config: Arc<Mutex<RenderConfig>>,
     effects: Arc<Mutex<Option<EffectRegistry>>>,
     state: Arc<Mutex<EngineState>>,
+#[allow(clippy::type_complexity)]
     write_error: Arc<dyn Fn(&str, &str) + Send + Sync>,
     watch_file: Option<PathBuf>,
 }
@@ -131,9 +132,9 @@ impl HotReloadHandler {
                     || registry.cache.iter().any(|(n, _)| n == &shader_source.name);
 
                 let mut hash_matches = false;
-                if let Some(idx) = registry.find_by_name(&shader_source.name) {
-                    if let Some(ref existing_src) = registry.presets[idx].shader_source {
-                        if existing_src.hash == shader_source.hash {
+                if let Some(idx) = registry.find_by_name(&shader_source.name)
+                    && let Some(ref existing_src) = registry.presets[idx].shader_source
+                        && existing_src.hash == shader_source.hash {
                             hash_matches = true;
                             shader_source.cached_wgsl = existing_src.cached_wgsl.clone();
                             shader_source.cached_warp_wgsl = existing_src.cached_warp_wgsl.clone();
@@ -142,8 +143,6 @@ impl HotReloadHandler {
                                 existing_src.shadertoy_metadata.clone();
                             shader_source.isf_metadata = existing_src.isf_metadata.clone();
                         }
-                    }
-                }
                 (is_active_or_cached, hash_matches)
             } else {
                 (false, false)
@@ -206,8 +205,8 @@ impl HotReloadHandler {
         }
 
         // Update the registry and cache
-        if let Ok(mut guard) = self.effects.lock() {
-            if let Some(registry) = guard.as_mut() {
+        if let Ok(mut guard) = self.effects.lock()
+            && let Some(registry) = guard.as_mut() {
                 let existing_index = registry.find_by_name(&shader_source.name);
 
                 if let Some(effect) = effect_res {
@@ -278,7 +277,6 @@ impl HotReloadHandler {
                     }
                 }
             }
-        }
     }
 
     /// Signal that the effect registry has changed (add/remove) so the
@@ -337,8 +335,8 @@ impl HotReloadHandler {
         self.clear_error_state();
         self.signal_effects_changed();
 
-        if let Ok(mut guard) = self.effects.lock() {
-            if let Some(registry) = guard.as_mut() {
+        if let Ok(mut guard) = self.effects.lock()
+            && let Some(registry) = guard.as_mut() {
                 match registry.remove_effect(&name) {
                     Ok(idx) => {
                         tracing::info!("Hot-reload removed effect: {} (index {})", name, idx);
@@ -348,7 +346,6 @@ impl HotReloadHandler {
                     }
                 }
             }
-        }
     }
 }
 
@@ -406,23 +403,21 @@ pub fn watch_shader_directory(
                         ) {
                             // Process all paths in the event (not just the first one)
                             for path in &event.paths {
-                                if is_preset_file(path) {
-                                    if path.exists() {
+                                if is_preset_file(path)
+                                    && path.exists() {
                                         pending = Some(path.clone());
                                         last_event = Instant::now();
                                     }
-                                }
                             }
                         }
                     }
                     Ok(Err(_)) => {}
                     Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if let Some(ref path) = pending {
-                            if last_event.elapsed() >= debounce_duration {
+                        if let Some(ref path) = pending
+                            && last_event.elapsed() >= debounce_duration {
                                 handler_clone.handle_file_change(path);
                                 pending = None;
                             }
-                        }
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }

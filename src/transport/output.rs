@@ -31,8 +31,8 @@ pub fn write_grid(
     for y in 0..gh {
         let row_offset = y * gw;
 
-        if let Some(prev) = previous {
-            if prev.height() as usize > y && prev.width() as usize == gw {
+        if let Some(prev) = previous
+            && prev.height() as usize > y && prev.width() as usize == gw {
                 let prev_row = &prev.cells()[row_offset..row_offset + gw];
                 let cur_row = &grid.cells()[row_offset..row_offset + gw];
                 if prev_row
@@ -43,7 +43,6 @@ pub fn write_grid(
                     continue;
                 }
             }
-        }
 
         stdout.queue(MoveTo(0, y as u16))?;
 

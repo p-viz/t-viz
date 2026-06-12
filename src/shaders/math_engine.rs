@@ -56,6 +56,7 @@ pub struct Equations<'a> {
 }
 
 impl MathEngine {
+    #[allow(clippy::type_complexity)]
     fn build_asts(
         eq: &Equations<'_>,
         initial_params: &HashMap<String, f32>,
@@ -296,9 +297,9 @@ impl MathEngine {
             }
         }
 
-        for s_idx in 0..4 {
+        for (s_idx, state) in custom_shape_init_states.iter_mut().enumerate().take(4) {
             let mut shape_ctx = VertexContext {
-                local_vars: &mut custom_shape_init_states[s_idx],
+                local_vars: state,
                 parent: &context,
             };
             let shape_init_ast = parse_equations(&eq.custom_shape_init[s_idx]);
@@ -322,6 +323,7 @@ impl MathEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         per_frame_init_eqs: &[String],
         per_frame_eqs: &[String],
@@ -382,6 +384,7 @@ impl MathEngine {
     /// snapshots are rebuilt. Per-frame audio smoothing (bass_att / mid_att /
     /// treble_att) and the per-shape vertex state are also reset so the new
     /// preset starts from a clean baseline.
+    #[allow(clippy::too_many_arguments)]
     pub fn reinit(
         &mut self,
         per_frame_init_eqs: &[String],
@@ -573,11 +576,10 @@ impl MathEngine {
             other => vec![other],
         };
         for ln in lookup_names {
-            if let Some(val) = self.context.get_value(ln) {
-                if let Ok(f) = val_to_f64(&val) {
+            if let Some(val) = self.context.get_value(ln)
+                && let Ok(f) = val_to_f64(val) {
                     return f;
                 }
-            }
         }
         self.params.get(name).copied().unwrap_or(default as f32) as f64
     }
@@ -597,9 +599,9 @@ impl MathEngine {
     /// `buffer MilkDropUniforms` block in the preamble).
     pub fn get_milkdrop_uniforms(&self) -> [f32; 44] {
         let mut vals = [0.0f32; 44];
-        for i in 0..32 {
+        for (i, val) in vals.iter_mut().take(32).enumerate() {
             let name = format!("q{}", i + 1);
-            vals[i] = get_context_f64(&self.context, &name, 0.0) as f32;
+            *val = get_context_f64(&self.context, &name, 0.0) as f32;
         }
         // Per-pixel system variables (offset 32..40) — read from the same
         // HashMapContext where per_frame / per_vertex equations wrote to

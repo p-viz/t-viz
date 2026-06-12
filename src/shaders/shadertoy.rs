@@ -127,7 +127,7 @@ fn rewrite_inverse_calls(glsl: &str) -> String {
         let _arg = caps[1].trim();
         // Detect matrix type from argument usage — go by context
         // Default to mat4 identity
-        format!("mat4(1.0)")
+        "mat4(1.0)".to_string()
     })
     .to_string()
 }
@@ -150,8 +150,7 @@ fn expand_ichannel_defines(glsl: &str) -> String {
         result = re.replace_all(&result, "").to_string();
         let captures: Vec<(String, String)>;
         {
-            let re2 = Regex::new(r"(?m)^\s*#\s*define\s+(\w+)\s+iChannel(\d)\s*$").unwrap();
-            captures = re2
+            captures = re
                 .captures_iter(&before)
                 .map(|c| (c[1].to_string(), c[2].to_string()))
                 .collect();

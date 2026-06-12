@@ -288,21 +288,13 @@ impl UIState {
 
 /// Transient state shared between threads: hot-reload error display and effect registry dirty flag.
 #[derive(Clone)]
+#[derive(Default)]
 pub struct TransientState {
     pub last_hot_reload_error: Option<String>,
     pub hot_reload_error_frames_remaining: u32,
     pub effects_dirty: bool,
 }
 
-impl Default for TransientState {
-    fn default() -> Self {
-        Self {
-            last_hot_reload_error: None,
-            hot_reload_error_frames_remaining: 0,
-            effects_dirty: false,
-        }
-    }
-}
 
 /// Core application state: state machine, elapsed time, and mode flags.
 #[derive(Clone)]

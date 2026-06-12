@@ -18,6 +18,12 @@ pub struct EqualiserBarsEffect {
     sampler: Option<wgpu::Sampler>,
 }
 
+impl Default for EqualiserBarsEffect {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EqualiserBarsEffect {
     pub fn new() -> Self {
         Self {

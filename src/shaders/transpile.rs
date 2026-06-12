@@ -161,8 +161,8 @@ fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
                 _ => {}
             }
         }
-        if let Some(end) = end_index {
-            if !comma_found {
+        if let Some(end) = end_index
+            && !comma_found {
                 return Some(Diagnostic {
                     feature: "Matrix Construction from Single Vector".to_string(),
                     description: format!(
@@ -172,7 +172,6 @@ fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
                     span: Some((mat.start(), end + 1)),
                 });
             }
-        }
     }
     None
 }
@@ -215,7 +214,7 @@ fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
             }
             let lhs_word = lhs_trimmed
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .last()
+                .next_back()
                 .unwrap_or("");
 
             let rhs_slice = &glsl_source[i + 1..];
@@ -291,10 +290,10 @@ pub fn detect_uniform_block(glsl_source: &str) -> Option<String> {
 }
 
 fn find_uniform_block_end(glsl_source: &str, start: usize) -> Option<usize> {
-    let mut chars = glsl_source[start..].char_indices();
+    let chars = glsl_source[start..].char_indices();
     let mut depth = 0;
 
-    while let Some((i, ch)) = chars.next() {
+    for (i, ch) in chars {
         match ch {
             '{' => depth += 1,
             '}' if depth == 0 => return Some(start + i + 1),
@@ -330,15 +329,14 @@ pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagno
     if let Some(diag) = check_modulo_compatibility(glsl_source) {
         return Err(diag);
     }
-    if is_isf {
-        if let Some(mat) = RE_SWIZZLE_OP.find(glsl_source) {
+    if is_isf
+        && let Some(mat) = RE_SWIZZLE_OP.find(glsl_source) {
             return Err(Diagnostic {
                 feature: "Swizzle Operator Assignment".to_string(),
                 description: "In-place operator assignment to swizzles (e.g., p.xz *= rot) is not supported. Use explicit temporary assignments or scalar arithmetic instead.".to_string(),
                 span: Some((mat.start(), mat.end())),
             });
         }
-    }
     Ok(())
 }
 
@@ -407,9 +405,9 @@ pub fn replace_texture_calls(source: &str) -> String {
                     if let Some(comma_pos) = args_str.find(',') {
                         let first_arg = args_str[..comma_pos].trim();
                         let remaining_args = args_str[comma_pos + 1..].trim();
-                        if first_arg.starts_with("iChannel") && first_arg.len() == 9 {
-                            if let Some(ch_char) = first_arg.chars().nth(8) {
-                                if ch_char.is_ascii_digit() {
+                        if first_arg.starts_with("iChannel") && first_arg.len() == 9
+                            && let Some(ch_char) = first_arg.chars().nth(8)
+                                && ch_char.is_ascii_digit() {
                                     let ch_num = ch_char.to_digit(10).expect("ichannel digit: ch_char is verified is_ascii_digit() before this call");
                                     // Replace with helper function call
                                     match kind {
@@ -435,8 +433,6 @@ pub fn replace_texture_calls(source: &str) -> String {
                                     idx = end_args + 1;
                                     continue;
                                 }
-                            }
-                        }
                     }
                 }
             }
@@ -459,8 +455,8 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
             let mut depth = 0;
             let mut comma_found = false;
             let mut end_index = None;
-            for i in start..chars.len() {
-                match chars[i] {
+            for (i, &ch) in chars.iter().enumerate().skip(start) {
+                match ch {
                     '(' => depth += 1,
                     ')' => {
                         if depth == 0 {
@@ -479,14 +475,13 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
                 }
             }
 
-            if let Some(end) = end_index {
-                if !comma_found {
+            if let Some(end) = end_index
+                && !comma_found {
                     let arg: String = chars[start..end].iter().collect();
                     result.push_str(&format!("mat2(({}).xy, ({}).zw)", arg, arg));
                     idx = end + 1;
                     continue;
                 }
-            }
         }
 
         result.push(chars[idx]);
@@ -616,20 +611,18 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
                         while j < chars.len() && chars[j].is_whitespace() {
                             j += 1;
                         }
-                        if j < chars.len() && chars[j] == '(' {
-                            if let Some(close) = find_matching_paren(&chars, j) {
+                        if j < chars.len() && chars[j] == '('
+                            && let Some(close) = find_matching_paren(&chars, j) {
                                 let call_args_str: String = chars[j + 1..close].iter().collect();
                                 let call_args = split_args_balanced(&call_args_str);
-                                if let Some(arg) = call_args.get(idx) {
-                                    if arg.starts_with("iChannel") {
+                                if let Some(arg) = call_args.get(idx)
+                                    && arg.starts_with("iChannel") {
                                         channel_name = arg.clone();
                                     }
-                                }
                                 call_positions.push((scan, close + 1));
                                 scan = close + 1;
                                 continue;
                             }
-                        }
                     }
                     scan += 1;
                 }
@@ -858,14 +851,13 @@ pub fn ensure_all_paths_return(source: &str) -> String {
         }
 
         if chars[i] == '{' {
-            if brace_level == 0 {
-                if let Some(func_type) = find_function_return_type(&chars[..i]) {
+            if brace_level == 0
+                && let Some(func_type) = find_function_return_type(&chars[..i]) {
                     current_func = Some(FuncInfo {
                         return_type: func_type,
                         body_start_idx: result.len() + 1,
                     });
                 }
-            }
             brace_level += 1;
             result.push('{');
             i += 1;
@@ -874,8 +866,8 @@ pub fn ensure_all_paths_return(source: &str) -> String {
 
         if chars[i] == '}' {
             brace_level -= 1;
-            if brace_level == 0 {
-                if let Some(ref func) = current_func {
+            if brace_level == 0
+                && let Some(ref func) = current_func {
                     if func.return_type != "void" {
                         let default_ret = match func.return_type.as_str() {
                             "float" | "double" => "return 0.0;",
@@ -901,14 +893,13 @@ pub fn ensure_all_paths_return(source: &str) -> String {
 
                         let body = &result[func.body_start_idx..];
                         if !body_ends_with_return(body) {
-                            result.push_str("\n");
+                            result.push('\n');
                             result.push_str(default_ret);
-                            result.push_str("\n");
+                            result.push('\n');
                         }
                     }
                     current_func = None;
                 }
-            }
             result.push('}');
             i += 1;
             continue;
@@ -1035,8 +1026,8 @@ pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
                     && stmt.contains('=')
                     && !stmt.contains("const ");
 
-                if is_decl {
-                    if let Some(eq_idx) = stmt.find('=') {
+                if is_decl
+                    && let Some(eq_idx) = stmt.find('=') {
                         let left = stmt[..eq_idx].trim();
                         let right = stmt[eq_idx + 1..stmt.len() - 1].trim();
 
@@ -1052,16 +1043,14 @@ pub fn extract_and_move_global_initializers(source: &str) -> (String, String) {
                             continue;
                         }
                     }
-                }
 
                 clean_source.push_str(&current_statement);
                 current_statement.clear();
-            } else if chars[i] == '\n' {
-                if current_statement.trim().starts_with('#') {
+            } else if chars[i] == '\n'
+                && current_statement.trim().starts_with('#') {
                     clean_source.push_str(&current_statement);
                     current_statement.clear();
                 }
-            }
         } else {
             clean_source.push(chars[i]);
         }

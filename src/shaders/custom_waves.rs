@@ -17,6 +17,7 @@ fn upsert(map: &mut HashMap<String, Value>, key: &str, val: Value) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn evaluate_waves(
     context: &HashMapContext,
     features: &AudioFeatures,
@@ -63,11 +64,10 @@ pub fn evaluate_waves(
 
         // Clear standard read-only inputs so they don't shadow updates from parent context
         wave_frame_vars.retain(|k, _| {
-            if k.len() > 1 && k.as_bytes()[0] == b'q' {
-                if let Ok(n) = k[1..].parse::<u32>() {
-                    return n < 1 || n > 32;
+            if k.len() > 1 && k.as_bytes()[0] == b'q'
+                && let Ok(n) = k[1..].parse::<u32>() {
+                    return !(1..=32).contains(&n);
                 }
-            }
             !matches!(
                 k.as_str(),
                 "time"

@@ -62,25 +62,23 @@ pub fn pixels_to_grid(
             let px_start = (gx * render_width / gw) as usize;
             let px_end = ((gx + 1) * render_width / gw) as usize;
 
-            let mut r_active_sum: u64 = 0;
-            let mut g_active_sum: u64 = 0;
-            let mut b_active_sum: u64 = 0;
-            let mut active_count: u64 = 0;
+            let mut r_active_sum: u32 = 0;
+            let mut g_active_sum: u32 = 0;
+            let mut b_active_sum: u32 = 0;
+            let mut active_count: u32 = 0;
 
             for py in py_start..py_end {
                 for px in px_start..px_end {
                     let idx = (py * render_width as usize + px) * 4;
-                    if idx + 2 < pixels.len() {
-                        let r = pixels[idx] as u64;
-                        let g = pixels[idx + 1] as u64;
-                        let b = pixels[idx + 2] as u64;
-                        let max_val = r.max(g).max(b);
-                        if max_val > 20 {
-                            r_active_sum += r;
-                            g_active_sum += g;
-                            b_active_sum += b;
-                            active_count += 1;
-                        }
+                    let r = pixels[idx] as u32;
+                    let g = pixels[idx + 1] as u32;
+                    let b = pixels[idx + 2] as u32;
+                    let max_val = r.max(g).max(b);
+                    if max_val > 20 {
+                        r_active_sum += r;
+                        g_active_sum += g;
+                        b_active_sum += b;
+                        active_count += 1;
                     }
                 }
             }

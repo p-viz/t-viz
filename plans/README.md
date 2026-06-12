@@ -14,7 +14,7 @@ your row in the "Status" column when done.
 | 003  | Fix the AGENTS.md CLI flags table to match `src/config/cli.rs` | P1 | S | — | DONE |
 | 004  | Remove stale references in AGENTS.md (`build.rs`, `settings.rs`, 1084-line `main.rs`) | P1 | S | — | DONE |
 | 005  | Replace the `AudioFeatures` builder chain with a single constructor and mutable setters | P1 | S | — | DONE |
-| 006  | Tighten `pixels_to_grid` inner loop and drop dead bounds check | P1 | S | — | TODO |
+| 006  | Tighten `pixels_to_grid` inner loop and drop dead bounds check | P1 | S | — | DONE |
 | 007  | Log and surface failures of `write_error_entry` (shader-errors.log writes) | P1 | S | — | TODO |
 | 008  | Demote per-beat `tracing::info!` to `debug!` | P1 | XS | — | TODO |
 | 009  | Initialize `EngineState::total_presets` to `0`, not `3` | P1 | S | — | TODO |

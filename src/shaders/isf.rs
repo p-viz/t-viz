@@ -705,80 +705,77 @@ void main() {}"#;
                     continue;
                 }
 
-                if has_gpu {
-                    if let (Some(dev), Some(q)) = (device.as_ref(), queue.as_ref()) {
-                        let render_config = crate::renderer::RenderConfig {
-                            width: 800,
-                            height: 600,
-                            grid_width: 80,
-                            grid_height: 24,
-                            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                            transition_speed: crate::renderer::TransitionSpeed::Standard,
-                            grid_refresh_rate: 60,
-                        };
-                        let mut shader_source =
-                            match crate::shaders::loader::read_shader_source(&path) {
-                                Ok(s) => s,
-                                Err(e) => {
-                                    errors.push((
-                                        path.display().to_string(),
-                                        format!("shader_source: {}", e),
-                                    ));
-                                    continue;
-                                }
+                if let (true, Some(dev), Some(q)) = (has_gpu, device.as_ref(), queue.as_ref()) {
+                    let render_config = crate::renderer::RenderConfig {
+                        width: 800,
+                        height: 600,
+                        grid_width: 80,
+                        grid_height: 24,
+                        texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                        transition_speed: crate::renderer::TransitionSpeed::Standard,
+                        grid_refresh_rate: 60,
+                    };
+                    let mut shader_source = match crate::shaders::loader::read_shader_source(&path)
+                    {
+                        Ok(s) => s,
+                        Err(e) => {
+                            errors.push((
+                                path.display().to_string(),
+                                format!("shader_source: {}", e),
+                            ));
+                            continue;
+                        }
+                    };
+                    match crate::shaders::loader::load_shader_as_effect(
+                        &mut shader_source,
+                        dev,
+                        &render_config,
+                    ) {
+                        Ok(mut effect) => {
+                            let features = crate::fft::features::AudioFeatures {
+                                bins: [0.5; 512],
+                                waveform: [0.5; 512],
+                                ..Default::default()
                             };
-                        match crate::shaders::loader::load_shader_as_effect(
-                            &mut shader_source,
-                            dev,
-                            &render_config,
-                        ) {
-                            Ok(mut effect) => {
-                                let mut features = crate::fft::features::AudioFeatures::default();
-                                features.bins = [0.5; 512];
-                                features.waveform = [0.5; 512];
 
-                                effect.update(q, &features, 1.0, 0.016, (800, 600));
+                            effect.update(q, &features, 1.0, 0.016, (800, 600));
 
-                                let render_target = crate::renderer::texture::create_render_texture(
+                            let render_target = crate::renderer::texture::create_render_texture(
+                                dev,
+                                &render_config,
+                            );
+                            let intermediate_target =
+                                crate::renderer::texture::create_render_texture(
                                     dev,
                                     &render_config,
                                 );
-                                let intermediate_target =
-                                    crate::renderer::texture::create_render_texture(
-                                        dev,
-                                        &render_config,
-                                    );
-                                let mut encoder =
-                                    dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                                        label: None,
-                                    });
+                            let mut encoder =
+                                dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: None,
+                                });
 
-                                let audio_texture =
-                                    crate::renderer::texture::create_audio_texture(dev);
-                                let feedback_target =
-                                    crate::renderer::texture::create_render_texture(
-                                        dev,
-                                        &render_config,
-                                    );
-                                effect.bind_textures(
-                                    dev,
-                                    &audio_texture.view,
-                                    &audio_texture.view,
-                                    &audio_texture.view,
-                                    &feedback_target.view,
-                                    &intermediate_target.view,
-                                );
-                                effect.render(
-                                    &mut encoder,
-                                    &render_target.view,
-                                    Some(&intermediate_target.view),
-                                    Some(&feedback_target.view),
-                                );
-                            }
-                            Err(e) => {
-                                errors
-                                    .push((path.display().to_string(), format!("compile: {}", e)));
-                            }
+                            let audio_texture = crate::renderer::texture::create_audio_texture(dev);
+                            let feedback_target = crate::renderer::texture::create_render_texture(
+                                dev,
+                                &render_config,
+                            );
+                            effect.bind_textures(
+                                dev,
+                                &audio_texture.view,
+                                &audio_texture.view,
+                                &audio_texture.view,
+                                &feedback_target.view,
+                                &intermediate_target.view,
+                            );
+                            effect.render(
+                                &mut encoder,
+                                &render_target.view,
+                                Some(&intermediate_target.view),
+                                Some(&feedback_target.view),
+                            );
+                        }
+                        Err(e) => {
+                            errors.push((path.display().to_string(), format!("compile: {}", e)));
                         }
                     }
                 }

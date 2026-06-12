@@ -1747,9 +1747,11 @@ void main() {
                     }
                 };
 
-                let mut features = crate::fft::features::AudioFeatures::default();
-                features.bins = [0.5; 512];
-                features.waveform = [0.5; 512];
+                let features = crate::fft::features::AudioFeatures {
+                    bins: [0.5; 512],
+                    waveform: [0.5; 512],
+                    ..Default::default()
+                };
 
                 effect.update(q, &features, 1.0, 0.016, (800, 600));
 
@@ -1912,25 +1914,24 @@ void main() {
     }
 
     fn md_audio_features() -> AudioFeatures {
-        let mut f = AudioFeatures::default();
-        f.bass = 0.5;
-        f.mid = 0.4;
-        f.treble = 0.3;
-        f.bass_att = 0.5;
-        f.mid_att = 0.4;
-        f.treble_att = 0.3;
-        f.bass_rel = 0.5;
-        f.mid_rel = 0.4;
-        f.treble_rel = 0.3;
-        for i in 0..512 {
-            f.bins[i] = 0.5;
-            f.waveform[i] = 0.5;
-            f.waveform_l[i] = 0.5;
-            f.waveform_r[i] = 0.5;
-            f.milkdrop_bins_l[i] = 0.5;
-            f.milkdrop_bins_r[i] = 0.5;
+        AudioFeatures {
+            bass: 0.5,
+            mid: 0.4,
+            treble: 0.3,
+            bass_att: 0.5,
+            mid_att: 0.4,
+            treble_att: 0.3,
+            bass_rel: 0.5,
+            mid_rel: 0.4,
+            treble_rel: 0.3,
+            bins: [0.5; 512],
+            waveform: [0.5; 512],
+            waveform_l: [0.5; 512],
+            waveform_r: [0.5; 512],
+            milkdrop_bins_l: [0.5; 512],
+            milkdrop_bins_r: [0.5; 512],
+            ..Default::default()
         }
-        f
     }
 
     #[test]

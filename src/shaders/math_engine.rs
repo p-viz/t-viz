@@ -856,10 +856,12 @@ mod tests {
             initial,
         );
 
-        let mut features = crate::fft::features::AudioFeatures::default();
-        features.waveform = [0.8f32; 512];
-        features.waveform_l = [0.8f32; 512];
-        features.waveform_r = [0.8f32; 512];
+        let features = crate::fft::features::AudioFeatures {
+            waveform: [0.8f32; 512],
+            waveform_l: [0.8f32; 512],
+            waveform_r: [0.8f32; 512],
+            ..Default::default()
+        };
 
         let mut vertices = Vec::new();
         let mut draw_calls = Vec::new();
@@ -1101,10 +1103,12 @@ mod tests {
             initial,
         );
 
-        let mut features = crate::fft::features::AudioFeatures::default();
-        features.waveform = [0.0f32; 512];
-        features.waveform_l = [0.0f32; 512];
-        features.waveform_r = [0.0f32; 512];
+        let features = crate::fft::features::AudioFeatures {
+            waveform: [0.0f32; 512],
+            waveform_l: [0.0f32; 512],
+            waveform_r: [0.0f32; 512],
+            ..Default::default()
+        };
 
         // Frame 1
         engine.run_per_frame(&features, 1.0, 0.016, (800, 600));
@@ -1168,13 +1172,15 @@ mod tests {
                 &preset.custom_shape_per_frame_eqs,
                 params,
             );
-            let mut features = crate::fft::features::AudioFeatures::default();
-            features.bass_rel = 1.2;
-            features.mid_rel = 1.1;
-            features.treble_rel = 1.3;
-            features.bass_att = 1.2;
-            features.mid_att = 1.1;
-            features.treble_att = 1.3;
+            let features = crate::fft::features::AudioFeatures {
+                bass_rel: 1.2,
+                mid_rel: 1.1,
+                treble_rel: 1.3,
+                bass_att: 1.2,
+                mid_att: 1.1,
+                treble_att: 1.3,
+                ..Default::default()
+            };
 
             for frame in 0..10 {
                 engine.run_per_frame(&features, frame as f32 * 0.016, 0.016, (800, 600));
@@ -1256,13 +1262,15 @@ mod tests {
             &empty_vecs(),
             HashMap::new(),
         );
-        let mut features = crate::fft::features::AudioFeatures::default();
-        features.bass = 0.5;
-        features.mid = 0.5;
-        features.treble = 0.5;
-        features.bass_att = 0.5;
-        features.mid_att = 0.5;
-        features.treble_att = 0.5;
+        let features = crate::fft::features::AudioFeatures {
+            bass: 0.5,
+            mid: 0.5,
+            treble: 0.5,
+            bass_att: 0.5,
+            mid_att: 0.5,
+            treble_att: 0.5,
+            ..Default::default()
+        };
         for _ in 0..5 {
             engine.run_per_frame(&features, 0.0, 0.016, (800, 600));
         }
@@ -1413,8 +1421,10 @@ mod tests {
         );
 
         // Frame 1: time = 1.0, bass = 1.5
-        let mut features = crate::fft::features::AudioFeatures::default();
-        features.bass_rel = 1.5;
+        let mut features = crate::fft::features::AudioFeatures {
+            bass_rel: 1.5,
+            ..Default::default()
+        };
 
         engine.run_per_frame(&features, 1.0, 0.016, (800, 600));
 

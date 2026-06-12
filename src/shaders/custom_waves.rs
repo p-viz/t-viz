@@ -325,11 +325,12 @@ mod tests {
     use std::collections::HashMap;
 
     fn features_with_waveform(value: f32) -> AudioFeatures {
-        let mut features = AudioFeatures::default();
-        features.waveform = [value; 512];
-        features.waveform_l = [value; 512];
-        features.waveform_r = [value; 512];
-        features
+        AudioFeatures {
+            waveform: [value; 512],
+            waveform_l: [value; 512],
+            waveform_r: [value; 512],
+            ..Default::default()
+        }
     }
 
     fn make_engine_with_smoothing(smoothing: f32) -> MathEngine {

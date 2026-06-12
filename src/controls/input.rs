@@ -63,7 +63,7 @@ impl KeyboardInput {
 
     /// Map a key code to a KeyEvent variant.
     /// When adding mappings with the SHIFT for example,
-    /// (KeyCode::Char('s'), KeyModifiers::SHIFT) does not get picked up by the app as PresetShuffle, however, (KeyCode::Char('S'), KeyModifiers::SHIFT) does 
+    /// (KeyCode::Char('s'), KeyModifiers::SHIFT) does not get picked up by the app as PresetShuffle, however, (KeyCode::Char('S'), KeyModifiers::SHIFT) does
     /// (KeyCode::Char('s'), KeyModifiers::NONE) => Some(KeyEvent::ToggleShuffle) continues to work as expceted and applies shuffle to audio
     /// Keyboard mapping now follows the same pattern for both Audio and Presets just using the uppercase output with SHIFT modifier for presets
     /// s for audio shuffle is (KeyCode::Char('s'), KeyModifiers::NONE) ad S for preset shuffle is (KeyCode::Char('S'), KeyModifiers::SHIFT)
@@ -118,11 +118,16 @@ impl KeyboardInput {
     pub fn setup() -> Result<(), String> {
         use crossterm::cursor::Hide;
         use crossterm::execute;
-        use crossterm::terminal::{enable_raw_mode, DisableLineWrap, EnterAlternateScreen};
+        use crossterm::terminal::{DisableLineWrap, EnterAlternateScreen, enable_raw_mode};
 
         enable_raw_mode().map_err(|e| e.to_string())?;
-        execute!(std::io::stdout(), EnterAlternateScreen, Hide, DisableLineWrap)
-            .map_err(|e| e.to_string())?;
+        execute!(
+            std::io::stdout(),
+            EnterAlternateScreen,
+            Hide,
+            DisableLineWrap
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -133,7 +138,7 @@ impl KeyboardInput {
     pub fn cleanup() {
         use crossterm::cursor::Show;
         use crossterm::execute;
-        use crossterm::terminal::{disable_raw_mode, EnableLineWrap, LeaveAlternateScreen};
+        use crossterm::terminal::{EnableLineWrap, LeaveAlternateScreen, disable_raw_mode};
 
         let _ = execute!(
             std::io::stdout(),
@@ -151,4 +156,49 @@ impl Default for KeyboardInput {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
+    #[test]
+    fn test_key_event_types_exist() {
+        assert!(matches!(KeyEvent::Quit, KeyEvent::Quit));
+        assert!(matches!(KeyEvent::PlayPause, KeyEvent::PlayPause));
+        assert!(matches!(KeyEvent::Stop, KeyEvent::Stop));
+        assert!(matches!(KeyEvent::SeekForward, KeyEvent::SeekForward));
+        assert!(matches!(KeyEvent::SeekBackward, KeyEvent::SeekBackward));
+        assert!(matches!(KeyEvent::NextTrack, KeyEvent::NextTrack));
+        assert!(matches!(KeyEvent::PreviousTrack, KeyEvent::PreviousTrack));
+        assert!(matches!(KeyEvent::ToggleInfo, KeyEvent::ToggleInfo));
+        assert!(matches!(KeyEvent::ToggleShuffle, KeyEvent::ToggleShuffle));
+        assert!(matches!(KeyEvent::ToggleRepeat, KeyEvent::ToggleRepeat));
+        assert!(matches!(KeyEvent::PresetLock, KeyEvent::PresetLock));
+        assert!(matches!(KeyEvent::PresetShuffle, KeyEvent::PresetShuffle));
+        assert!(matches!(KeyEvent::PresetPrev, KeyEvent::PresetPrev));
+        assert!(matches!(KeyEvent::PresetNext, KeyEvent::PresetNext));
+    }
+
+    #[test]
+    fn test_map_key_play_pause() {
+        let input = KeyboardInput::new();
+        assert_eq!(
+            input.map_key(KeyCode::Char('p'), KeyModifiers::NONE),
+            Some(KeyEvent::PlayPause)
+        );
+    }
+
+    #[test]
+    fn test_map_key_quit() {
+        let input = KeyboardInput::new();
+        assert_eq!(
+            input.map_key(KeyCode::Char('q'), KeyModifiers::NONE),
+            Some(KeyEvent::Quit)
+        );
+    }
+
+    #[test]
+    fn test_map_key_unmapped() {
+        let input = KeyboardInput::new();
+        assert_eq!(input.map_key(KeyCode::Char('z'), KeyModifiers::NONE), None);
+    }
+}

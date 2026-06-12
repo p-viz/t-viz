@@ -13,6 +13,10 @@ pub struct ShaderUniforms {
     pub time: f32,
     pub delta_time: f32,
     pub resolution: [f32; 2],
+    pub bass_att: f32,
+    pub mid_att: f32,
+    pub treble_att: f32,
+    pub total_energy_att: f32,
     pub i_audio_level_l: f32,
     pub i_audio_level_r: f32,
     pub i_audio: f32,
@@ -20,7 +24,7 @@ pub struct ShaderUniforms {
     pub i_date_month: f32,
     pub i_date_day: f32,
     pub i_date_seconds: f32,
-    // std140: vec4[10] requires 16-byte alignment → offset 80
+    // std140: vec4[10] requires 16-byte alignment → offset 96
     pub _ichan_pad: [u8; 12],
     pub i_channel_resolution: [[f32; 4]; 10],
     pub i_mouse: [f32; 4],
@@ -55,12 +59,20 @@ impl ShaderUniforms {
             self.treble = features.treble_rel;
             self.total_energy = features.total_energy_rel;
             self.i_audio = features.total_energy_rel;
+            self.bass_att = features.bass_att;
+            self.mid_att = features.mid_att;
+            self.treble_att = features.treble_att;
+            self.total_energy_att = features.total_energy_att;
         } else {
             self.bass = features.bass;
             self.mid = features.mid;
             self.treble = features.treble;
             self.total_energy = features.total_energy;
             self.i_audio = features.total_energy;
+            self.bass_att = features.bass;
+            self.mid_att = features.mid;
+            self.treble_att = features.treble;
+            self.total_energy_att = features.total_energy;
         }
         self.spectral_flux = features.spectral_flux;
         self.beat = if features.beat { 1 } else { 0 };
@@ -93,3 +105,28 @@ impl ShaderUniforms {
 }
 
 const _: () = assert!(std::mem::size_of::<ShaderUniforms>() % 16 == 0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytemuck::{Pod, Zeroable};
+
+    #[test]
+    fn test_shader_uniforms_default() {
+        let u = ShaderUniforms::default();
+        assert_eq!(u.resolution, [0.0; 2]);
+        assert_eq!(u.time, 0.0);
+        assert_eq!(u.bass, 0.0);
+    }
+
+    #[test]
+    fn test_shader_uniforms_bytemuck_traits() {
+        fn assert_pod_zeroable<T: Pod + Zeroable>() {}
+        assert_pod_zeroable::<ShaderUniforms>();
+    }
+
+    #[test]
+    fn test_shader_uniforms_std140_alignment() {
+        assert_eq!(std::mem::size_of::<ShaderUniforms>() % 16, 0);
+    }
+}

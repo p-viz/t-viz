@@ -24,14 +24,18 @@ pub fn render_info_bar(
     track_meta: Option<&TrackMeta>,
     shuffle: bool,
     repeat: RepeatMode,
-    _preset_repeat: PresetRepeatMode,
-    _preset_shuffle: bool,
-    _preset_name: &str,
+    preset_repeat: PresetRepeatMode,
+    preset_shuffle: bool,
+    preset_name: &str,
     scroll_frame: u64,
-    preset_section: &str,
+    _preset_section: &str,
     skipped_count: u32,
     skipped_message_frames: u32,
     hot_reload_error: Option<&str>,
+    preset_skipped_reason: Option<&str>,
+    is_loopback: bool,
+    is_demo: bool,
+    demo_message_frames: u32,
 ) {
     let gh = grid.height();
     let gw = grid.width() as usize;
@@ -39,35 +43,41 @@ pub fn render_info_bar(
         return;
     }
 
-    // Hidden: leave both rows untouched — visualizer content shows through
     if info_mode == InfoBarMode::Hidden {
         return;
     }
 
-    // Determine rows: info at bottom, extended above it
     let info_row = if gh == 1 { 0 } else { gh - 1 };
     let extended_row = if gh >= 2 { Some(gh - 2) } else { None };
 
-    // Minimum text width guard
     let min_text_width = 12usize;
     if gw < min_text_width {
         let short_name: String = filename.chars().take(gw.saturating_sub(1)).collect();
         for (x, ch) in short_name.chars().enumerate() {
-            grid.set_cell(x as u32, info_row, CharCell {
-                character: ch,
-                fg: Color::White,
-                bg: Color::Black,
-            });
+            grid.set_cell(
+                x as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
         }
         return;
     }
 
-    // Build the info line (same for Minimal and Full)
+    // Section layout: preset in left 30%, ` │ ` separator, audio in right remaining
+    let preset_section_width = gw * 30 / 100;
+    let separator_col = preset_section_width;
+    let audio_start_col = separator_col + 2;
+
     let elapsed_str = format_duration(elapsed);
-    let total_str = total.map(format_duration).unwrap_or_else(|| "--:--".to_string());
+    let total_str = total
+        .map(format_duration)
+        .unwrap_or_else(|| "--:--".to_string());
 
     let play_indicator = format!("[{}]", play_state);
-    // Audio indicators (track-level shuffle and repeat)
     let audio_indicators = {
         let mut s = String::new();
         if shuffle {
@@ -81,20 +91,197 @@ pub fn render_info_bar(
         s
     };
 
-    // Preset section width: 35% of info bar starting from x=100
-    let preset_section_width = gw.saturating_sub(100) / 100 * 35;
-
-    // Determine preset section text: hot-reload error takes highest priority,
-    // then skipped message, then preset section
-    let preset_section_text = if let Some(err) = hot_reload_error {
-        format!("[HOT-RELOAD ERROR] {}", err)
-    } else if skipped_count > 0 && skipped_message_frames > 0 {
-        format!("{} incompatible presets, please see shader-errors.log", skipped_count)
-    } else {
-        preset_section.to_string()
+    // Build preset suffix (shuffle/repeat indicators)
+    let preset_suffix = {
+        let mut s = String::with_capacity(4);
+        if preset_shuffle {
+            s.push_str(" S");
+        }
+        match preset_repeat {
+            PresetRepeatMode::Off => s.push_str(" R"),
+            PresetRepeatMode::Sequential => {}
+            PresetRepeatMode::Shuffle => {}
+        }
+        s
     };
 
-    let info_line = if let Some(total) = total {
+    // Check for special messages that replace normal preset section
+    let is_special_message = hot_reload_error.is_some()
+        || preset_skipped_reason.is_some()
+        || (skipped_count > 0 && skipped_message_frames > 0);
+
+    clear_grid_row(grid, info_row);
+
+    // --- Preset Section: "Preset: " left, suffix right, scrolling middle ---
+    if is_special_message {
+        let msg = if let Some(err) = hot_reload_error {
+            format!("[HOT-RELOAD ERROR] {}", err)
+        } else if let Some(reason) = preset_skipped_reason {
+            format!("preset skipped: {}", reason)
+        } else {
+            format!(
+                "{} incompatible presets, please see shader-errors.log",
+                skipped_count
+            )
+        };
+        for (x, ch) in msg.chars().enumerate() {
+            if x >= preset_section_width {
+                break;
+            }
+            grid.set_cell(
+                x as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
+        }
+    } else if !preset_name.is_empty() || !preset_suffix.is_empty() {
+        let preset_prefix = "Preset: ";
+        let prefix_end = preset_prefix.len();
+
+        // Suffix right-aligned: ends at separator_col - 2 (leaving 1 blank before separator)
+        let suffix_len = preset_suffix.len();
+        let suffix_start = separator_col.saturating_sub(1 + suffix_len);
+
+        // Middle fills space between prefix and suffix
+        let middle_max = suffix_start.saturating_sub(prefix_end).max(1);
+        let scrolled = scroll_text(preset_name, middle_max, scroll_frame);
+
+        // Write prefix (left)
+        for (i, ch) in preset_prefix.chars().enumerate() {
+            grid.set_cell(
+                i as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
+        }
+        // Write middle (scrolling)
+        for (i, ch) in scrolled.chars().enumerate() {
+            let x = prefix_end + i;
+            if x >= suffix_start {
+                break;
+            }
+            grid.set_cell(
+                x as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
+        }
+        // Write suffix (right)
+        for (i, ch) in preset_suffix.chars().enumerate() {
+            let x = suffix_start + i;
+            if x >= separator_col {
+                break;
+            }
+            grid.set_cell(
+                x as u32,
+                info_row,
+                CharCell {
+                    character: ch,
+                    fg: Color::White,
+                    bg: Color::Black,
+                },
+            );
+        }
+    }
+
+    // Draw preset/audio separator with 1 blank space padding on each side
+    if separator_col < gw {
+        grid.set_cell(
+            separator_col as u32,
+            info_row,
+            CharCell {
+                character: '│',
+                fg: Color::Grey,
+                bg: Color::Black,
+            },
+        );
+    }
+    // Blank space before separator
+    if separator_col > 0 {
+        grid.set_cell(
+            (separator_col - 1) as u32,
+            info_row,
+            CharCell {
+                character: ' ',
+                fg: Color::Grey,
+                bg: Color::Black,
+            },
+        );
+    }
+    // Blank space after separator
+    let space_after = separator_col + 1;
+    if space_after < gw {
+        grid.set_cell(
+            space_after as u32,
+            info_row,
+            CharCell {
+                character: ' ',
+                fg: Color::Grey,
+                bg: Color::Black,
+            },
+        );
+    }
+
+    let audio_prefix = "Audio: ";
+    let mut audio_suffix;
+
+    let demo_message = if is_demo && demo_message_frames > 0 {
+        Some("Loopback capture active — no system audio detected, running in demo mode")
+    } else {
+        None
+    };
+
+    macro_rules! audio_scroll_middle {
+        () => {{
+            let fields: Vec<&str> = if let Some(tm) = track_meta {
+                let mut f = Vec::new();
+                if !tm.title.is_empty() {
+                    f.push(tm.title.as_str());
+                }
+                if !tm.album.is_empty() {
+                    f.push(tm.album.as_str());
+                }
+                if !tm.artist.is_empty() {
+                    f.push(tm.artist.as_str());
+                }
+                f
+            } else {
+                Vec::new()
+            };
+
+            let fallback = std::path::Path::new(filename)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("No metadata");
+
+            let text = if fields.is_empty() {
+                fallback
+            } else {
+                let field_index = ((scroll_frame / 180u64) % fields.len() as u64) as usize;
+                &fields[field_index]
+            };
+            let prefix_end = audio_start_col + audio_prefix.len();
+            let suffix_start = gw.saturating_sub(audio_suffix.chars().count());
+            let middle_max = suffix_start.saturating_sub(prefix_end).max(1);
+            scroll_text(text, middle_max, scroll_frame)
+        }};
+    }
+
+    if is_loopback {
+        audio_suffix = format!(" {}  PASSTHROUGH", play_indicator);
+    } else if let Some(total) = total {
         let progress = if total.as_secs_f64() > 0.0 {
             (elapsed.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0)
         } else {
@@ -105,130 +292,150 @@ pub fn render_info_bar(
         for i in 0..BAR_WIDTH {
             bar.push(if i < filled { '█' } else { '░' });
         }
-        let audio_section_width = gw.saturating_sub(preset_section_width);
-        let max_name = audio_section_width.saturating_sub(
-            play_indicator.len() + audio_indicators.len()
-                + elapsed_str.len() + total_str.len() + bar.len() + 6
+        audio_suffix = format!(
+            " {}{}  {} / {}  {}",
+            play_indicator, audio_indicators, elapsed_str, total_str, bar
         );
-        let display_name = {
-            // Metadata cycling: collect non-empty fields and cycle through them.
-            // Only title, album, or artist that are non-empty are included.
-            // If none are available, falls back to filename stem (D-03).
-            let fields: Vec<&str> = if let Some(tm) = track_meta {
-                let mut f = Vec::new();
-                if !tm.title.is_empty() { f.push(tm.title.as_str()); }
-                if !tm.album.is_empty() { f.push(tm.album.as_str()); }
-                if !tm.artist.is_empty() { f.push(tm.artist.as_str()); }
-                f
-            } else {
-                Vec::new()
-            };
-
-            let fallback = std::path::Path::new(filename)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("No metadata");
-
-            let text = if fields.is_empty() {
-                fallback
-            } else {
-                let field_index = ((scroll_frame / 180u64) % fields.len() as u64) as usize;
-                &fields[field_index]
-            };
-            scroll_text(text, max_name, scroll_frame)
-        };
-
-        let audio_line = format!(
-            " {} {}{}  {} / {}  {}",
-            display_name, play_indicator, audio_indicators, elapsed_str, total_str, bar
-        );
-
-        if preset_section_text.is_empty() {
-            audio_line
-        } else {
-            let padding_len = preset_section_width.saturating_sub(preset_section_text.len());
-            let padding = " ".repeat(padding_len);
-            format!("{}{}{}", audio_line, padding, preset_section_text)
-        }
     } else {
-        let audio_section_width = gw.saturating_sub(preset_section_width);
-        let max_name = audio_section_width.saturating_sub(
-            play_indicator.len() + audio_indicators.len()
-                + elapsed_str.len() + 12
+        audio_suffix = format!(
+            " {}{}  {} / --:--",
+            play_indicator, audio_indicators, elapsed_str
         );
-        let display_name = {
-            // Metadata cycling: collect non-empty fields and cycle through them.
-            // Only title, album, or artist that are non-empty are included.
-            // If none are available, falls back to filename stem (D-03).
-            let fields: Vec<&str> = if let Some(tm) = track_meta {
-                let mut f = Vec::new();
-                if !tm.title.is_empty() { f.push(tm.title.as_str()); }
-                if !tm.album.is_empty() { f.push(tm.album.as_str()); }
-                if !tm.artist.is_empty() { f.push(tm.artist.as_str()); }
-                f
-            } else {
-                Vec::new()
-            };
-
-            let fallback = std::path::Path::new(filename)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("No metadata");
-
-            let text = if fields.is_empty() {
-                fallback
-            } else {
-                let field_index = ((scroll_frame / 180u64) % fields.len() as u64) as usize;
-                &fields[field_index]
-            };
-            scroll_text(text, max_name, scroll_frame)
-        };
-
-        let audio_line = format!(
-            " {} {}{}  {} / --:--",
-            display_name, play_indicator, audio_indicators, elapsed_str
-        );
-
-        if preset_section_text.is_empty() {
-            audio_line
-        } else {
-            let padding_len = preset_section_width.saturating_sub(preset_section_text.len());
-            let padding = " ".repeat(padding_len);
-            format!("{}{}{}", audio_line, padding, preset_section_text)
-        }
-    };
-
-    // Write info row (always 1 row)
-    clear_grid_row(grid, info_row);
-    for (x, ch) in info_line.chars().enumerate() {
-        if x >= gw { break; }
-        grid.set_cell(x as u32, info_row, CharCell {
-            character: ch,
-            fg: Color::White,
-            bg: Color::Black,
-        });
     }
 
-    // Extended metadata row (Full mode only — untouched in Minimal)
+    if is_demo && !is_loopback && demo_message_frames <= 0 {
+        audio_suffix = format!(" {}  TIME-BASED", play_indicator);
+    }
+
+    let prefix_end = audio_start_col + audio_prefix.len();
+    let suffix_len = audio_suffix.chars().count();
+    let suffix_start_col = gw.saturating_sub(suffix_len);
+    let mut middle_text = audio_scroll_middle!();
+
+    if let Some(msg) = demo_message {
+        middle_text = msg.to_string();
+    }
+
+    // Write audio prefix (left)
+    for (i, ch) in audio_prefix.chars().enumerate() {
+        grid.set_cell(
+            (audio_start_col + i) as u32,
+            info_row,
+            CharCell {
+                character: ch,
+                fg: Color::White,
+                bg: Color::Black,
+            },
+        );
+    }
+    // Write audio middle (scrolling)
+    for (i, ch) in middle_text.chars().enumerate() {
+        let x = prefix_end + i;
+        if x >= suffix_start_col {
+            break;
+        }
+        grid.set_cell(
+            x as u32,
+            info_row,
+            CharCell {
+                character: ch,
+                fg: Color::White,
+                bg: Color::Black,
+            },
+        );
+    }
+    // Write audio suffix (right)
+    for (i, ch) in audio_suffix.chars().enumerate() {
+        let x = suffix_start_col + i;
+        if x >= gw {
+            break;
+        }
+        grid.set_cell(
+            x as u32,
+            info_row,
+            CharCell {
+                character: ch,
+                fg: Color::White,
+                bg: Color::Black,
+            },
+        );
+    }
+
+    // Extended metadata row (Full mode only — right-aligned in audio section)
     if info_mode == InfoBarMode::Full {
         if let Some(er) = extended_row {
             clear_grid_row(grid, er);
         }
-        if let Some(fmt) = format_info {
-            let codec = guess_codec(filename);
+        if is_loopback {
+            let meta = " Loopback  |  PASSTHROUGH";
+            let meta_len = meta.chars().count();
+            let meta_x = gw.saturating_sub(meta_len);
+            if let Some(er) = extended_row {
+                for (i, ch) in meta.chars().enumerate() {
+                    let x = meta_x + i;
+                    if x >= gw {
+                        break;
+                    }
+                    grid.set_cell(
+                        x as u32,
+                        er,
+                        CharCell {
+                            character: ch,
+                            fg: Color::White,
+                            bg: Color::Black,
+                        },
+                    );
+                }
+            }
+        } else if is_demo {
+            let meta = " Demo Mode  |  TIME-BASED";
+            let meta_len = meta.chars().count();
+            let meta_x = gw.saturating_sub(meta_len);
+            if let Some(er) = extended_row {
+                for (i, ch) in meta.chars().enumerate() {
+                    let x = meta_x + i;
+                    if x >= gw {
+                        break;
+                    }
+                    grid.set_cell(
+                        x as u32,
+                        er,
+                        CharCell {
+                            character: ch,
+                            fg: Color::White,
+                            bg: Color::Black,
+                        },
+                    );
+                }
+            }
+        } else if let Some(fmt) = format_info {
+            let codec = if fmt.codec_name == "Audio" {
+                guess_codec(filename)
+            } else {
+                &fmt.codec_name
+            };
             let channels_str = format_channels(fmt.channels);
             let meta = format!(
                 " {}  |  {} Hz  |  {} ",
                 codec, fmt.sample_rate, channels_str
             );
             if let Some(er) = extended_row {
-                for (x, ch) in meta.chars().enumerate() {
-                    if x >= gw { break; }
-                    grid.set_cell(x as u32, er, CharCell {
-                        character: ch,
-                        fg: Color::White,
-                        bg: Color::Black,
-                    });
+                let meta_len = meta.chars().count();
+                let meta_x = gw.saturating_sub(meta_len);
+                for (i, ch) in meta.chars().enumerate() {
+                    let x = meta_x + i;
+                    if x >= gw {
+                        break;
+                    }
+                    grid.set_cell(
+                        x as u32,
+                        er,
+                        CharCell {
+                            character: ch,
+                            fg: Color::White,
+                            bg: Color::Black,
+                        },
+                    );
                 }
             }
         }
@@ -238,11 +445,15 @@ pub fn render_info_bar(
 fn clear_grid_row(grid: &mut CharGrid, row: u32) {
     let gw = grid.width() as usize;
     for x in 0..gw {
-        grid.set_cell(x as u32, row, CharCell {
-            character: ' ',
-            fg: Color::White,
-            bg: Color::Black,
-        });
+        grid.set_cell(
+            x as u32,
+            row,
+            CharCell {
+                character: ' ',
+                fg: Color::White,
+                bg: Color::Black,
+            },
+        );
     }
 }
 
@@ -262,7 +473,7 @@ fn scroll_text(text: &str, max_len: usize, scroll_frame: u64) -> String {
         return text.to_string();
     }
 
-    // Marquee scroll: pause at each end, scroll 1 char per 3 frames
+    // Marquee scroll: scroll through full text, then snap back to start and pause before repeating
     let pause_frames = 120u64;
     let scroll_speed = 3u64;
     let scroll_distance = (chars.len() - max_len) as u64;
@@ -275,7 +486,7 @@ fn scroll_text(text: &str, max_len: usize, scroll_frame: u64) -> String {
     } else if phase < pause_frames + scroll_frames {
         (phase - pause_frames) / scroll_speed
     } else {
-        scroll_distance
+        0
     };
 
     let start = offset as usize;
@@ -353,9 +564,9 @@ mod tests {
         let r123 = scroll_text(text, max_len, 123);
         assert_eq!(r123, "eryLongTex");
 
-        // Frame 287 (last frame = cycle - 1) — second pause, offset = scroll_distance = 16
+        // Frame 287 (last frame of cycle - 1) — second pause phase, snaps back to start
         let r287 = scroll_text(text, max_len, 287);
-        assert_eq!(r287, "ExceedsMax");
+        assert_eq!(r287, "VeryLongTe");
 
         // Frame 288 = cycle → wraps to frame 0
         let r288 = scroll_text(text, max_len, 288);

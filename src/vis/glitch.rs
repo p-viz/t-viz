@@ -1,11 +1,12 @@
+use super::VisualEffect;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline::create_fullscreen_pipeline;
-use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, PassLoadOp, FullscreenQuadDraw};
-use super::VisualEffect;
-use bytemuck::cast_slice;
+use crate::renderer::{
+    FullscreenQuadDraw, PassLoadOp, RenderConfig, RenderGraph, RenderGraphNode, ShaderUniforms,
+};
 use bytemuck::Zeroable;
+use bytemuck::cast_slice;
 use wgpu::util::DeviceExt;
-use std::collections::HashMap;
 
 pub struct GlitchCutEffect {
     name: String,
@@ -33,20 +34,19 @@ impl VisualEffect for GlitchCutEffect {
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
         let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/glitch.wgsl"));
 
-        let bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Glitch Bind Group Layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Glitch Bind Group Layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
 
         self.uniform_buffer = Some(
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -61,16 +61,16 @@ impl VisualEffect for GlitchCutEffect {
             layout: &bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()").as_entire_binding(),
+                resource: self
+                    .uniform_buffer
+                    .as_ref()
+                    .expect("uniform_buffer: set in init()")
+                    .as_entire_binding(),
             }],
         });
 
-        let pipeline = create_fullscreen_pipeline(
-            device,
-            &shader,
-            config.texture_format,
-            &bind_group_layout,
-        );
+        let pipeline =
+            create_fullscreen_pipeline(device, &shader, config.texture_format, &bind_group_layout);
 
         let mut graph = RenderGraph::new();
         graph.add_node(RenderGraphNode {
@@ -97,7 +97,9 @@ impl VisualEffect for GlitchCutEffect {
     ) {
         self.uniforms.update(features, time, dt, resolution);
         queue.write_buffer(
-            self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+            self.uniform_buffer
+                .as_ref()
+                .expect("uniform_buffer: set in init()"),
             0,
             cast_slice(&[self.uniforms]),
         );
@@ -110,8 +112,13 @@ impl VisualEffect for GlitchCutEffect {
         _intermediate_view: Option<&wgpu::TextureView>,
         _feedback_view: Option<&wgpu::TextureView>,
     ) {
-        let external_textures = HashMap::new();
-        self.render_graph.execute(encoder, target_view, &external_textures, &AudioFeatures::default());
+        let external_textures: [(String, &wgpu::TextureView); 0] = [];
+        self.render_graph.execute(
+            encoder,
+            target_view,
+            &external_textures,
+            &AudioFeatures::default(),
+        );
     }
 
     fn render_graph(&self) -> Option<&RenderGraph> {

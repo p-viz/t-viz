@@ -1,10 +1,10 @@
 [package]
 name = "t-viz"
-version = "0.0.8"
+version = "0.0.85"
 edition = "2024"
 
 [dependencies]
-symphonia = { version = "0.5", features = ["mp3", "flac", "ogg", "wav"] }
+symphonia = { version = "0.6", features = ["mp3", "flac", "ogg", "wav", "isomp4", "aac"] }
 cpal = "0.16"
 rustfft = "6"
 realfft = "3"
@@ -17,11 +17,10 @@ rubato = "2"
 audioadapter-buffers = "3"
 
 # GPU rendering
-wgpu = "22"
-naga = { version = "22", features = ["glsl-in", "wgsl-out"] }
+wgpu = { version = "29", default-features = false, features = ["vulkan", "wgsl", "naga-ir"] }
+naga = { version = "29", features = ["glsl-in", "wgsl-out"] }
 notify = "8"
 bytemuck = { version = "1.19", features = ["derive"] }
-bytemuck_derive = "1.8"
 pollster = "0.4"
 rand = "0.8"
 regex = "1"
@@ -29,3 +28,9 @@ half = "2"
 serde_json = "1"
 serde = { version = "1.0.228", features = ["derive"] }
 evalexpr = "8.0"
+
+[lints.clippy]
+approx_constant = "allow"
+field_reassign_with_default = "allow"
+absurd_extreme_comparisons = "allow"
+

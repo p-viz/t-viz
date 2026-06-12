@@ -1,11 +1,12 @@
+use super::VisualEffect;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline::create_fullscreen_pipeline;
-use crate::renderer::{RenderConfig, ShaderUniforms, RenderGraph, RenderGraphNode, PassLoadOp, FullscreenQuadDraw};
-use super::VisualEffect;
-use bytemuck::cast_slice;
+use crate::renderer::{
+    FullscreenQuadDraw, PassLoadOp, RenderConfig, RenderGraph, RenderGraphNode, ShaderUniforms,
+};
 use bytemuck::Zeroable;
+use bytemuck::cast_slice;
 use wgpu::util::DeviceExt;
-use std::collections::HashMap;
 
 pub struct SpectrogramEffect {
     name: String,
@@ -129,11 +130,10 @@ impl VisualEffect for SpectrogramEffect {
                 count: None,
             });
         }
-        let bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Spectrogram Bind Group Layout"),
-                entries: &layout_entries,
-            });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Spectrogram Bind Group Layout"),
+            entries: &layout_entries,
+        });
 
         self.uniform_buffer = Some(
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -146,8 +146,13 @@ impl VisualEffect for SpectrogramEffect {
         // Create dummy texture for iChannel slots
         let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Dummy iChannel Texture"),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -159,12 +164,18 @@ impl VisualEffect for SpectrogramEffect {
         let mut bind_entries = vec![
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()").as_entire_binding(),
+                resource: self
+                    .uniform_buffer
+                    .as_ref()
+                    .expect("uniform_buffer: set in init()")
+                    .as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(
-                    self.texture_view.as_ref().expect("texture_view: set in init()"),
+                    self.texture_view
+                        .as_ref()
+                        .expect("texture_view: set in init()"),
                 ),
             },
             wgpu::BindGroupEntry {
@@ -181,7 +192,9 @@ impl VisualEffect for SpectrogramEffect {
             });
             bind_entries.push(wgpu::BindGroupEntry {
                 binding: 4 + n * 2 + 1,
-                resource: wgpu::BindingResource::Sampler(self.sampler.as_ref().expect("sampler: set in init()")),
+                resource: wgpu::BindingResource::Sampler(
+                    self.sampler.as_ref().expect("sampler: set in init()"),
+                ),
             });
         }
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -190,12 +203,8 @@ impl VisualEffect for SpectrogramEffect {
             entries: &bind_entries,
         });
 
-        let pipeline = create_fullscreen_pipeline(
-            device,
-            &shader,
-            config.texture_format,
-            &bind_group_layout,
-        );
+        let pipeline =
+            create_fullscreen_pipeline(device, &shader, config.texture_format, &bind_group_layout);
 
         let mut graph = RenderGraph::new();
         graph.add_node(RenderGraphNode {
@@ -224,7 +233,9 @@ impl VisualEffect for SpectrogramEffect {
         // Set write_offset in uniform padding slot before writing uniform buffer
         self.uniforms._pad[0] = self.write_offset as f32;
         queue.write_buffer(
-            self.uniform_buffer.as_ref().expect("uniform_buffer: set in init()"),
+            self.uniform_buffer
+                .as_ref()
+                .expect("uniform_buffer: set in init()"),
             0,
             cast_slice(&[self.uniforms]),
         );
@@ -250,7 +261,7 @@ impl VisualEffect for SpectrogramEffect {
         }
 
         queue.write_texture(
-            wgpu::ImageCopyTexture {
+            wgpu::TexelCopyTextureInfo {
                 texture: self.texture.as_ref().expect("texture: set in init()"),
                 mip_level: 0,
                 origin: wgpu::Origin3d {
@@ -261,7 +272,7 @@ impl VisualEffect for SpectrogramEffect {
                 aspect: wgpu::TextureAspect::All,
             },
             &packed,
-            wgpu::ImageDataLayout {
+            wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(256),
                 rows_per_image: Some(1),
@@ -283,8 +294,13 @@ impl VisualEffect for SpectrogramEffect {
         _intermediate_view: Option<&wgpu::TextureView>,
         _feedback_view: Option<&wgpu::TextureView>,
     ) {
-        let external_textures = HashMap::new();
-        self.render_graph.execute(encoder, target_view, &external_textures, &AudioFeatures::default());
+        let external_textures: [(String, &wgpu::TextureView); 0] = [];
+        self.render_graph.execute(
+            encoder,
+            target_view,
+            &external_textures,
+            &AudioFeatures::default(),
+        );
     }
 
     fn render_graph(&self) -> Option<&RenderGraph> {

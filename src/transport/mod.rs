@@ -5,7 +5,7 @@ pub mod grid;
 pub mod info_bar;
 pub mod output;
 
-pub use capabilities::{capabilities_string, Capabilities, TerminalKind};
+pub use capabilities::{Capabilities, TerminalKind, capabilities_string};
 pub use convert::pixels_to_grid;
 pub use glyphs::GlyphRenderer;
 pub use grid::CharCell;
@@ -76,5 +76,44 @@ impl Transport {
         let _ = output::write_grid(&self.grid, Some(&self.previous_grid), &mut self.stdout);
 
         std::mem::swap(&mut self.grid, &mut self.previous_grid);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::style::Color;
+
+    #[test]
+    fn test_char_grid_creation() {
+        let grid = CharGrid::new(80, 24);
+        assert_eq!(grid.width(), 80);
+        assert_eq!(grid.height(), 24);
+    }
+
+    #[test]
+    fn test_char_grid_write_and_read() {
+        let mut grid = CharGrid::new(10, 10);
+        grid.set_cell(
+            5,
+            5,
+            CharCell {
+                character: 'X',
+                fg: Color::Red,
+                bg: Color::Black,
+            },
+        );
+        let cell = grid.get_mut(5, 5).unwrap();
+        assert_eq!(cell.character, 'X');
+        assert_eq!(cell.fg, Color::Red);
+    }
+
+    #[test]
+    fn test_char_grid_default_cells() {
+        let mut grid = CharGrid::new(10, 10);
+        let cell = grid.get_mut(5, 5).unwrap();
+        assert_eq!(cell.character, ' ');
+        assert_eq!(cell.fg, Color::White);
+        assert_eq!(cell.bg, Color::Black);
     }
 }

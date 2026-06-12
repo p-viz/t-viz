@@ -50,10 +50,13 @@ impl EqBinCenters {
         spectrum: &[Complex<f32>],
         sample_rate: f32,
         prev_bins: &mut [f32; NUM_EQ_BINS],
-        smooth_factor: f32,
+        smooth_attack: f32,
+        smooth_decay: f32,
         rolling_max: &mut f32,
         max_decay: f32,
         gain: f32,
+        use_db: bool,
+        clamp_val: f32,
     ) -> [f32; NUM_EQ_BINS] {
         let nyquist = sample_rate / 2.0;
         let num_raw = spectrum.len();
@@ -81,11 +84,20 @@ impl EqBinCenters {
                         weight_sum += gaussian;
                     }
                 }
-                if weight_sum > 0.0 { sum / weight_sum } else { 0.0 }
+                if weight_sum > 0.0 {
+                    sum / weight_sum
+                } else {
+                    0.0
+                }
             };
 
-            // Exponential smoothing
-            let smoothed = prev_bins[i] * (1.0 - smooth_factor) + raw_value * smooth_factor;
+            // Exponential smoothing with attack and decay
+            let factor = if raw_value > prev_bins[i] {
+                smooth_attack
+            } else {
+                smooth_decay
+            };
+            let smoothed = prev_bins[i] * (1.0 - factor) + raw_value * factor;
             prev_bins[i] = smoothed;
             bins[i] = smoothed;
         }
@@ -95,15 +107,250 @@ impl EqBinCenters {
         if frame_max > *rolling_max {
             *rolling_max = frame_max;
         } else {
-            *rolling_max *= max_decay;
+            *rolling_max = (*rolling_max * max_decay).max(1e-3); // Floor rolling max to prevent noise floor amplification
         }
 
-        // Normalize to [0, 1] and apply gain
-        let inv_max = if *rolling_max > 1e-8 { 1.0 / *rolling_max } else { 1.0 };
+        // Normalize, apply decibel scaling if requested, and apply gain
+        let inv_max = if *rolling_max > 1e-8 {
+            1.0 / *rolling_max
+        } else {
+            1.0
+        };
         for b in bins.iter_mut() {
-            *b = (*b * inv_max * gain).min(1.0);
+            let norm_val = *b * inv_max;
+
+            let val = if use_db {
+                // Convert to dB scale (compress dynamic range)
+                let db = 20.0 * (norm_val + 1e-8).log10();
+                let min_db = -60.0;
+                ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
+            } else {
+                norm_val
+            };
+
+            *b = (val * gain).min(clamp_val);
         }
 
         bins
+    }
+}
+
+/// Pre-computed linearly-spaced bin center frequencies.
+pub struct LinearBinCenters {
+    pub centers: [f32; NUM_EQ_BINS],
+}
+
+impl LinearBinCenters {
+    /// Compute 512 linearly-spaced center frequencies from 0 Hz to max_freq.
+    pub fn new(_sample_rate: f32, max_freq: f32) -> Self {
+        let mut centers = [0.0f32; NUM_EQ_BINS];
+        for i in 0..NUM_EQ_BINS {
+            let t = i as f32 / (NUM_EQ_BINS - 1) as f32;
+            centers[i] = t * max_freq;
+        }
+        Self { centers }
+    }
+
+    /// Map raw FFT complex spectrum to 512 linear bins.
+    pub fn process(
+        &self,
+        spectrum: &[Complex<f32>],
+        sample_rate: f32,
+        prev_bins: &mut [f32; NUM_EQ_BINS],
+        smooth_attack: f32,
+        smooth_decay: f32,
+        rolling_max: &mut f32,
+        max_decay: f32,
+        gain: f32,
+        use_db: bool,
+        clamp_val: f32,
+        use_equalization: bool,
+        normalize: bool,
+    ) -> [f32; NUM_EQ_BINS] {
+        let nyquist = sample_rate / 2.0;
+        let num_raw = spectrum.len();
+        let mut bins = [0.0f32; NUM_EQ_BINS];
+        let half_width = 3;
+
+        for (i, &center_freq) in self.centers.iter().enumerate() {
+            let raw_value = if center_freq >= nyquist || num_raw == 0 {
+                0.0
+            } else {
+                let center_bin = center_freq * FFT_SIZE as f32 / sample_rate;
+
+                // Gaussian-weighted average of ±half_width raw bins
+                let mut sum = 0.0f32;
+                let mut weight_sum = 0.0f32;
+                for offset in -half_width..=half_width {
+                    let raw_idx = (center_bin + offset as f32).round() as i32;
+                    if raw_idx >= 0 && (raw_idx as usize) < num_raw {
+                        let gaussian = (-((offset as f32).powi(2)) / 4.0).exp();
+                        let c = &spectrum[raw_idx as usize];
+                        let mag = (c.re * c.re + c.im * c.im).sqrt();
+                        sum += mag * gaussian;
+                        weight_sum += gaussian;
+                    }
+                }
+                let mut val = if weight_sum > 0.0 {
+                    sum / weight_sum
+                } else {
+                    0.0
+                };
+                if use_equalization {
+                    let num_bins_f = NUM_EQ_BINS as f32;
+                    let numer = (NUM_EQ_BINS - i).max(1) as f32;
+                    let eq = -0.02 * (numer / num_bins_f).ln();
+                    val *= eq;
+                }
+                val
+            };
+
+            // Exponential smoothing with attack and decay
+            let factor = if raw_value > prev_bins[i] {
+                smooth_attack
+            } else {
+                smooth_decay
+            };
+            let smoothed = prev_bins[i] * (1.0 - factor) + raw_value * factor;
+            prev_bins[i] = smoothed;
+            bins[i] = smoothed;
+        }
+
+        if normalize {
+            // Update global rolling maximum (fast attack, slow decay)
+            let frame_max = bins.iter().copied().fold(0.0f32, f32::max);
+            if frame_max > *rolling_max {
+                *rolling_max = frame_max;
+            } else {
+                *rolling_max = (*rolling_max * max_decay).max(1e-3); // Floor rolling max to prevent noise floor amplification
+            }
+
+            // Normalize to [0, 1] and apply gain
+            let inv_max = if *rolling_max > 1e-8 {
+                1.0 / *rolling_max
+            } else {
+                1.0
+            };
+            for b in bins.iter_mut() {
+                let norm_val = *b * inv_max;
+
+                let val = if use_db {
+                    // Convert to dB scale (compress dynamic range)
+                    // -60 dB to 0 dB mapped to 0..1
+                    let db = 20.0 * (norm_val + 1e-8).log10();
+                    let min_db = -60.0;
+                    ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
+                } else {
+                    norm_val
+                };
+
+                *b = (val * gain).min(clamp_val);
+            }
+        } else {
+            // No rolling-max normalisation
+            for b in bins.iter_mut() {
+                let val = if use_db {
+                    let db = 20.0 * (*b + 1e-8).log10();
+                    let min_db = -60.0;
+                    ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
+                } else {
+                    *b
+                };
+                *b = (val * gain).min(clamp_val);
+            }
+        }
+
+        bins
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustfft::num_complex::Complex;
+
+    #[test]
+    fn test_eq_bin_centers_are_logarithmic() {
+        let centers = EqBinCenters::new();
+        // First bin should be near 20Hz
+        assert!(
+            centers.centers[0] >= 15.0 && centers.centers[0] <= 25.0,
+            "first bin {:?} not near 20Hz",
+            centers.centers[0]
+        );
+        // Last bin should be near 16kHz
+        assert!(
+            centers.centers[511] >= 15000.0 && centers.centers[511] <= 20000.0,
+            "last bin {:?} not near 16kHz",
+            centers.centers[511]
+        );
+        // Bins should be monotonically increasing
+        for w in centers.centers.windows(2) {
+            assert!(
+                w[0] < w[1],
+                "bins not monotonically increasing: {} >= {}",
+                w[0],
+                w[1]
+            );
+        }
+    }
+
+    #[test]
+    fn test_eq_bin_centers_count() {
+        let centers = EqBinCenters::new();
+        assert_eq!(centers.centers.len(), NUM_EQ_BINS);
+    }
+
+    #[test]
+    fn test_linear_bin_centers_spacing() {
+        let sample_rate = 44100.0;
+        let max_freq = sample_rate / 4.0;
+        let bin_centers = LinearBinCenters::new(sample_rate, max_freq);
+
+        assert!((bin_centers.centers[0] - 0.0).abs() < 1e-4);
+        assert!((bin_centers.centers[NUM_EQ_BINS - 1] - max_freq).abs() < 1e-4);
+
+        for i in 0..NUM_EQ_BINS {
+            let expected = (i as f32 / (NUM_EQ_BINS - 1) as f32) * max_freq;
+            assert!((bin_centers.centers[i] - expected).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn test_linear_bin_centers_process() {
+        let sample_rate = 44100.0;
+        let max_freq = sample_rate / 4.0;
+        let bin_centers = LinearBinCenters::new(sample_rate, max_freq);
+
+        let mut spectrum = vec![Complex::new(0.0f32, 0.0f32); FFT_SIZE / 2 + 1];
+        let target_idx = FFT_SIZE / 8; //lands in the middle of the new range (0..sample_rate/4)
+        spectrum[target_idx] = Complex::new(10.0f32, 0.0f32);
+
+        let mut prev_bins = [0.0f32; NUM_EQ_BINS];
+        let mut rolling_max = 0.0f32;
+
+        let processed = bin_centers.process(
+            &spectrum,
+            sample_rate,
+            &mut prev_bins,
+            1.0,
+            1.0,
+            &mut rolling_max,
+            0.99,
+            1.0,
+            true,
+            1.0,
+            false, // use_equalization
+            true,  // normalize
+        );
+
+        let max_idx = processed
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .unwrap()
+            .0;
+        assert!((max_idx as i32 - (NUM_EQ_BINS / 2) as i32).abs() <= 5);
+        assert!(processed[max_idx] > 0.5);
     }
 }

@@ -1,5 +1,5 @@
 pub mod cli;
-pub mod settings;
+pub mod defaults;
 
 pub use cli::Cli;
-pub use settings::Settings;
+pub use defaults::{MILKDROP_DEFAULTS, get_milkdrop_default};

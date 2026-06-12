@@ -2,6 +2,7 @@ struct AudioUniforms {
     bass: f32, mid: f32, treble: f32, total_energy: f32,
     spectral_flux: f32, beat: u32, time: f32, delta_time: f32,
     resolution: vec2<f32>,
+    bass_att: f32, mid_att: f32, treble_att: f32, total_energy_att: f32,
 };
 
 @group(0) @binding(0) var<uniform> audio: AudioUniforms;

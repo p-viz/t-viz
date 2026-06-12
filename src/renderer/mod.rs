@@ -1,14 +1,17 @@
-pub mod uniform;
-pub mod texture;
-pub mod pipeline;
 pub mod gpu;
+pub mod pipeline;
 pub mod render_graph;
+pub mod texture;
+pub mod uniform;
 
 pub use gpu::GpuRenderer;
-pub use uniform::ShaderUniforms;
-pub use texture::RenderTexture;
+pub use render_graph::{
+    CompositeGridDraw, FullscreenQuadDraw, NodeInput, PassLoadOp, RenderGraph, RenderGraphDraw,
+    RenderGraphNode,
+};
 pub use texture::AudioTexture;
-pub use render_graph::{RenderGraph, RenderGraphNode, NodeInput, PassLoadOp, RenderGraphDraw, FullscreenQuadDraw};
+pub use texture::RenderTexture;
+pub use uniform::ShaderUniforms;
 
 #[derive(Clone)]
 pub struct RenderConfig {
@@ -42,6 +45,7 @@ pub enum GpuError {
     NoAdapter,
     DeviceRequestFailed(wgpu::RequestDeviceError),
     NotReady,
+    BufferTooSmall,
     Other(String),
 }
 
@@ -51,6 +55,7 @@ impl std::fmt::Debug for GpuError {
             GpuError::NoAdapter => write!(f, "No compatible GPU adapter found"),
             GpuError::DeviceRequestFailed(e) => write!(f, "Device request failed: {}", e),
             GpuError::NotReady => write!(f, "GPU readback buffer not ready"),
+            GpuError::BufferTooSmall => write!(f, "Destination buffer is too small"),
             GpuError::Other(msg) => write!(f, "GPU error: {}", msg),
         }
     }

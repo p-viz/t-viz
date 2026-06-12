@@ -4,7 +4,8 @@ GPU-accelerated audio visualization in your terminal. Play local audio files and
 
 ## Features
 
-- **Audio Playback** — Load and play MP3, FLAC, WAV, OGG files with seek support
+- **Audio Playback** — Load and play MP3, FLAC, WAV, OGG, AAC, MP4, M4A files with seek support
+- **Loopback Capture** — When no audio file is specified, captures and visualizes system-wide audio output (Spotify, YouTube, games, etc.)
 - **Real-Time FFT** — Perceptual frequency bands (bass/mid/treble) with beat detection
 - **GPU Effects** — 3 built-in WGSL shader effects via wgpu 22: Equaliser Bars, Spectrogram, Glitch
 - **Terminal Rendering** — Character grid output with Unicode glyphs and color quantization
@@ -29,24 +30,25 @@ GPU-accelerated audio visualization in your terminal. Play local audio files and
 ## Usage
 
 ```
-cargo run --release -- <audio-file>
-cargo run --release -- <audio-file> --preset my-shader.glsl
-cargo run --release -- <audio-file> --preset ./shaders
-cargo run --release -- <audio-file> --preset my-preset.milk
+cargo run --release              # Loopback capture (system audio)
+cargo run --release --media ~/music/track.mp3
+cargo run --release --media ~/music/track.mp3 --preset my-shader.glsl
+cargo run --release --media ~/music/track.mp3 --preset ./shaders
 ```
 
 ## CLI Reference
 
 | Arg | Type | Default | Description |
 |-----|------|---------|-------------|
-| `PATH` | Positional | optional | Audio file, folder, or `.m3u` playlist |
+| `--media` | Path | optional | Audio file, folder, or `.m3u` playlist |
 | `--gain` | f32 | 1.0 | FFT bin gain multiplier |
-| `--transition-speed` | string | standard | slow/standard/fast crossfade |
-| `--refresh-rate` | u32 | 60 | Terminal output FPS (10-60) |
-| `--preset` | string | presets/ | Preset directory or file |
-| `--no-builtins` | bool | false | Skip built-in presets |
-| `--preset-interval` | u64 | 60 | Preset auto-advance seconds |
-| `--dev-mode` | bool | false | Hot-reload + error shaders |
+| `--transition-speed` | string | standard | Crossfade speed: slow, standard, fast |
+| `--refresh-rate` | u32 | 60 | Terminal output FPS (10–60) |
+| `--preset` | string | presets/ | Preset directory, single file, or shader file |
+| `--no-builtins` | bool | false | Skip built-in presets (Equaliser Bars, Spectrogram) |
+| `--preset-interval` | u64 | 60 | Preset auto-advance interval in seconds (0 = disabled) |
+| `--dev-mode` | bool | false | Enable hot-reload file watching and error shader display |
+| `--scale` | u32 | 4 | Resolution scale multiplier (1–8) |
 
 ## Requirements
 

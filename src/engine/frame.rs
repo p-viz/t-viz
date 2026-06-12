@@ -1,0 +1,695 @@
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::engine::app::VisualizerApp;
+use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
+use crate::fft::bands;
+use crate::fft::eq_bins::{FFT_SIZE, LinearBinCenters};
+use crate::fft::features::AudioFeatures;
+use crate::renderer::{GpuError, GpuRenderer};
+use crate::transport::convert;
+use crate::transport::output;
+use crate::transport::render_info_bar;
+use crate::vis::EffectRegistry;
+
+/// Context for a single frame of processing.
+pub struct FrameContext<'a> {
+    pub app: &'a mut VisualizerApp,
+    pub delta: Duration,
+}
+
+/// Execute one frame of the main loop: advance state, process audio, render, and output.
+/// Returns `false` if the application should quit.
+pub fn process_frame(ctx: FrameContext) -> bool {
+    let dt = ctx.delta.as_secs_f32();
+    let app: &mut VisualizerApp = ctx.app;
+
+    if app.state.core.app_state == AppState::Playing {
+        app.state.advance_time(ctx.delta);
+    }
+
+    if app.state.preset.skipped_message_frames_remaining > 0 {
+        app.state.preset.skipped_message_frames_remaining = app
+            .state
+            .preset
+            .skipped_message_frames_remaining
+            .saturating_sub(1);
+    }
+
+    if app.state.ui.demo_message_frames_remaining > 0 {
+        app.state.ui.demo_message_frames_remaining =
+            app.state.ui.demo_message_frames_remaining.saturating_sub(1);
+    }
+
+    let hot_reload_error = app.decrement_hot_reload_timer();
+
+    app.sync_effects_state();
+
+    if !app.handle_inputs() {
+        return false;
+    }
+
+    if app.state.is_visualizing() {
+        if let Some(features) = app.process_audio_frame(dt) {
+            let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                app.render_frame(&features, dt);
+                app.downsample_and_output(&features, hot_reload_error);
+            }));
+            if let Err(panic_err) = frame_result {
+                tracing::error!("Frame processing panicked: {:?}", panic_err);
+            }
+        }
+    }
+
+    true
+}
+
+impl VisualizerApp {
+    pub fn trigger_prefetch_for_current(
+        gpu_renderer: &GpuRenderer,
+        state: &EngineState,
+        shared_state: &Arc<Mutex<EngineState>>,
+    ) {
+        if state.preset.total_presets <= 1 {
+            return;
+        }
+        let next_index =
+            if state.preset.preset_shuffle && !state.preset.preset_shuffle_order.is_empty() {
+                let order = &state.preset.preset_shuffle_order;
+                let current_pos = order
+                    .iter()
+                    .position(|&idx| idx == state.preset.current_preset)
+                    .unwrap_or(0);
+                order[(current_pos + 1) % order.len()]
+            } else {
+                (state.preset.current_preset + 1) % state.preset.total_presets
+            };
+
+        let prev_index =
+            if state.preset.preset_shuffle && !state.preset.preset_shuffle_order.is_empty() {
+                let order = &state.preset.preset_shuffle_order;
+                let current_pos = order
+                    .iter()
+                    .position(|&idx| idx == state.preset.current_preset)
+                    .unwrap_or(0);
+                order[(current_pos as i32 - 1 + order.len() as i32) as usize % order.len()]
+            } else {
+                if state.preset.current_preset > 0 {
+                    state.preset.current_preset - 1
+                } else {
+                    state.preset.total_presets.saturating_sub(1)
+                }
+            };
+
+        let effects_clone = gpu_renderer.get_effects_clone();
+        let device_clone = Arc::clone(&gpu_renderer.device);
+        let config_clone = gpu_renderer.config.clone();
+
+        EffectRegistry::trigger_prefetch(
+            Arc::clone(&effects_clone),
+            next_index,
+            Arc::clone(&device_clone),
+            config_clone.clone(),
+            Some(Arc::clone(shared_state)),
+        );
+        EffectRegistry::trigger_prefetch(
+            effects_clone,
+            prev_index,
+            device_clone,
+            config_clone,
+            Some(Arc::clone(shared_state)),
+        );
+    }
+
+    fn sync_effects_state(&mut self) {
+        if let Ok(mut s) = self.shared_state.lock() {
+            if s.transient.effects_dirty {
+                s.transient.effects_dirty = false;
+                self.state.preset.total_presets = self.gpu_renderer.effect_count();
+                if self.state.preset.current_preset >= self.state.preset.total_presets {
+                    self.state.preset.current_preset = 0;
+                }
+                self.gpu_renderer
+                    .activate_effect(self.state.preset.current_preset);
+
+                if self.state.preset.preset_shuffle {
+                    self.state.preset.preset_shuffle_order =
+                        (0..self.state.preset.total_presets).collect();
+                    use rand::seq::SliceRandom;
+                    self.state
+                        .preset
+                        .preset_shuffle_order
+                        .shuffle(&mut rand::thread_rng());
+                }
+
+                let _ = self.gpu_renderer.clear_crossfade();
+                Self::trigger_prefetch_for_current(
+                    &self.gpu_renderer,
+                    &self.state,
+                    &self.shared_state,
+                );
+            }
+        }
+    }
+
+    pub fn decrement_hot_reload_timer(&mut self) -> Option<String> {
+        if self.cli.dev_mode {
+            if let Ok(mut s) = self.shared_state.lock() {
+                if s.transient.hot_reload_error_frames_remaining > 0 {
+                    s.transient.hot_reload_error_frames_remaining = s
+                        .transient
+                        .hot_reload_error_frames_remaining
+                        .saturating_sub(1);
+                    s.transient.last_hot_reload_error.clone()
+                } else {
+                    s.transient.last_hot_reload_error.take()
+                }
+            } else {
+                None
+            }
+        } else {
+            if let Ok(mut s) = self.shared_state.lock() {
+                if s.transient.hot_reload_error_frames_remaining > 0 {
+                    s.transient.hot_reload_error_frames_remaining = s
+                        .transient
+                        .hot_reload_error_frames_remaining
+                        .saturating_sub(1);
+                    if s.transient.hot_reload_error_frames_remaining == 0 {
+                        s.transient.last_hot_reload_error.take();
+                    }
+                    None
+                } else {
+                    s.transient.last_hot_reload_error.take();
+                    None
+                }
+            } else {
+                None
+            }
+        }
+    }
+
+    pub fn process_audio_frame(&mut self, dt: f32) -> Option<AudioFeatures> {
+        let sample_rate = self.audio.sample_rate() as f32;
+        if (sample_rate - self.audio_analysis.current_sample_rate).abs() > 1.0 {
+            self.audio_analysis.current_sample_rate = sample_rate;
+            self.audio_analysis.band_config = bands::default_band_config(FFT_SIZE, sample_rate);
+            self.audio_analysis.linear_centers =
+                LinearBinCenters::new(sample_rate, sample_rate / 4.0);
+        }
+
+        // Drain the FFT ring buffer if the decode thread requested a clear (EOF/error)
+        if self.audio.take_fft_clear_flag() {
+            self.audio.fft_consumer_drain();
+        }
+
+        let available = self.audio.fft_consumer_len();
+        if available == 0 {
+            return None;
+        }
+
+        let (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r) = {
+            let mut read_buf = vec![0.0f32; available.min(FFT_SIZE * 2)];
+            let n = self.audio.fft_consumer_pop(&mut read_buf);
+            let channels = self.audio.channels() as usize;
+
+            let mut left_samples = [0.0f32; FFT_SIZE];
+            let mut right_samples = [0.0f32; FFT_SIZE];
+
+            if channels == 2 {
+                let to_copy = n.min(FFT_SIZE * 2);
+                let start_idx = n.saturating_sub(to_copy);
+                let pairs = (to_copy / 2).min(FFT_SIZE);
+                for i in 0..pairs {
+                    left_samples[i] = read_buf[start_idx + i * 2];
+                    right_samples[i] = read_buf[start_idx + i * 2 + 1];
+                }
+            } else {
+                let to_copy = n.min(FFT_SIZE);
+                let start_idx = n.saturating_sub(to_copy);
+                for i in 0..to_copy {
+                    left_samples[i] = read_buf[start_idx + i];
+                    right_samples[i] = read_buf[start_idx + i];
+                }
+            }
+
+            let mut waveform = [0.0f32; 512];
+            let mut left_waveform = [0.0f32; 512];
+            let mut right_waveform = [0.0f32; 512];
+
+            if channels == 2 {
+                let to_copy = n.min(1024);
+                let start_idx = n.saturating_sub(to_copy);
+                let pairs = (to_copy / 2).min(512);
+                for i in 0..pairs {
+                    left_waveform[i] = read_buf[start_idx + i * 2];
+                    right_waveform[i] = read_buf[start_idx + i * 2 + 1];
+                    waveform[i] = (left_waveform[i] + right_waveform[i]) * 0.5;
+                }
+            } else {
+                let to_copy = n.min(512);
+                let start_idx = n.saturating_sub(to_copy);
+                for i in 0..to_copy {
+                    left_waveform[i] = read_buf[start_idx + i];
+                    right_waveform[i] = read_buf[start_idx + i];
+                    waveform[i] = read_buf[start_idx + i];
+                }
+            }
+
+            let (rms_l, rms_r) = if n >= 2 {
+                let count = n / 2;
+                let mut sum_l = 0.0f32;
+                let mut sum_r = 0.0f32;
+                for i in 0..count {
+                    sum_l += read_buf[i * 2] * read_buf[i * 2];
+                    sum_r += read_buf[i * 2 + 1] * read_buf[i * 2 + 1];
+                }
+                ((sum_l / count as f32).sqrt(), (sum_r / count as f32).sqrt())
+            } else {
+                let sum: f32 = read_buf.iter().map(|s| s * s).sum();
+                let rms = if n > 0 { (sum / n as f32).sqrt() } else { 0.0 };
+                (rms, rms)
+            };
+
+            (
+                left_samples,
+                right_samples,
+                waveform,
+                left_waveform,
+                right_waveform,
+                rms_l,
+                rms_r,
+            )
+        };
+
+        let left_spectrum_ref = self.audio_analysis.fft_processor.process(&left_samples);
+        let copy_len_l = left_spectrum_ref
+            .len()
+            .min(self.audio_analysis.left_spectrum.len());
+        self.audio_analysis.left_spectrum[..copy_len_l]
+            .copy_from_slice(&left_spectrum_ref[..copy_len_l]);
+
+        let right_spectrum_ref = self.audio_analysis.fft_processor.process(&right_samples);
+        let copy_len_r = right_spectrum_ref
+            .len()
+            .min(self.audio_analysis.right_spectrum.len());
+        self.audio_analysis.right_spectrum[..copy_len_r]
+            .copy_from_slice(&right_spectrum_ref[..copy_len_r]);
+
+        for i in 0..self.audio_analysis.spectrum_copy.len() {
+            self.audio_analysis.spectrum_copy[i] = rustfft::num_complex::Complex::new(
+                (self.audio_analysis.left_spectrum[i].re
+                    + self.audio_analysis.right_spectrum[i].re)
+                    * 0.5,
+                (self.audio_analysis.left_spectrum[i].im
+                    + self.audio_analysis.right_spectrum[i].im)
+                    * 0.5,
+            );
+        }
+
+        let bands_energy = bands::compute_band_energy(
+            &self.audio_analysis.spectrum_copy,
+            &self.audio_analysis.band_config,
+            self.audio_analysis.fft_processor.band_history_mut(),
+        );
+
+        let (fft_attack, fft_decay, is_milkdrop) =
+            if let Ok(ref mut registry_opt) = self.gpu_renderer.effects.lock() {
+                if let Some(ref mut registry) = **registry_opt {
+                    if let Ok(effect) = registry.get_or_compile_effect(
+                        registry.active,
+                        &self.gpu_renderer.device,
+                        &self.gpu_renderer.config,
+                    ) {
+                        let (a, d) = effect.get_fft_attack_decay();
+                        (a, d, effect.is_milkdrop())
+                    } else {
+                        (0.15, 0.15, false)
+                    }
+                } else {
+                    (0.15, 0.15, false)
+                }
+            } else {
+                (0.15, 0.15, false)
+            };
+
+        let attack_coeff = if fft_attack > 0.0 {
+            1.0 - (-dt / fft_attack).exp()
+        } else {
+            1.0
+        };
+        let decay_coeff = if fft_decay > 0.0 {
+            1.0 - (-dt / fft_decay).exp()
+        } else {
+            1.0
+        };
+
+        let bins = self.audio_analysis.eq_centers.process(
+            &self.audio_analysis.spectrum_copy,
+            sample_rate,
+            &mut self.audio_analysis.prev_eq_bins,
+            0.35,
+            0.35,
+            &mut self.audio_analysis.eq_rolling_max,
+            0.99,
+            self.cli.gain,
+            false,
+            1.0,
+        );
+
+        let left_linear_bins = self.audio_analysis.linear_centers.process(
+            &self.audio_analysis.left_spectrum,
+            sample_rate,
+            &mut self.audio_analysis.prev_linear_bins_l,
+            0.35,
+            0.35,
+            &mut self.audio_analysis.linear_rolling_max_l,
+            0.99,
+            self.cli.gain,
+            true,
+            1.0,
+            false,
+            true,
+        );
+        let right_linear_bins = self.audio_analysis.linear_centers.process(
+            &self.audio_analysis.right_spectrum,
+            sample_rate,
+            &mut self.audio_analysis.prev_linear_bins_r,
+            0.35,
+            0.35,
+            &mut self.audio_analysis.linear_rolling_max_r,
+            0.99,
+            self.cli.gain,
+            true,
+            1.0,
+            false,
+            true,
+        );
+
+        let left_milkdrop_bins = self.audio_analysis.linear_centers.process(
+            &self.audio_analysis.left_spectrum,
+            sample_rate,
+            &mut self.audio_analysis.prev_milkdrop_bins_l,
+            attack_coeff,
+            decay_coeff,
+            &mut self.audio_analysis.milkdrop_rolling_max_l,
+            0.99,
+            self.cli.gain * 3.2,
+            false,
+            10.0,
+            true,
+            false,
+        );
+        let right_milkdrop_bins = self.audio_analysis.linear_centers.process(
+            &self.audio_analysis.right_spectrum,
+            sample_rate,
+            &mut self.audio_analysis.prev_milkdrop_bins_r,
+            attack_coeff,
+            decay_coeff,
+            &mut self.audio_analysis.milkdrop_rolling_max_r,
+            0.99,
+            self.cli.gain * 3.2,
+            false,
+            10.0,
+            true,
+            false,
+        );
+
+        self.audio_analysis.milkdrop_frame_count += 1;
+
+        let mut mono_milkdrop_bins = [0.0f32; 512];
+        for i in 0..512 {
+            mono_milkdrop_bins[i] = (left_milkdrop_bins[i] + right_milkdrop_bins[i]) * 0.5;
+        }
+
+        let imm_bass: f32 = mono_milkdrop_bins[0..85].iter().sum();
+        let imm_mid: f32 = mono_milkdrop_bins[85..170].iter().sum();
+        let imm_treble: f32 = mono_milkdrop_bins[170..256].iter().sum();
+
+        let rate_bass = (if imm_bass > self.audio_analysis.milkdrop_bass_avg {
+            0.2f32
+        } else {
+            0.5f32
+        })
+        .powf(30.0 * dt);
+        let rate_mid = (if imm_mid > self.audio_analysis.milkdrop_mid_avg {
+            0.2f32
+        } else {
+            0.5f32
+        })
+        .powf(30.0 * dt);
+        let rate_treble = (if imm_treble > self.audio_analysis.milkdrop_treble_avg {
+            0.2f32
+        } else {
+            0.5f32
+        })
+        .powf(30.0 * dt);
+
+        let rate_long = (if self.audio_analysis.milkdrop_frame_count < 50 {
+            0.9f32
+        } else {
+            0.992f32
+        })
+        .powf(30.0 * dt);
+
+        self.audio_analysis.milkdrop_bass_avg =
+            self.audio_analysis.milkdrop_bass_avg * rate_bass + imm_bass * (1.0 - rate_bass);
+        self.audio_analysis.milkdrop_mid_avg =
+            self.audio_analysis.milkdrop_mid_avg * rate_mid + imm_mid * (1.0 - rate_mid);
+        self.audio_analysis.milkdrop_treble_avg = self.audio_analysis.milkdrop_treble_avg
+            * rate_treble
+            + imm_treble * (1.0 - rate_treble);
+
+        self.audio_analysis.milkdrop_bass_long_avg =
+            self.audio_analysis.milkdrop_bass_long_avg * rate_long + imm_bass * (1.0 - rate_long);
+        self.audio_analysis.milkdrop_mid_long_avg =
+            self.audio_analysis.milkdrop_mid_long_avg * rate_long + imm_mid * (1.0 - rate_long);
+        self.audio_analysis.milkdrop_treble_long_avg = self.audio_analysis.milkdrop_treble_long_avg
+            * rate_long
+            + imm_treble * (1.0 - rate_long);
+
+        let bass_rel = if self.audio_analysis.milkdrop_bass_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            imm_bass / self.audio_analysis.milkdrop_bass_long_avg
+        };
+        let mid_rel = if self.audio_analysis.milkdrop_mid_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            imm_mid / self.audio_analysis.milkdrop_mid_long_avg
+        };
+        let treble_rel = if self.audio_analysis.milkdrop_treble_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            imm_treble / self.audio_analysis.milkdrop_treble_long_avg
+        };
+
+        let bass_att = if self.audio_analysis.milkdrop_bass_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            self.audio_analysis.milkdrop_bass_avg / self.audio_analysis.milkdrop_bass_long_avg
+        };
+        let mid_att = if self.audio_analysis.milkdrop_mid_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            self.audio_analysis.milkdrop_mid_avg / self.audio_analysis.milkdrop_mid_long_avg
+        };
+        let treble_att = if self.audio_analysis.milkdrop_treble_long_avg.abs() < 0.001 {
+            1.0f32
+        } else {
+            self.audio_analysis.milkdrop_treble_avg / self.audio_analysis.milkdrop_treble_long_avg
+        };
+
+        let total_energy_rel = bass_rel + mid_rel + treble_rel;
+        let total_energy_att = bass_att + mid_att + treble_att;
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let secs = now.as_secs();
+        let nanos = now.subsec_nanos() as f32 / 1_000_000_000.0;
+        let (year, month, day) = crate::engine::app::unix_epoch_to_utc_date(secs as i64);
+        let seconds_since_midnight = (secs % 86400) as f32 + nanos;
+        let i_date = [
+            year as f32,
+            month as f32,
+            day as f32,
+            seconds_since_midnight,
+        ];
+
+        self.audio_analysis.is_milkdrop = is_milkdrop;
+
+        let mut features = AudioFeatures::from_band_energy(&bands_energy);
+        features.set_bins(bins);
+        features.set_linear_bins(left_linear_bins, right_linear_bins);
+        features.set_milkdrop_bins(left_milkdrop_bins, right_milkdrop_bins);
+        features.set_waveforms(waveform, left_waveform, right_waveform);
+        features.set_i_audio_level(rms_l, rms_r);
+        features.set_i_date(i_date);
+
+        if is_milkdrop {
+            features.bass_rel = bass_rel;
+            features.mid_rel = mid_rel;
+            features.treble_rel = treble_rel;
+            features.total_energy_rel = total_energy_rel;
+            features.set_milkdrop_attenuation(bass_att, mid_att, treble_att, total_energy_att);
+        } else {
+            features.set_milkdrop_attenuation(
+                features.bass,
+                features.mid,
+                features.treble,
+                features.total_energy,
+            );
+        }
+
+        let is_beat = self.audio_analysis.beat_detector.detect(&features);
+        features.set_beat(is_beat);
+
+        if is_beat {
+            tracing::debug!("Beat detected!");
+        }
+
+        Some(features)
+    }
+
+    pub fn render_frame(&mut self, features: &AudioFeatures, dt: f32) {
+        let elapsed_secs = self.state.core.elapsed.as_secs_f32();
+        if let Err(e) = self.gpu_renderer.render_frame(
+            features,
+            elapsed_secs,
+            dt,
+            self.audio_analysis.is_milkdrop,
+        ) {
+            tracing::error!("GPU render error: {:?}", e);
+        }
+    }
+
+    pub fn downsample_and_output(
+        &mut self,
+        _features: &AudioFeatures,
+        hot_reload_error: Option<String>,
+    ) {
+        if self.transport.should_render() {
+            let mut readback_encoder =
+                self.gpu_renderer
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Readback Encoder"),
+                    });
+
+            self.gpu_renderer.begin_readback(&mut readback_encoder);
+            self.gpu_renderer
+                .queue
+                .submit(std::iter::once(readback_encoder.finish()));
+            self.gpu_renderer.map_current_write_buffer();
+
+            match self.gpu_renderer.readback_pixels(&mut self.pixel_buffer) {
+                Ok(()) => {
+                    convert::pixels_to_grid(
+                        &self.pixel_buffer,
+                        self.gpu_renderer.config.width,
+                        self.gpu_renderer.config.height,
+                        &mut self.transport.grid,
+                        &self.transport.capabilities,
+                        &self.transport.glyph_renderer,
+                    );
+                    let filename = if self.state.core.is_loopback {
+                        "Loopback Audio"
+                    } else if self.state.core.is_demo {
+                        "Demo Mode"
+                    } else {
+                        self.state
+                            .playlist
+                            .current_file
+                            .as_deref()
+                            .unwrap_or("Demo Mode")
+                    };
+                    let play_state = if self.state.core.is_loopback {
+                        ">"
+                    } else {
+                        match self.state.core.app_state {
+                            AppState::Playing => ">",
+                            AppState::Paused => "||",
+                            _ => ">>",
+                        }
+                    };
+                    let preset_cycling = match self.state.preset.preset_repeat_mode {
+                        PresetRepeatMode::Off => " R".to_string(),
+                        PresetRepeatMode::Sequential => String::new(),
+                        PresetRepeatMode::Shuffle => String::new(),
+                    };
+                    let preset_shuffle_str = if self.state.preset.preset_shuffle {
+                        " S"
+                    } else {
+                        ""
+                    };
+                    let active_preset_name = self.gpu_renderer.active_effect_name();
+                    let preset_section = if preset_cycling.is_empty()
+                        && preset_shuffle_str.is_empty()
+                        && active_preset_name.is_empty()
+                    {
+                        String::new()
+                    } else {
+                        let total_len = active_preset_name.len()
+                            + preset_shuffle_str.len()
+                            + preset_cycling.len()
+                            + 2;
+                        let mut s = String::with_capacity(total_len);
+                        use std::fmt::Write;
+                        let _ = write!(
+                            &mut s,
+                            "{}{} {}",
+                            active_preset_name, preset_shuffle_str, preset_cycling
+                        );
+                        s
+                    };
+                    let preset_skipped_reason = if self.cli.dev_mode {
+                        let effects = self.gpu_renderer.get_effects_clone();
+                        let mut guard = effects.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(ref mut registry) = *guard {
+                            registry.take_preset_skipped_reason()
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    render_info_bar(
+                        &mut self.transport.grid,
+                        filename,
+                        play_state,
+                        self.state.core.elapsed,
+                        self.state.playlist.track_duration,
+                        self.state.ui.info_mode,
+                        self.state.playlist.track_format.as_ref(),
+                        self.state.playlist.track_meta.as_ref(),
+                        self.state.playlist.shuffle,
+                        self.state.playlist.repeat_mode,
+                        self.state.preset.preset_repeat_mode,
+                        self.state.preset.preset_shuffle,
+                        &active_preset_name,
+                        self.state.ui.info_scroll,
+                        &preset_section,
+                        self.state.preset.skipped_presets_count,
+                        self.state.preset.skipped_message_frames_remaining,
+                        hot_reload_error.as_deref(),
+                        preset_skipped_reason.as_deref(),
+                        self.state.core.is_loopback,
+                        self.state.core.is_demo,
+                        self.state.ui.demo_message_frames_remaining,
+                    );
+                    let _ = output::write_grid(
+                        &self.transport.grid,
+                        Some(&self.transport.previous_grid),
+                        &mut self.transport.stdout,
+                    );
+                    std::mem::swap(&mut self.transport.grid, &mut self.transport.previous_grid);
+                }
+                Err(GpuError::NotReady) => {}
+                Err(e) => {
+                    tracing::error!("GPU readback error: {:?}", e);
+                }
+            }
+        }
+    }
+}

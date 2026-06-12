@@ -17,10 +17,15 @@ pub fn create_isf_uniform_data(params: &[IsfParam]) -> Vec<u8> {
     for param in params {
         match param.type_.as_str() {
             "float" => {
-                let val = param.default.as_ref()
-                    .and_then(|v| v.as_f64().map(|f| f as f32)
-                        .or_else(|| v.as_i64().map(|i| i as f32))
-                        .or_else(|| v.as_bool().map(|b| if b { 1.0 } else { 0.0 })))
+                let val = param
+                    .default
+                    .as_ref()
+                    .and_then(|v| {
+                        v.as_f64()
+                            .map(|f| f as f32)
+                            .or_else(|| v.as_i64().map(|i| i as f32))
+                            .or_else(|| v.as_bool().map(|b| if b { 1.0 } else { 0.0 }))
+                    })
                     .unwrap_or(0.0);
                 let current_len = data.len();
                 let aligned = align_to(current_len, 4);
@@ -28,10 +33,15 @@ pub fn create_isf_uniform_data(params: &[IsfParam]) -> Vec<u8> {
                 data.extend_from_slice(&val.to_le_bytes());
             }
             "integer" | "long" => {
-                let val = param.default.as_ref()
-                    .and_then(|v| v.as_i64().map(|i| i as i32)
-                        .or_else(|| v.as_f64().map(|f| f as i32))
-                        .or_else(|| v.as_bool().map(|b| if b { 1 } else { 0 })))
+                let val = param
+                    .default
+                    .as_ref()
+                    .and_then(|v| {
+                        v.as_i64()
+                            .map(|i| i as i32)
+                            .or_else(|| v.as_f64().map(|f| f as i32))
+                            .or_else(|| v.as_bool().map(|b| if b { 1 } else { 0 }))
+                    })
                     .unwrap_or(0);
                 let current_len = data.len();
                 let aligned = align_to(current_len, 4);
@@ -39,7 +49,9 @@ pub fn create_isf_uniform_data(params: &[IsfParam]) -> Vec<u8> {
                 data.extend_from_slice(&val.to_le_bytes());
             }
             "color" => {
-                let (r, g, b, a) = param.default.as_ref()
+                let (r, g, b, a) = param
+                    .default
+                    .as_ref()
                     .and_then(|v| v.as_array())
                     .map(|arr| {
                         let r = arr.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
@@ -58,7 +70,9 @@ pub fn create_isf_uniform_data(params: &[IsfParam]) -> Vec<u8> {
                 data.extend_from_slice(&a.to_le_bytes());
             }
             "point2D" => {
-                let (x, y) = param.default.as_ref()
+                let (x, y) = param
+                    .default
+                    .as_ref()
                     .and_then(|v| v.as_array())
                     .map(|arr| {
                         let x = arr.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
@@ -73,10 +87,15 @@ pub fn create_isf_uniform_data(params: &[IsfParam]) -> Vec<u8> {
                 data.extend_from_slice(&y.to_le_bytes());
             }
             "bool" => {
-                let val = param.default.as_ref()
-                    .and_then(|v| v.as_bool().map(|b| if b { 1u32 } else { 0 })
-                        .or_else(|| v.as_i64().map(|i| if i != 0 { 1u32 } else { 0 }))
-                        .or_else(|| v.as_f64().map(|f| if f != 0.0 { 1u32 } else { 0 })))
+                let val = param
+                    .default
+                    .as_ref()
+                    .and_then(|v| {
+                        v.as_bool()
+                            .map(|b| if b { 1u32 } else { 0 })
+                            .or_else(|| v.as_i64().map(|i| if i != 0 { 1u32 } else { 0 }))
+                            .or_else(|| v.as_f64().map(|f| if f != 0.0 { 1u32 } else { 0 }))
+                    })
                     .unwrap_or(0);
                 let current_len = data.len();
                 let aligned = align_to(current_len, 4);
@@ -88,7 +107,9 @@ pub fn create_isf_uniform_data(params: &[IsfParam]) -> Vec<u8> {
             }
             _ => {
                 // Default to float size (4 bytes)
-                let val = param.default.as_ref()
+                let val = param
+                    .default
+                    .as_ref()
                     .and_then(|v| v.as_f64().map(|f| f as f32))
                     .unwrap_or(0.0);
                 let current_len = data.len();

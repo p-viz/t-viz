@@ -1,5 +1,3 @@
-
-
 use crate::renderer::RenderConfig;
 
 pub struct RenderTexture {
@@ -114,17 +112,17 @@ pub fn create_audio_texture(device: &wgpu::Device) -> AudioTexture {
 }
 
 impl AudioTexture {
-    pub fn write_audio_data(
+    pub fn write_combined_data(
         &self,
         queue: &wgpu::Queue,
-        fft_bins: &[f32; 512],
+        linear_bins_l: &[f32; 512],
+        linear_bins_r: &[f32; 512],
         waveform: &[f32; 512],
     ) {
-        // Convert f32 -> f16 bits manually (half crate f16 doesn't impl bytemuck)
-        // 512 pixels x 4 channels x 2 bytes (f16) = 4096 bytes per row, 2 rows
         let mut data = [0u8; 8192];
         for i in 0..512 {
-            let fft_f16 = f32_to_f16_bits(fft_bins[i]);
+            let avg_bin = (linear_bins_l[i] + linear_bins_r[i]) * 0.5;
+            let fft_f16 = f32_to_f16_bits(avg_bin);
             for ch in 0..4 {
                 let base = (i * 4 + ch) * 2;
                 data[base] = fft_f16 as u8;
@@ -140,14 +138,102 @@ impl AudioTexture {
         }
 
         queue.write_texture(
-            wgpu::ImageCopyTexture {
+            wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             &data,
-            wgpu::ImageDataLayout {
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(512 * 8),
+                rows_per_image: Some(2),
+            },
+            wgpu::Extent3d {
+                width: 512,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    pub fn write_isf_fft_data(
+        &self,
+        queue: &wgpu::Queue,
+        linear_bins_l: &[f32; 512],
+        linear_bins_r: &[f32; 512],
+    ) {
+        let mut data = [0u8; 8192];
+        for i in 0..512 {
+            let fft_l_f16 = f32_to_f16_bits(linear_bins_l[i]);
+            for ch in 0..4 {
+                let base = (i * 4 + ch) * 2;
+                data[base] = fft_l_f16 as u8;
+                data[base + 1] = (fft_l_f16 >> 8) as u8;
+            }
+            let fft_r_f16 = f32_to_f16_bits(linear_bins_r[i]);
+            for ch in 0..4 {
+                let base = ((512 + i) * 4 + ch) * 2;
+                data[base] = fft_r_f16 as u8;
+                data[base + 1] = (fft_r_f16 >> 8) as u8;
+            }
+        }
+
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(512 * 8),
+                rows_per_image: Some(2),
+            },
+            wgpu::Extent3d {
+                width: 512,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    pub fn write_isf_wave_data(
+        &self,
+        queue: &wgpu::Queue,
+        waveform_l: &[f32; 512],
+        waveform_r: &[f32; 512],
+    ) {
+        let mut data = [0u8; 8192];
+        for i in 0..512 {
+            let wave_l_val = waveform_l[i] * 0.5 + 0.5;
+            let wave_l_f16 = f32_to_f16_bits(wave_l_val);
+            for ch in 0..4 {
+                let base = (i * 4 + ch) * 2;
+                data[base] = wave_l_f16 as u8;
+                data[base + 1] = (wave_l_f16 >> 8) as u8;
+            }
+            let wave_r_val = waveform_r[i] * 0.5 + 0.5;
+            let wave_r_f16 = f32_to_f16_bits(wave_r_val);
+            for ch in 0..4 {
+                let base = ((512 + i) * 4 + ch) * 2;
+                data[base] = wave_r_f16 as u8;
+                data[base + 1] = (wave_r_f16 >> 8) as u8;
+            }
+        }
+
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(512 * 8),
                 rows_per_image: Some(2),
@@ -170,15 +256,15 @@ pub fn copy_texture_to_readback_buffer(
     padded_bytes_per_row: u32,
 ) {
     encoder.copy_texture_to_buffer(
-        wgpu::ImageCopyTexture {
+        wgpu::TexelCopyTextureInfo {
             texture,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        wgpu::ImageCopyBuffer {
+        wgpu::TexelCopyBufferInfo {
             buffer,
-            layout: wgpu::ImageDataLayout {
+            layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(padded_bytes_per_row),
                 rows_per_image: Some(height),
@@ -224,4 +310,3 @@ mod tests {
         assert_eq!(bits_zero, 0);
     }
 }
-

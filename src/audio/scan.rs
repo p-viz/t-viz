@@ -2,16 +2,16 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::audio::AudioEngine;
 use crate::audio::AudioFormat;
 use crate::engine::state::EngineState;
-use crate::engine::Engine;
 
 pub const DEFAULT_MUSIC_FOLDER: &str = "music";
 
 /// Scan a directory for supported audio files.
 /// Returns files sorted alphabetically, case-insensitive.
 pub fn scan_audio_files(dir: &Path, recursive: bool) -> Vec<String> {
-    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg"];
+    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac"];
     let mut files = Vec::new();
 
     let entries: Vec<_> = match std::fs::read_dir(dir) {
@@ -28,7 +28,8 @@ pub fn scan_audio_files(dir: &Path, recursive: bool) -> Vec<String> {
             let sub_files = scan_audio_files(&path, true);
             files.extend(sub_files);
         } else if path.is_file() {
-            let ext = path.extension()
+            let ext = path
+                .extension()
                 .and_then(OsStr::to_str)
                 .map(|s| s.to_lowercase())
                 .unwrap_or_default();
@@ -44,33 +45,42 @@ pub fn scan_audio_files(dir: &Path, recursive: bool) -> Vec<String> {
 
 /// Check for a default `music/` folder and attempt to load audio from it.
 /// Returns `true` if a playlist was successfully loaded, `false` otherwise.
-pub fn load_default_music(state: &mut EngineState, engine: &mut Engine) -> bool {
+pub fn load_default_music(state: &mut EngineState, audio: &mut AudioEngine) -> bool {
     let music_path = std::path::PathBuf::from(DEFAULT_MUSIC_FOLDER);
     if !music_path.is_dir() {
         return false;
     }
     let files = scan_audio_files(&music_path, true);
     if files.is_empty() {
-        tracing::info!("Default music folder '{}' found but contains no supported audio files", DEFAULT_MUSIC_FOLDER);
+        tracing::info!(
+            "Default music folder '{}' found but contains no supported audio files",
+            DEFAULT_MUSIC_FOLDER
+        );
         return false;
     }
     state.set_playlist(files);
-    let first = state.playlist[0].clone();
-    state.current_file = Some(first.clone());
-    match engine.load(&first) {
+    let first = state.playlist.playlist[0].clone();
+    state.playlist.current_file = Some(first.clone());
+    match audio.load(&first) {
         Ok(format) => {
-            state.track_duration = duration_from_format(&format);
-            state.track_format = Some(format);
-            state.track_meta = engine.get_track_meta();
+            state.playlist.track_duration = duration_from_format(&format);
+            state.playlist.track_format = Some(format);
+            state.playlist.track_meta = audio.get_track_meta();
             state.transition(crate::engine::state::AppState::Playing);
-            if let Err(e) = engine.play() {
+            if let Err(e) = audio.play() {
                 tracing::error!("Failed to start playback: {}", e);
             }
-            tracing::info!("Loaded {} file(s) from default music folder", state.playlist.len());
+            tracing::info!(
+                "Loaded {} file(s) from default music folder",
+                state.playlist.playlist.len()
+            );
             true
         }
         Err(e) => {
-            tracing::error!("Failed to load first track from default music folder: {}", e);
+            tracing::error!(
+                "Failed to load first track from default music folder: {}",
+                e
+            );
             false
         }
     }
@@ -93,7 +103,8 @@ pub fn parse_m3u(path: &Path) -> Vec<String> {
     };
 
     let parent = path.parent().unwrap_or(Path::new("."));
-    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg"];
+    let parent_canon_opt = std::fs::canonicalize(parent).ok();
+    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "mp4"];
     let mut files = Vec::new();
 
     for line in content.lines() {
@@ -113,20 +124,36 @@ pub fn parse_m3u(path: &Path) -> Vec<String> {
             parent.join(trimmed)
         };
 
-        let ext = resolved.extension()
+        let resolved_canon = match std::fs::canonicalize(&resolved) {
+            Ok(p) => p,
+            Err(_) => {
+                tracing::warn!("File not found in playlist: {}", resolved.display());
+                continue;
+            }
+        };
+
+        if let Some(ref pc) = parent_canon_opt {
+            if !resolved_canon.starts_with(pc) {
+                tracing::warn!("Skipping playlist entry outside parent dir: {}", trimmed);
+                continue;
+            }
+        }
+
+        let ext = resolved_canon
+            .extension()
             .and_then(OsStr::to_str)
             .map(|s| s.to_lowercase())
             .unwrap_or_default();
         if !SUPPORTED.contains(&ext.as_str()) {
-            tracing::warn!("Skipping unsupported file type in playlist: {} (ext: {})", resolved.display(), ext);
+            tracing::warn!(
+                "Skipping unsupported file type in playlist: {} (ext: {})",
+                resolved_canon.display(),
+                ext
+            );
             continue;
         }
 
-        if resolved.exists() {
-            files.push(resolved.to_string_lossy().to_string());
-        } else {
-            tracing::warn!("File not found in playlist: {}", resolved.display());
-        }
+        files.push(resolved_canon.to_string_lossy().to_string());
     }
 
     files
@@ -139,5 +166,69 @@ pub fn duration_from_format(format: &AudioFormat) -> Option<Duration> {
         ))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn temp_playlist_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("t_viz_test_{}", name));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_parse_m3u_confinement_rejects_escape() {
+        let dir = temp_playlist_dir("confinement_escape");
+        let playlist = dir.join("test.m3u");
+
+        // Create a valid mp3 in the dir so the relative entry resolves
+        let valid_mp3 = dir.join("song.mp3");
+        fs::write(&valid_mp3, b"fake").unwrap();
+
+        // The escape entry points outside the playlist dir
+        fs::write(&playlist, "../../../somewhere/else/secret.mp3\nsong.mp3\n").unwrap();
+
+        let result = parse_m3u(&playlist);
+        // The escape entry is rejected; the valid entry is kept
+        assert_eq!(result.len(), 1, "only the valid entry should be included");
+        assert!(
+            result[0].contains("song.mp3"),
+            "the valid entry should be song.mp3"
+        );
+
+        // Cleanup
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_parse_m3u_canonicalizes_absolute() {
+        let dir = temp_playlist_dir("canonicalize_absolute");
+        let playlist = dir.join("test.m3u");
+
+        // Create a dummy mp3 so we can reference it by absolute path
+        let dummy = dir.join("track.mp3");
+        fs::write(&dummy, b"fake").unwrap();
+        let abs_path = dummy.to_string_lossy().to_string();
+        fs::write(&playlist, format!("{}\n", abs_path)).unwrap();
+
+        let result = parse_m3u(&playlist);
+        assert_eq!(result.len(), 1, "the absolute entry should be found");
+        assert!(
+            !result[0].contains(".."),
+            "canonicalized path should not contain '..': {}",
+            result[0]
+        );
+        assert!(
+            result[0].contains("t_viz_test_"),
+            "should contain the temp dir name: {}",
+            result[0]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

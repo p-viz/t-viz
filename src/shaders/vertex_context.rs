@@ -8,7 +8,9 @@ pub struct VertexContext<'a, 'b> {
 
 impl<'a, 'b> Context for VertexContext<'a, 'b> {
     fn get_value(&self, identifier: &str) -> Option<&Value> {
-        self.local_vars.get(identifier).or_else(|| self.parent.get_value(identifier))
+        self.local_vars
+            .get(identifier)
+            .or_else(|| self.parent.get_value(identifier))
     }
 
     fn call_function(&self, identifier: &str, argument: &Value) -> Result<Value, EvalexprError> {

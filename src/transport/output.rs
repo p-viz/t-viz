@@ -1,10 +1,10 @@
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
+use crossterm::QueueableCommand;
 use crossterm::cursor::MoveTo;
 use crossterm::style::{SetBackgroundColor, SetForegroundColor};
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
-use crossterm::QueueableCommand;
 
 use crate::transport::grid::CharGrid;
 
@@ -35,9 +35,11 @@ pub fn write_grid(
             if prev.height() as usize > y && prev.width() as usize == gw {
                 let prev_row = &prev.cells()[row_offset..row_offset + gw];
                 let cur_row = &grid.cells()[row_offset..row_offset + gw];
-                if prev_row.iter().zip(cur_row.iter()).all(|(a, b)| {
-                    a.character == b.character && a.fg == b.fg && a.bg == b.bg
-                }) {
+                if prev_row
+                    .iter()
+                    .zip(cur_row.iter())
+                    .all(|(a, b)| a.character == b.character && a.fg == b.fg && a.bg == b.bg)
+                {
                     continue;
                 }
             }
@@ -73,4 +75,30 @@ pub fn write_grid(
     stdout.flush()?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_render_first_call_always_renders() {
+        let mut last = Instant::now() - Duration::from_secs(1);
+        assert!(should_render(&mut last, Duration::from_millis(16)));
+    }
+
+    #[test]
+    fn should_render_skips_too_soon() {
+        let mut last = Instant::now() - Duration::from_secs(1);
+        assert!(should_render(&mut last, Duration::from_millis(1000)));
+        assert!(!should_render(&mut last, Duration::from_millis(1000)));
+    }
+
+    #[test]
+    fn should_render_zero_interval_always_renders() {
+        let mut last = Instant::now() - Duration::from_secs(1);
+        assert!(should_render(&mut last, Duration::ZERO));
+        assert!(should_render(&mut last, Duration::ZERO));
+        assert!(should_render(&mut last, Duration::ZERO));
+    }
 }

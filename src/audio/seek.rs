@@ -69,4 +69,3 @@ mod tests {
         assert_eq!(target.position, Duration::from_secs_f64(1.5));
     }
 }
-

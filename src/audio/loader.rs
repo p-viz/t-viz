@@ -1,12 +1,12 @@
 use std::fs::File;
 use std::path::Path;
 
-use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::codecs::audio::well_known::*;
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{FormatOptions, FormatReader};
-use symphonia::core::probe::Hint;
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::meta::{MetadataOptions, StandardTagKey};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::meta::MetadataOptions;
 
 /// Error types for audio loading operations.
 #[derive(Debug)]
@@ -40,6 +40,7 @@ pub struct AudioFormat {
     pub sample_rate: u32,
     pub channels: u16,
     pub total_samples: u64,
+    pub codec_name: String,
 }
 
 /// Metadata extracted from ID3/Vorbis/RIFF tags during audio probe.
@@ -54,7 +55,7 @@ pub struct TrackMeta {
 /// Contains the decoder and format reader for streaming playback.
 pub struct LoadedAudio {
     pub format: AudioFormat,
-    pub decoder: Box<dyn symphonia::core::codecs::Decoder>,
+    pub decoder: Box<dyn AudioDecoder>,
     pub format_reader: Box<dyn FormatReader>,
     pub total_samples: u64,
     pub track_id: u32,
@@ -75,7 +76,7 @@ impl AudioLoader {
     /// AudioFormat (sample_rate, channels, total_samples), and returns
     /// a LoadedAudio struct containing the decoder and format reader
     /// for streaming playback.
-  pub fn load(&self, path: &str) -> Result<(LoadedAudio, TrackMeta), AudioError> {
+    pub fn load(&self, path: &str) -> Result<(LoadedAudio, TrackMeta), AudioError> {
         // 1. Open file for symphonia decoding
         let file = File::open(path).map_err(|_| AudioError::NotFound)?;
         let mss = symphonia::core::io::MediaSourceStream::new(Box::new(file), Default::default());
@@ -92,114 +93,140 @@ impl AudioLoader {
         // probe().format() returns ProbeResult which contains:
         // - .format: the FormatReader (consumed below)
         // - .metadata: ProbedMetadata with probe-level tags, accessible via .get()
-        let mut probe_result = symphonia::default::get_probe()
-            .format(&hint, mss, &fmt_opts, &meta_opts)
+        let mut format_reader = symphonia::default::get_probe()
+            .probe(&hint, mss, fmt_opts, meta_opts)
             .map_err(|e| match e {
-                SymphoniaError::Unsupported(_) => {
-                    AudioError::UnsupportedFormat(e.to_string())
-                }
+                SymphoniaError::Unsupported(_) => AudioError::UnsupportedFormat(e.to_string()),
                 SymphoniaError::IoError(_) => AudioError::Format(e.to_string()),
                 _ => AudioError::Format(e.to_string()),
             })?;
 
-        // Extract metadata from probe-level metadata (populated during probing).
-        // probe_result.metadata.get() accesses ProbedMetadata::get() which is public.
-        // This covers metadata found BEFORE the container format marker (e.g., ID3v2 in MP3).
+        // Extract metadata from format reader (populated during probing).
         let mut track_meta = TrackMeta::default();
-        if let Some(metadata) = probe_result.metadata.get() {
-            if let Some(revision) = metadata.current() {
-                for tag in revision.tags() {
-                    match tag.std_key {
-                        Some(StandardTagKey::TrackTitle) => {
-                            track_meta.title = format!("{}", tag.value);
+        if let Some(metadata) = format_reader.metadata().current() {
+            for tag in &metadata.media.tags {
+                if let Some(std_tag) = &tag.std {
+                    match std_tag {
+                        symphonia::core::meta::StandardTag::TrackTitle(v) => {
+                            track_meta.title = v.to_string();
                         }
-                        Some(StandardTagKey::Artist) => {
-                            track_meta.artist = format!("{}", tag.value);
+                        symphonia::core::meta::StandardTag::Artist(v) => {
+                            track_meta.artist = v.to_string();
                         }
-                        Some(StandardTagKey::Album) => {
-                            track_meta.album = format!("{}", tag.value);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-
-        // If probe-level metadata yielded nothing, try format-level metadata.
-        // format_reader.metadata().current() accesses metadata parsed INSIDE the
-        // container (e.g., Vorbis comments in FLAC/OGG, RIFF/INFO in WAV).
-        if track_meta.title.is_empty() && track_meta.album.is_empty() && track_meta.artist.is_empty() {
-            if let Some(revision) = probe_result.format.metadata().current() {
-                for tag in revision.tags() {
-                    match tag.std_key {
-                        Some(StandardTagKey::TrackTitle) => {
-                            track_meta.title = format!("{}", tag.value);
-                        }
-                        Some(StandardTagKey::Artist) => {
-                            track_meta.artist = format!("{}", tag.value);
-                        }
-                        Some(StandardTagKey::Album) => {
-                            track_meta.album = format!("{}", tag.value);
+                        symphonia::core::meta::StandardTag::Album(v) => {
+                            track_meta.album = v.to_string();
                         }
                         _ => {}
                     }
                 }
             }
         }
-
-        let format_reader = probe_result.format;
 
         // 3. Get default audio track
         let track = format_reader
-            .default_track()
+            .default_track(TrackType::Audio)
             .ok_or_else(|| AudioError::Format("no default audio track found".to_string()))?;
 
         let track_id = track.id;
 
         // 4. Extract AudioFormat from track codec params
-        let codec_params = &track.codec_params;
+        let codec_params = track.codec_params.as_ref().and_then(|cp| cp.audio());
 
-        let sample_rate = codec_params
-            .sample_rate
-            .unwrap_or(44100);
+        let sample_rate = codec_params.and_then(|cp| cp.sample_rate).unwrap_or(44100);
         let channels = codec_params
-            .channels
+            .and_then(|cp| cp.channels.as_ref())
             .map(|c| c.count() as u16)
             .unwrap_or(2);
 
-        // Calculate total samples from duration and time_base
-        let total_samples = if let (Some(time_base), Some(duration_frames)) =
-            (codec_params.time_base, codec_params.n_frames)
-        {
-            let time = time_base.calc_time(duration_frames);
-            ((time.seconds as f64 + time.frac) * sample_rate as f64) as u64
-        } else {
-            // Fall back to n_frames if available
-            codec_params.n_frames.unwrap_or(0)
-        };
+        // Calculate total samples from duration/num_frames and time_base
+        let mut total_samples =
+            if let (Some(time_base), Some(duration_frames)) = (track.time_base, track.num_frames) {
+                time_base
+                    .calc_time(symphonia::core::units::Timestamp::from(
+                        duration_frames as i64,
+                    ))
+                    .map(|time| (time.as_secs_f64() * sample_rate as f64) as u64)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+
+        // Fallback to track.duration if total_samples is 0 (useful for formats like M4A/AAC in Symphonia 0.6)
+        if total_samples == 0 {
+            if let (Some(time_base), Some(duration)) = (track.time_base, track.duration) {
+                total_samples = time_base
+                    .calc_time(symphonia::core::units::Timestamp::from(
+                        duration.get() as i64
+                    ))
+                    .map(|time| (time.as_secs_f64() * sample_rate as f64) as u64)
+                    .unwrap_or(0);
+            }
+        }
+
+        // Fall back to num_frames if total_samples is still 0
+        if total_samples == 0 {
+            total_samples = track.num_frames.unwrap_or(0);
+        }
+
+        // Extract codec name from track codec params
+        let codec_name =
+            if let Some(audio_params) = track.codec_params.as_ref().and_then(|cp| cp.audio()) {
+                match audio_params.codec {
+                    CODEC_ID_MP3 => "MP3".to_string(),
+                    CODEC_ID_FLAC => "FLAC".to_string(),
+                    CODEC_ID_AAC => "AAC".to_string(),
+                    CODEC_ID_ALAC => "ALAC".to_string(),
+                    CODEC_ID_VORBIS => "Vorbis".to_string(),
+                    CODEC_ID_OPUS => "Opus".to_string(),
+                    id if id == CODEC_ID_PCM_S16LE
+                        || id == CODEC_ID_PCM_S16BE
+                        || id == CODEC_ID_PCM_S24LE
+                        || id == CODEC_ID_PCM_S24BE
+                        || id == CODEC_ID_PCM_S32LE
+                        || id == CODEC_ID_PCM_S32BE
+                        || id == CODEC_ID_PCM_F32LE
+                        || id == CODEC_ID_PCM_F32BE
+                        || id == CODEC_ID_PCM_U8 =>
+                    {
+                        "PCM".to_string()
+                    }
+                    _ => "Audio".to_string(),
+                }
+            } else {
+                "Audio".to_string()
+            };
 
         let audio_format = AudioFormat {
             sample_rate,
             channels,
             total_samples,
+            codec_name,
         };
 
         // 5. Create decoder
-        let dec_opts = DecoderOptions {
-            verify: false,
-        };
-
+        let dec_opts: AudioDecoderOptions = Default::default();
         let decoder = symphonia::default::get_codecs()
-            .make(&codec_params, &dec_opts)
+            .make_audio_decoder(
+                track
+                    .codec_params
+                    .as_ref()
+                    .ok_or_else(|| AudioError::Format("missing codec params".to_string()))?
+                    .audio()
+                    .ok_or_else(|| AudioError::Format("track is not audio".to_string()))?,
+                &dec_opts,
+            )
             .map_err(|e| AudioError::Decode(e.to_string()))?;
 
-        Ok((LoadedAudio {
-            format: audio_format,
-            decoder,
-            format_reader,
-            total_samples,
-            track_id,
-        }, track_meta))
+        Ok((
+            LoadedAudio {
+                format: audio_format,
+                decoder,
+                format_reader,
+                total_samples,
+                track_id,
+            },
+            track_meta,
+        ))
     }
 }
 
@@ -209,11 +236,11 @@ impl Default for AudioLoader {
     }
 }
 
-/// Decode a single packet into interleaved f32 samples using SampleBuffer.
+/// Decode a single packet into interleaved f32 samples.
 /// Returns None if the decoded data is not PCM f32.
 pub fn decode_packet_to_f32(
-    decoder: &mut dyn symphonia::core::codecs::Decoder,
-    packet: &symphonia::core::formats::Packet,
+    decoder: &mut dyn AudioDecoder,
+    packet: &symphonia::core::packet::Packet,
 ) -> Result<Vec<f32>, AudioError> {
     let audio_buf = decoder
         .decode(packet)
@@ -224,15 +251,13 @@ pub fn decode_packet_to_f32(
         return Ok(Vec::new());
     }
 
-    let spec = audio_buf.spec();
-    let n_channels = spec.channels.count();
-    let _n_samples = n_frames * n_channels;
+    let n_channels = audio_buf.spec().channels().count();
+    let n_samples = n_frames * n_channels;
 
-    // Create a SampleBuffer for f32 interleaved output
-    let mut sample_buf = SampleBuffer::<f32>::new(n_frames as u64, *spec);
-    sample_buf.copy_interleaved_ref(audio_buf);
+    let mut samples = Vec::with_capacity(n_samples);
+    audio_buf.copy_to_vec_interleaved(&mut samples);
 
-    Ok(sample_buf.samples().to_vec())
+    Ok(samples)
 }
 
 #[cfg(test)]
@@ -291,7 +316,10 @@ mod tests {
         let (loaded, _meta) = result.unwrap();
         assert_eq!(loaded.format.sample_rate, 44100);
         assert_eq!(loaded.format.channels, 1);
-        assert!(loaded.format.total_samples > 0, "total_samples should be > 0");
+        assert!(
+            loaded.format.total_samples > 0,
+            "total_samples should be > 0"
+        );
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
@@ -341,4 +369,3 @@ mod tests {
         let _ = std::fs::remove_dir(&dir);
     }
 }
-

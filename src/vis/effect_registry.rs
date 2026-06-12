@@ -1,7 +1,9 @@
 use super::effect_trait::VisualEffect;
-use crate::renderer::RenderConfig;
-use crate::shaders::{ShaderFormat, ShaderSource, Diagnostic, read_shader_source, load_shader_as_effect};
 use crate::engine::state::EngineState;
+use crate::renderer::RenderConfig;
+use crate::shaders::{
+    Diagnostic, ShaderFormat, ShaderSource, load_shader_as_effect, read_shader_source,
+};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -30,6 +32,8 @@ pub struct EffectRegistry {
     pub cache: Vec<(String, Box<dyn VisualEffect>)>,
     pub active: usize,
     pub in_flight: Arc<Mutex<HashSet<String>>>,
+    dev_mode: bool,
+    last_preset_skipped_reason: Option<String>,
 }
 
 impl EffectRegistry {
@@ -39,6 +43,8 @@ impl EffectRegistry {
             cache: Vec::new(),
             active: 0,
             in_flight: Arc::new(Mutex::new(HashSet::new())),
+            dev_mode: false,
+            last_preset_skipped_reason: None,
         }
     }
 
@@ -122,15 +128,24 @@ impl EffectRegistry {
             return Err("No presets registered".to_string());
         }
         let idx = index % self.presets.len();
-        let name = self.presets[idx].name.clone();
 
         // Check cache
-        if let Some(pos) = self.cache.iter().position(|(n, _)| n == &name) {
+        if let Some(pos) = self
+            .cache
+            .iter()
+            .position(|(n, _)| n == &self.presets[idx].name)
+        {
             // Move to end (MRU)
             let item = self.cache.remove(pos);
             self.cache.push(item);
-            return Ok(&mut self.cache.last_mut().expect("cache: non-empty — just inserted").1);
+            return Ok(&mut self
+                .cache
+                .last_mut()
+                .expect("cache: non-empty — just inserted")
+                .1);
         }
+
+        let name = self.presets[idx].name.clone();
 
         // Compile on-demand
         let source = self.presets[idx].source.clone();
@@ -146,28 +161,48 @@ impl EffectRegistry {
                 Box::new(spec)
             }
             PresetSource::File(path, _format) => {
-                let shader_source = match self.presets[idx].shader_source.as_mut() {
-                    Some(src) => src,
-                    None => {
-                        let src = read_shader_source(path)
-                            .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
-                        self.presets[idx].shader_source = Some(src);
-                        self.presets[idx].shader_source.as_mut().unwrap()
+                // Ensure shader_source is loaded and update name from it
+                if self.presets[idx].shader_source.is_none() {
+                    let src = read_shader_source(path)
+                        .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
+                    self.presets[idx].shader_source = Some(src);
+                }
+                if let Some(ref src) = self.presets[idx].shader_source {
+                    if !src.name.is_empty() && src.name != name {
+                        self.presets[idx].name = src.name.clone();
                     }
-                };
-                let dynamic_effect = load_shader_as_effect(shader_source, device, config)
-                    .map_err(|e| format!("Failed to compile dynamic effect '{}': {}", name, e))?;
-                Box::new(dynamic_effect)
+                }
+                let effect_name = self.presets[idx].name.clone();
+                // Drop the shared borrow to self.presets[idx].shader_source
+                let shader_source = self.presets[idx]
+                    .shader_source
+                    .as_mut()
+                    .expect("shader_source present after ensuring it");
+                match load_shader_as_effect(shader_source, device, config) {
+                    Ok(effect) => Box::new(effect),
+                    Err(e) => {
+                        let msg =
+                            format!("Failed to compile dynamic effect '{}': {}", effect_name, e);
+                        self.report_preset_skipped(format!("{}: {}", effect_name, e));
+                        return Err(msg);
+                    }
+                }
             }
         };
 
+        let final_name = self.presets[idx].name.clone();
+
         // Insert into cache
-        self.cache.push((name.clone(), effect));
+        self.cache.push((final_name.clone(), effect));
         if self.cache.len() > self.cache_capacity() {
             self.cache.remove(0); // Eject oldest
         }
 
-        Ok(&mut self.cache.last_mut().expect("cache: non-empty — just inserted").1)
+        Ok(&mut self
+            .cache
+            .last_mut()
+            .expect("cache: non-empty — just inserted")
+            .1)
     }
 
     pub fn trigger_prefetch(
@@ -200,7 +235,11 @@ impl EffectRegistry {
 
                 // Mark as in-flight
                 in_flight_guard.insert(name.clone());
-                (name, registry.presets[idx].source.clone(), registry.presets[idx].shader_source.clone())
+                (
+                    name,
+                    registry.presets[idx].source.clone(),
+                    registry.presets[idx].shader_source.clone(),
+                )
             } else {
                 return;
             }
@@ -211,31 +250,37 @@ impl EffectRegistry {
         std::thread::Builder::new()
             .name(format!("prefetch-{}", name))
             .spawn(move || {
-                let effect_res: Result<(Box<dyn VisualEffect>, Option<ShaderSource>), String> = match &source {
-                    PresetSource::BuiltInEqualiser => {
-                        let mut eq = crate::vis::equaliser_bars::EqualiserBarsEffect::new();
-                        eq.init(&device, &config);
-                        Ok((Box::new(eq), None))
-                    }
-                    PresetSource::BuiltInSpectrogram => {
-                        let mut spec = crate::vis::spectrogram::SpectrogramEffect::new();
-                        spec.init(&device, &config);
-                        Ok((Box::new(spec), None))
-                    }
-                    PresetSource::File(path, _format) => {
-                        let read_res = match shader_source {
-                            Some(s) => Ok(s),
-                            None => read_shader_source(path).map_err(|e| format!("Prefetch read error: {}", e)),
-                        };
-                        match read_res {
-                            Ok(mut src) => match load_shader_as_effect(&mut src, &device, &config) {
-                                Ok(dynamic_effect) => Ok((Box::new(dynamic_effect), Some(src))),
-                                Err(e) => Err(format!("Prefetch compile error: {}", e)),
-                            },
-                            Err(e) => Err(e),
+                let effect_res: Result<(Box<dyn VisualEffect>, Option<ShaderSource>), String> =
+                    match &source {
+                        PresetSource::BuiltInEqualiser => {
+                            let mut eq = crate::vis::equaliser_bars::EqualiserBarsEffect::new();
+                            eq.init(&device, &config);
+                            Ok((Box::new(eq), None))
                         }
-                    }
-                };
+                        PresetSource::BuiltInSpectrogram => {
+                            let mut spec = crate::vis::spectrogram::SpectrogramEffect::new();
+                            spec.init(&device, &config);
+                            Ok((Box::new(spec), None))
+                        }
+                        PresetSource::File(path, _format) => {
+                            let read_res = match shader_source {
+                                Some(s) => Ok(s),
+                                None => read_shader_source(path)
+                                    .map_err(|e| format!("Prefetch read error: {}", e)),
+                            };
+                            match read_res {
+                                Ok(mut src) => {
+                                    match load_shader_as_effect(&mut src, &device, &config) {
+                                        Ok(dynamic_effect) => {
+                                            Ok((Box::new(dynamic_effect), Some(src)))
+                                        }
+                                        Err(e) => Err(format!("Prefetch compile error: {}", e)),
+                                    }
+                                }
+                                Err(e) => Err(e),
+                            }
+                        }
+                    };
 
                 // Insert into cache and remove from in-flight
                 let mut guard = lock_safe(&self_arc_clone);
@@ -245,26 +290,44 @@ impl EffectRegistry {
                     if let Ok((effect, updated_src)) = effect_res {
                         // Store the loaded/transpiled shader source back in the metadata
                         if let Some(idx) = registry.find_by_name(&name) {
-                            if registry.presets[idx].shader_source.is_none() && updated_src.is_some() {
-                                registry.presets[idx].shader_source = updated_src;
+                            if let Some(ref new_src) = updated_src {
+                                let should_update = match registry.presets[idx].shader_source {
+                                    None => true,
+                                    Some(ref old_src) => old_src.hash == new_src.hash,
+                                };
+                                if should_update {
+                                    // Update preset name from shader source (JSON name field may differ from file stem)
+                                    if !new_src.name.is_empty() && new_src.name != name {
+                                        let old_name = registry.presets[idx].name.clone();
+                                        registry.presets[idx].name = new_src.name.clone();
+                                        tracing::info!(
+                                            "Prefetch: renamed preset from '{}' to '{}'",
+                                            old_name,
+                                            new_src.name
+                                        );
+                                    }
+                                    registry.presets[idx].shader_source = updated_src;
+                                }
                             }
-                        }
 
-                        // Ensure it wasn't compiled by another thread/path in the meantime
-                        if !registry.cache.iter().any(|(n, _)| n == &name) {
-                            registry.cache.push((name.clone(), effect));
-                            if registry.cache.len() > registry.cache_capacity() {
-                                registry.cache.remove(0);
+                            let cache_name = registry.presets[idx].name.clone();
+
+                            // Ensure it wasn't compiled by another thread/path in the meantime
+                            if !registry.cache.iter().any(|(n, _)| n == &cache_name) {
+                                registry.cache.push((cache_name.clone(), effect));
+                                if registry.cache.len() > registry.cache_capacity() {
+                                    registry.cache.remove(0);
+                                }
+                                tracing::info!("Prefetched and cached preset: {}", cache_name);
                             }
-                            tracing::info!("Prefetched and cached preset: {}", name);
                         }
                     } else if let Err(e) = effect_res {
                         tracing::debug!("Prefetch compilation failed for '{}': {}", name, e);
-                        let _ = crate::shaders::write_error_entry(&name, &e);
+                        crate::shaders::log_shader_error(&name, &e);
                         if let Some(ref state_arc) = state {
                             if let Ok(mut s) = state_arc.lock() {
-                                s.last_hot_reload_error = Some(e.clone());
-                                s.hot_reload_error_frames_remaining = 120;
+                                s.transient.last_hot_reload_error = Some(e.clone());
+                                s.transient.hot_reload_error_frames_remaining = 120;
                             }
                         }
                     }
@@ -300,7 +363,8 @@ impl EffectRegistry {
     }
 
     pub fn remove_effect(&mut self, name: &str) -> Result<usize, String> {
-        let idx = self.find_by_name(name)
+        let idx = self
+            .find_by_name(name)
             .ok_or_else(|| format!("Effect '{}' not found in registry for removal", name))?;
 
         self.presets.remove(idx);
@@ -320,6 +384,21 @@ impl EffectRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.presets.is_empty()
+    }
+
+    pub fn set_dev_mode(&mut self, dev_mode: bool) {
+        self.dev_mode = dev_mode;
+    }
+
+    pub fn report_preset_skipped(&mut self, reason: String) {
+        tracing::warn!("preset skipped: {}", reason);
+        if self.dev_mode {
+            self.last_preset_skipped_reason = Some(reason);
+        }
+    }
+
+    pub fn take_preset_skipped_reason(&mut self) -> Option<String> {
+        self.last_preset_skipped_reason.take()
     }
 }
 
@@ -343,14 +422,16 @@ mod tests {
             _time: f32,
             _dt: f32,
             _resolution: (u32, u32),
-        ) {}
+        ) {
+        }
         fn render(
             &self,
             _encoder: &mut wgpu::CommandEncoder,
             _target_view: &wgpu::TextureView,
             _intermediate_view: Option<&wgpu::TextureView>,
             _feedback_view: Option<&wgpu::TextureView>,
-        ) {}
+        ) {
+        }
     }
 
     #[test]
@@ -367,7 +448,9 @@ mod tests {
         assert_eq!(registry.cache[0].0, "effect_1");
 
         // Register the 16th effect - should evict the first one
-        registry.register(Box::new(DummyEffect { name: "effect_16".to_string() }));
+        registry.register(Box::new(DummyEffect {
+            name: "effect_16".to_string(),
+        }));
         assert_eq!(registry.cache.len(), 15);
         assert_eq!(registry.cache[0].0, "effect_2");
         assert_eq!(registry.cache[14].0, "effect_16");
@@ -386,7 +469,12 @@ mod tests {
         assert_eq!(registry.cache[0].0, "effect_1");
 
         // Replace/update effect_2 - it should move to the end of the cache (MRU)
-        registry.replace_at(1, Box::new(DummyEffect { name: "effect_2".to_string() }));
+        registry.replace_at(
+            1,
+            Box::new(DummyEffect {
+                name: "effect_2".to_string(),
+            }),
+        );
         assert_eq!(registry.cache.len(), 5);
         assert_eq!(registry.cache[4].0, "effect_2");
         assert_eq!(registry.cache[0].0, "effect_1");
@@ -396,10 +484,12 @@ mod tests {
     #[test]
     fn test_remove_effect() {
         let mut registry = EffectRegistry::new();
-        registry.register(Box::new(DummyEffect { name: "test_effect".to_string() }));
+        registry.register(Box::new(DummyEffect {
+            name: "test_effect".to_string(),
+        }));
         assert_eq!(registry.cache.len(), 1);
         assert!(registry.cache.iter().any(|(name, _)| name == "test_effect"));
-        
+
         let remove_res = registry.remove_effect("test_effect");
         assert!(remove_res.is_ok());
         assert_eq!(registry.cache.len(), 0);
@@ -412,13 +502,17 @@ mod tests {
         // Dynamic capacity is 15.max(presets.len() / 2)
         // With 10 presets, capacity is 15
         for i in 1..=10 {
-            registry.register(Box::new(DummyEffect { name: format!("effect_{}", i) }));
+            registry.register(Box::new(DummyEffect {
+                name: format!("effect_{}", i),
+            }));
         }
         assert_eq!(registry.cache_capacity(), 15);
 
         // With 40 presets, capacity is 20
         for i in 11..=40 {
-            registry.register(Box::new(DummyEffect { name: format!("effect_{}", i) }));
+            registry.register(Box::new(DummyEffect {
+                name: format!("effect_{}", i),
+            }));
         }
         assert_eq!(registry.cache_capacity(), 20);
     }

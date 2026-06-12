@@ -2,7 +2,9 @@ use wgpu;
 
 /// Create a texture view from a dummy texture.
 pub fn dummy_view_helper(tex: &Option<wgpu::Texture>) -> wgpu::TextureView {
-    tex.as_ref().expect("dummy_texture: created in DynamicEffect::init() or equivalent").create_view(&wgpu::TextureViewDescriptor::default())
+    tex.as_ref()
+        .expect("dummy_texture: created in DynamicEffect::init() or equivalent")
+        .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 /// Create the standard bind group for a DynamicEffect.
@@ -101,6 +103,8 @@ pub fn recreate_bind_groups_milkdrop(
     milkdrop_uniform_buffer: Option<&wgpu::Buffer>,
     sampler: &wgpu::Sampler,
     dummy_texture: &Option<wgpu::Texture>,
+    blur_textures: &[Option<(wgpu::Texture, wgpu::TextureView)>],
+    rand_textures: &[Option<(wgpu::Texture, wgpu::TextureView)>],
     audio_view: &wgpu::TextureView,
     feedback_view: &wgpu::TextureView,
     intermediate_view: &wgpu::TextureView,
@@ -149,12 +153,32 @@ pub fn recreate_bind_groups_milkdrop(
         resource: wgpu::BindingResource::Sampler(sampler),
     });
     for n in 1..10 {
+        let tex_binding = (4 + n * 2) as u32;
+        let samp_binding = (4 + n * 2 + 1) as u32;
+        // Bind blur textures at iChannels 5-7 (bindings 14-19)
+        // Bind rand atlas at iChannel 8 (bindings 20-21)
+        let tex_view = if n >= 5 && n <= 7 {
+            let blur_idx = (n - 5) as usize;
+            if let Some((_, ref view)) = blur_textures[blur_idx] {
+                view
+            } else {
+                &dummy_view
+            }
+        } else if n == 8 {
+            if let Some((_, ref view)) = rand_textures[0] {
+                view
+            } else {
+                &dummy_view
+            }
+        } else {
+            &dummy_view
+        };
         warp_entries.push(wgpu::BindGroupEntry {
-            binding: (4 + n * 2) as u32,
-            resource: wgpu::BindingResource::TextureView(&dummy_view),
+            binding: tex_binding,
+            resource: wgpu::BindingResource::TextureView(tex_view),
         });
         warp_entries.push(wgpu::BindGroupEntry {
-            binding: (4 + n * 2 + 1) as u32,
+            binding: samp_binding,
             resource: wgpu::BindingResource::Sampler(sampler),
         });
     }
@@ -205,12 +229,30 @@ pub fn recreate_bind_groups_milkdrop(
         resource: wgpu::BindingResource::Sampler(sampler),
     });
     for n in 1..10 {
+        let tex_binding = (4 + n * 2) as u32;
+        let samp_binding = (4 + n * 2 + 1) as u32;
+        let tex_view = if n >= 5 && n <= 7 {
+            let blur_idx = (n - 5) as usize;
+            if let Some((_, ref view)) = blur_textures[blur_idx] {
+                view
+            } else {
+                &dummy_view
+            }
+        } else if n == 8 {
+            if let Some((_, ref view)) = rand_textures[0] {
+                view
+            } else {
+                &dummy_view
+            }
+        } else {
+            &dummy_view
+        };
         comp_entries.push(wgpu::BindGroupEntry {
-            binding: (4 + n * 2) as u32,
-            resource: wgpu::BindingResource::TextureView(&dummy_view),
+            binding: tex_binding,
+            resource: wgpu::BindingResource::TextureView(tex_view),
         });
         comp_entries.push(wgpu::BindGroupEntry {
-            binding: (4 + n * 2 + 1) as u32,
+            binding: samp_binding,
             resource: wgpu::BindingResource::Sampler(sampler),
         });
     }

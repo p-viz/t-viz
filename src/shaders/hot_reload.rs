@@ -47,34 +47,6 @@ impl HotReloadHandler {
         }
     }
 
-    /// Read a file with retry logic for transient IO errors (Windows file lock
-    /// contention, antivirus scanning, etc.). Retries up to `max_retries` times
-    /// with `delay` between attempts.
-    fn read_with_retry(path: &std::path::Path, max_retries: usize, delay: Duration) -> Result<String, String> {
-        let mut last_err = None;
-        for attempt in 0..=max_retries {
-            match std::fs::read_to_string(path) {
-                Ok(contents) => return Ok(contents),
-                Err(e) if attempt < max_retries => {
-                    tracing::debug!(
-                        "Hot-reload read attempt {} failed for {}, retrying in {:?} (error: {})",
-                        attempt + 1,
-                        path.display(),
-                        delay,
-                        e
-                    );
-                    std::thread::sleep(delay);
-                    last_err = Some(e);
-                }
-                Err(e) => {
-                    return Err(format!("Failed to read {} after {} retries: {}", path.display(), max_retries, e));
-                }
-            }
-        }
-        Err(format!("Failed to read {} after {} retries: {}", path.display(), max_retries,
-            last_err.map(|e| e.to_string()).unwrap_or_else(|| "no retries attempted".to_string())))
-    }
-
     /// Handle a file change event for a preset file.
     ///
     /// Runs the full hot-reload pipeline:
@@ -88,7 +60,10 @@ impl HotReloadHandler {
         }
 
         if let Some(ref watch_file) = self.watch_file {
-            let match_found = match (std::fs::canonicalize(changed_path), std::fs::canonicalize(watch_file)) {
+            let match_found = match (
+                std::fs::canonicalize(changed_path),
+                std::fs::canonicalize(watch_file),
+            ) {
                 (Ok(p1), Ok(p2)) => p1 == p2,
                 _ => changed_path == watch_file,
             };
@@ -103,40 +78,48 @@ impl HotReloadHandler {
             .unwrap_or("unknown")
             .to_string();
 
-        // 1. Read the changed file with retry logic
-        let mut shader_source = match crate::shaders::read_shader_source(changed_path) {
-            Ok(src) => src,
-            Err(_e) => {
-                tracing::info!("Hot-reload read failed for {}, attempting retries...", changed_path.display());
-                match Self::read_with_retry(changed_path, 3, Duration::from_millis(50)) {
-                    Ok(contents) => {
-                        let format = crate::shaders::detect_format(changed_path, &contents);
-                        let isf_metadata = crate::shaders::isf::extract_isf_block(&contents)
-                            .and_then(|json_str| crate::shaders::isf::deserialize_isf(&json_str).ok());
-                        let hash = {
-                            use std::hash::{Hash, Hasher};
-                            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                            contents.hash(&mut hasher);
-                            hasher.finish()
-                        };
-                        crate::shaders::ShaderSource {
-                            path: changed_path.to_path_buf(),
-                            name: shader_name.clone(),
-                            source: contents,
-                            format,
-                            isf_metadata,
-                            shadertoy_metadata: None,
-                            hash,
-                            cached_wgsl: None,
-                            cached_warp_wgsl: None,
-                            cached_comp_wgsl: None,
-                        }
-                    },
-                    Err(e) => {
-                        tracing::warn!("Hot-reload read error for {} after retries: {}", changed_path.display(), e);
-                        self.set_error_state(&shader_name, &format!("Read failed: {}", e));
-                        return;
+        // 1. Read the changed file with retry logic calling read_shader_source directly
+        let mut shader_source = {
+            let mut last_err = None;
+            let max_retries = 3;
+            let delay = Duration::from_millis(50);
+            let mut temp_source = None;
+
+            for attempt in 0..=max_retries {
+                match crate::shaders::read_shader_source(changed_path) {
+                    Ok(src) => {
+                        temp_source = Some(src);
+                        break;
                     }
+                    Err(e) => {
+                        if attempt < max_retries {
+                            tracing::info!(
+                                "Hot-reload read attempt {} failed for {}, retrying in {:?} (error: {})",
+                                attempt + 1,
+                                changed_path.display(),
+                                delay,
+                                e
+                            );
+                            std::thread::sleep(delay);
+                            last_err = Some(e);
+                        } else {
+                            last_err = Some(e);
+                        }
+                    }
+                }
+            }
+
+            match temp_source {
+                Some(src) => src,
+                None => {
+                    let e = last_err.unwrap_or_else(|| "unknown error".to_string());
+                    tracing::warn!(
+                        "Hot-reload read error for {} after retries: {}",
+                        changed_path.display(),
+                        e
+                    );
+                    self.set_error_state(&shader_name, &format!("Read failed: {}", e));
+                    return;
                 }
             }
         };
@@ -155,7 +138,8 @@ impl HotReloadHandler {
                             shader_source.cached_wgsl = existing_src.cached_wgsl.clone();
                             shader_source.cached_warp_wgsl = existing_src.cached_warp_wgsl.clone();
                             shader_source.cached_comp_wgsl = existing_src.cached_comp_wgsl.clone();
-                            shader_source.shadertoy_metadata = existing_src.shadertoy_metadata.clone();
+                            shader_source.shadertoy_metadata =
+                                existing_src.shadertoy_metadata.clone();
                             shader_source.isf_metadata = existing_src.isf_metadata.clone();
                         }
                     }
@@ -171,10 +155,20 @@ impl HotReloadHandler {
         // 2. Load the shader as an effect only if it is active or cached (done outside the lock)
         let effect_res = if is_active_or_cached {
             if hash_matches {
-                tracing::info!("Hot-reload: Shader hash unchanged for {}, skipping Naga transpilation.", shader_source.name);
+                tracing::info!(
+                    "Hot-reload: Shader hash unchanged for {}, skipping Naga transpilation.",
+                    shader_source.name
+                );
             }
-            let config_guard = self.config.lock().unwrap();
-            match crate::shaders::load_shader_as_effect(&mut shader_source, &self.device, &config_guard) {
+            let config_guard = match self.config.lock() {
+                Ok(guard) => guard,
+                Err(poison) => poison.into_inner(),
+            };
+            match crate::shaders::load_shader_as_effect(
+                &mut shader_source,
+                &self.device,
+                &config_guard,
+            ) {
                 Ok(e) => Some(e),
                 Err(e) => {
                     tracing::warn!("Hot-reload compile error for {}: {}", shader_source.name, e);
@@ -190,7 +184,8 @@ impl HotReloadHandler {
         // Determine metadata
         let is_isf = crate::shaders::isf::extract_isf_block(&shader_source.source).is_some();
         let diagnostic = match &shader_source.format {
-            crate::shaders::ShaderFormat::GlslShaderToy | crate::shaders::ShaderFormat::GlslGeneric => {
+            crate::shaders::ShaderFormat::GlslShaderToy
+            | crate::shaders::ShaderFormat::GlslGeneric => {
                 crate::shaders::check_compatibility(&shader_source.source, is_isf).err()
             }
             _ => None,
@@ -201,6 +196,15 @@ impl HotReloadHandler {
             shader_source.format.clone()
         };
 
+        // Signal that effects changed (EngineState lock first, matching main loop ordering)
+        self.signal_effects_changed();
+
+        if let Some(ref diag) = diagnostic {
+            self.set_error_state(&shader_source.name, &diag.human_readable());
+        } else {
+            self.clear_error_state();
+        }
+
         // Update the registry and cache
         if let Ok(mut guard) = self.effects.lock() {
             if let Some(registry) = guard.as_mut() {
@@ -209,43 +213,70 @@ impl HotReloadHandler {
                 if let Some(effect) = effect_res {
                     // It was active/cached and compiled successfully
                     if let Some(idx) = existing_index {
-                        registry.presets[idx].source = crate::vis::effect_registry::PresetSource::File(shader_source.path.clone(), final_format);
+                        registry.presets[idx].source =
+                            crate::vis::effect_registry::PresetSource::File(
+                                shader_source.path.clone(),
+                                final_format,
+                            );
                         registry.presets[idx].diagnostic = diagnostic.clone();
                         registry.presets[idx].shader_source = Some(shader_source.clone());
                         registry.replace_at(idx, Box::new(effect));
-                        tracing::info!("Hot-reload updated active/cached effect: {}", shader_source.name);
+                        tracing::info!(
+                            "Hot-reload updated active/cached effect: {}",
+                            shader_source.name
+                        );
                     } else {
-                        registry.register_external(shader_source.name.clone(), shader_source.path.clone(), final_format, diagnostic.clone());
+                        registry.register_external(
+                            shader_source.name.clone(),
+                            shader_source.path.clone(),
+                            final_format,
+                            diagnostic.clone(),
+                        );
                         let idx = registry.presets.len() - 1;
                         registry.presets[idx].shader_source = Some(shader_source.clone());
                         registry.replace_at(idx, Box::new(effect));
-                        tracing::info!("Hot-reload registered and cached new effect: {}", shader_source.name);
+                        tracing::info!(
+                            "Hot-reload registered and cached new effect: {}",
+                            shader_source.name
+                        );
                     }
                 } else {
                     // Inactive/not cached, update metadata only and evict from cache just in case
                     if let Some(idx) = existing_index {
-                        registry.presets[idx].source = crate::vis::effect_registry::PresetSource::File(shader_source.path.clone(), final_format);
+                        registry.presets[idx].source =
+                            crate::vis::effect_registry::PresetSource::File(
+                                shader_source.path.clone(),
+                                final_format,
+                            );
                         registry.presets[idx].diagnostic = diagnostic.clone();
                         registry.presets[idx].shader_source = Some(shader_source.clone());
-                        tracing::info!("Hot-reload updated metadata for inactive effect: {}", shader_source.name);
+                        tracing::info!(
+                            "Hot-reload updated metadata for inactive effect: {}",
+                            shader_source.name
+                        );
                     } else {
-                        registry.register_external(shader_source.name.clone(), shader_source.path.clone(), final_format, diagnostic.clone());
+                        registry.register_external(
+                            shader_source.name.clone(),
+                            shader_source.path.clone(),
+                            final_format,
+                            diagnostic.clone(),
+                        );
                         let idx = registry.presets.len() - 1;
                         registry.presets[idx].shader_source = Some(shader_source.clone());
-                        tracing::info!("Hot-reload registered new inactive effect: {}", shader_source.name);
+                        tracing::info!(
+                            "Hot-reload registered new inactive effect: {}",
+                            shader_source.name
+                        );
                     }
 
-                    if let Some(pos) = registry.cache.iter().position(|(n, _)| n == &shader_source.name) {
+                    if let Some(pos) = registry
+                        .cache
+                        .iter()
+                        .position(|(n, _)| n == &shader_source.name)
+                    {
                         registry.cache.remove(pos);
                     }
                 }
-
-                if let Some(ref diag) = diagnostic {
-                    self.set_error_state(&shader_source.name, &diag.human_readable());
-                } else {
-                    self.clear_error_state();
-                }
-                self.signal_effects_changed();
             }
         }
     }
@@ -254,15 +285,15 @@ impl HotReloadHandler {
     /// main loop can clear crossfade state and re-index presets.
     fn signal_effects_changed(&self) {
         if let Ok(mut s) = self.state.lock() {
-            s.effects_dirty = true;
+            s.transient.effects_dirty = true;
         }
     }
 
     /// Set the hot-reload error state for info bar display.
     fn set_error_state(&self, shader_name: &str, error_message: &str) {
         if let Ok(mut s) = self.state.lock() {
-            s.last_hot_reload_error = Some(error_message.to_string());
-            s.hot_reload_error_frames_remaining = 120;
+            s.transient.last_hot_reload_error = Some(error_message.to_string());
+            s.transient.hot_reload_error_frames_remaining = 120;
         }
         (self.write_error)(shader_name, error_message);
     }
@@ -270,7 +301,7 @@ impl HotReloadHandler {
     /// Clear the hot-reload error state.
     fn clear_error_state(&self) {
         if let Ok(mut s) = self.state.lock() {
-            s.last_hot_reload_error = None;
+            s.transient.last_hot_reload_error = None;
         }
     }
 
@@ -303,13 +334,14 @@ impl HotReloadHandler {
             .unwrap_or("unknown")
             .to_string();
 
+        self.clear_error_state();
+        self.signal_effects_changed();
+
         if let Ok(mut guard) = self.effects.lock() {
             if let Some(registry) = guard.as_mut() {
                 match registry.remove_effect(&name) {
                     Ok(idx) => {
                         tracing::info!("Hot-reload removed effect: {} (index {})", name, idx);
-                        self.clear_error_state();
-                        self.signal_effects_changed();
                     }
                     Err(e) => {
                         tracing::warn!("Hot-reload remove failed for {}: {}", name, e);
@@ -368,7 +400,10 @@ pub fn watch_shader_directory(
                         // Create: new files (copies, downloads)
                         // Modify: standard file modifications (editors, hot-reload tools)
                         // Other: unclassified events that may carry file change info
-                        if matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_) | EventKind::Other) {
+                        if matches!(
+                            event.kind,
+                            EventKind::Modify(_) | EventKind::Create(_) | EventKind::Other
+                        ) {
                             // Process all paths in the event (not just the first one)
                             for path in &event.paths {
                                 if is_preset_file(path) {
@@ -401,7 +436,12 @@ pub fn watch_shader_directory(
 fn is_preset_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| matches!(e.to_lowercase().as_str(), "wgsl" | "glsl" | "frag" | "fs" | "milk" | "json"))
+        .map(|e| {
+            matches!(
+                e.to_lowercase().as_str(),
+                "wgsl" | "glsl" | "frag" | "fs" | "milk" | "json"
+            )
+        })
         .unwrap_or(false)
 }
 
@@ -471,17 +511,20 @@ mod tests {
         // Test that error state can be set
         {
             let mut s = state.lock().unwrap();
-            s.last_hot_reload_error = Some("test error".to_string());
-            s.hot_reload_error_frames_remaining = 120;
-            assert_eq!(s.last_hot_reload_error, Some("test error".to_string()));
-            assert_eq!(s.hot_reload_error_frames_remaining, 120);
+            s.transient.last_hot_reload_error = Some("test error".to_string());
+            s.transient.hot_reload_error_frames_remaining = 120;
+            assert_eq!(
+                s.transient.last_hot_reload_error,
+                Some("test error".to_string())
+            );
+            assert_eq!(s.transient.hot_reload_error_frames_remaining, 120);
         }
 
         // Clear error state
         {
             let mut s = state.lock().unwrap();
-            s.last_hot_reload_error = None;
-            assert!(s.last_hot_reload_error.is_none());
+            s.transient.last_hot_reload_error = None;
+            assert!(s.transient.last_hot_reload_error.is_none());
         }
     }
 
@@ -493,17 +536,20 @@ mod tests {
         // Simulate set_error_state behavior
         {
             let mut s = state.lock().unwrap();
-            s.last_hot_reload_error = Some("test error".to_string());
-            s.hot_reload_error_frames_remaining = 120;
-            assert_eq!(s.last_hot_reload_error, Some("test error".to_string()));
-            assert_eq!(s.hot_reload_error_frames_remaining, 120);
+            s.transient.last_hot_reload_error = Some("test error".to_string());
+            s.transient.hot_reload_error_frames_remaining = 120;
+            assert_eq!(
+                s.transient.last_hot_reload_error,
+                Some("test error".to_string())
+            );
+            assert_eq!(s.transient.hot_reload_error_frames_remaining, 120);
         }
 
         // Simulate clear_error_state behavior
         {
             let mut s = state.lock().unwrap();
-            s.last_hot_reload_error = None;
-            assert!(s.last_hot_reload_error.is_none());
+            s.transient.last_hot_reload_error = None;
+            assert!(s.transient.last_hot_reload_error.is_none());
         }
     }
 

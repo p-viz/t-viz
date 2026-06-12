@@ -8,9 +8,27 @@ pub fn write_error_entry(preset_name: &str, reason: &str) -> std::io::Result<()>
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Cannot determine binary directory"))?;
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Cannot determine binary directory",
+            )
+        })?;
 
     let log_path = exe_dir.join("shader-errors.log");
+
+    // Truncate if log exceeds 1 MB to prevent silent disk fill
+    if log_path.exists() {
+        if let Ok(meta) = fs::metadata(&log_path) {
+            if meta.len() > 1_024_1024 {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .truncate(true)
+                    .open(&log_path)?;
+            }
+        }
+    }
+
     let entry = format!("{}\n", entry_line(preset_name, reason));
     fs::OpenOptions::new()
         .create(true)
@@ -21,9 +39,33 @@ pub fn write_error_entry(preset_name: &str, reason: &str) -> std::io::Result<()>
     Ok(())
 }
 
+/// Write a shader error entry; on failure, emit a tracing::warn so the
+/// user gets a signal that shader-errors.log is unwritable (e.g. when
+/// the binary directory is not user-writable).
+///
+/// This is the preferred call site for production code paths.
+pub fn log_shader_error(preset_name: &str, reason: &str) {
+    if let Err(e) = write_error_entry(preset_name, reason) {
+        tracing::warn!(
+            "Failed to write shader-errors.log entry for '{}': {}",
+            preset_name,
+            e
+        );
+    }
+}
+
 /// Format a single error entry line.
+/// Strips newlines and carriage returns to prevent log injection.
 fn entry_line(preset_name: &str, reason: &str) -> String {
-    format!("{} -> {}", preset_name, reason)
+    let clean_name: String = preset_name
+        .chars()
+        .filter(|c| *c != '\n' && *c != '\r')
+        .collect();
+    let clean_reason: String = reason
+        .chars()
+        .filter(|c| *c != '\n' && *c != '\r')
+        .collect();
+    format!("{} -> {}", clean_name, clean_reason)
 }
 
 /// Truncate the error log file next to the binary, creating it if it doesn't exist.
@@ -32,7 +74,12 @@ pub fn clear_error_log() -> std::io::Result<()> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Cannot determine binary directory"))?;
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Cannot determine binary directory",
+            )
+        })?;
 
     let log_path = exe_dir.join("shader-errors.log");
     fs::OpenOptions::new()
@@ -49,7 +96,10 @@ mod tests {
 
     #[test]
     fn test_entry_line_format() {
-        assert_eq!(entry_line("test.preset", "error reason"), "test.preset -> error reason");
+        assert_eq!(
+            entry_line("test.preset", "error reason"),
+            "test.preset -> error reason"
+        );
     }
 
     #[test]
@@ -75,5 +125,22 @@ mod tests {
         // Truncate the error log next to the test binary
         let result = clear_error_log();
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_log_shader_error_does_not_panic_on_failure() {
+        log_shader_error("test.preset", "test reason");
+    }
+
+    #[test]
+    fn test_entry_line_strips_newlines() {
+        let line = entry_line("shader\ninjected", "reason\ncrossed");
+        assert_eq!(line, "shaderinjected -> reasoncrossed");
+    }
+
+    #[test]
+    fn test_entry_line_strips_carriage_returns() {
+        let line = entry_line("shader\r", "reason\r\nnext");
+        assert_eq!(line, "shader -> reasonnext");
     }
 }

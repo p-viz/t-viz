@@ -978,11 +978,11 @@ pub fn transpile_milkdrop(
     let wgsl = match glsl_to_wgsl(&injected) {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("--- PREPROCESSED GLSL (MilkDrop) ---");
+            tracing::trace!("--- PREPROCESSED GLSL (MilkDrop) ---");
             for (i, line) in injected.lines().enumerate() {
-                eprintln!("{:4}: {}", i + 1, line);
+                tracing::trace!("{:4}: {}", i + 1, line);
             }
-            eprintln!("-------------------------------------");
+            tracing::trace!("-------------------------------------");
             return Err(e);
         }
     };

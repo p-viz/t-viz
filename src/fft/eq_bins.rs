@@ -1,4 +1,18 @@
 use rustfft::num_complex::Complex;
+use std::sync::LazyLock;
+
+/// Pre-computed Gaussian weights for offset in -3..=3: exp(-k^2 / 4.0)
+static GAUSSIAN_WEIGHTS: LazyLock<[f32; 7]> = LazyLock::new(|| {
+    [
+        (-9.0_f32 / 4.0).exp(),
+        (-4.0_f32 / 4.0).exp(),
+        (-1.0_f32 / 4.0).exp(),
+        1.0,
+        (-1.0_f32 / 4.0).exp(),
+        (-4.0_f32 / 4.0).exp(),
+        (-9.0_f32 / 4.0).exp(),
+    ]
+});
 
 /// Fixed FFT size used throughout the application.
 pub const FFT_SIZE: usize = 4096;
@@ -84,7 +98,7 @@ impl EqBinCenters {
                 for offset in -half_width..=half_width {
                     let raw_idx = (center_bin + offset as f32).round() as i32;
                     if raw_idx >= 0 && (raw_idx as usize) < num_raw {
-                        let gaussian = (-((offset as f32).powi(2)) / 4.0).exp();
+                        let gaussian = GAUSSIAN_WEIGHTS[(offset + 3) as usize];
                         let c = &spectrum[raw_idx as usize];
                         let mag = (c.re * c.re + c.im * c.im).sqrt();
                         sum += mag * gaussian;
@@ -192,7 +206,7 @@ impl LinearBinCenters {
                 for offset in -half_width..=half_width {
                     let raw_idx = (center_bin + offset as f32).round() as i32;
                     if raw_idx >= 0 && (raw_idx as usize) < num_raw {
-                        let gaussian = (-((offset as f32).powi(2)) / 4.0).exp();
+                        let gaussian = GAUSSIAN_WEIGHTS[(offset + 3) as usize];
                         let c = &spectrum[raw_idx as usize];
                         let mag = (c.re * c.re + c.im * c.im).sqrt();
                         sum += mag * gaussian;

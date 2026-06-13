@@ -32,6 +32,9 @@ pub(crate) struct AudioAnalysisState {
     pub(crate) milkdrop_treble_long_avg: f32,
     pub(crate) milkdrop_frame_count: usize,
     pub(crate) is_milkdrop: bool,
+    pub(crate) fft_attack: f32,
+    pub(crate) fft_decay: f32,
+    pub(crate) read_buf: Vec<f32>,
 }
 
 impl AudioAnalysisState {
@@ -73,6 +76,9 @@ impl AudioAnalysisState {
             milkdrop_treble_long_avg: 1.0,
             milkdrop_frame_count: 0,
             is_milkdrop: false,
+            fft_attack: 0.15,
+            fft_decay: 0.15,
+            read_buf: vec![0.0f32; FFT_SIZE * 2],
         }
     }
 }

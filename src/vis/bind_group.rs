@@ -1,3 +1,7 @@
+use crate::renderer::bindings::{
+    BINDING_FEEDBACK, BINDING_ISF_UNIFORM, BINDING_MILKDROP_Q, BINDING_SAMPLER, BINDING_STORAGE,
+    BINDING_UNIFORM, ichannel_sampler, ichannel_texture,
+};
 use wgpu;
 
 /// Create a texture view from a dummy texture.
@@ -26,61 +30,55 @@ pub fn recreate_bind_group(
 
     let mut entries = vec![
         wgpu::BindGroupEntry {
-            binding: 0,
+            binding: BINDING_UNIFORM,
             resource: uniform_buffer.as_entire_binding(),
         },
         wgpu::BindGroupEntry {
-            binding: 1,
+            binding: BINDING_STORAGE,
             resource: storage_buffer.as_entire_binding(),
         },
     ];
 
-    // ISF uniform buffer at binding 2
     if let Some(isf_buf) = isf_uniform_buffer {
         entries.push(wgpu::BindGroupEntry {
-            binding: 2,
+            binding: BINDING_ISF_UNIFORM,
             resource: isf_buf.as_entire_binding(),
         });
     }
 
-    // Feedback texture binding 3 and sampler binding 24
     entries.push(wgpu::BindGroupEntry {
-        binding: 3,
+        binding: BINDING_FEEDBACK,
         resource: wgpu::BindingResource::TextureView(feedback_view),
     });
     entries.push(wgpu::BindGroupEntry {
-        binding: 24,
+        binding: BINDING_SAMPLER,
         resource: wgpu::BindingResource::Sampler(sampler),
     });
 
-    // MilkDrop Q uniforms binding 25
     if let Some(milkdrop_buf) = milkdrop_uniform_buffer {
         entries.push(wgpu::BindGroupEntry {
-            binding: 25,
+            binding: BINDING_MILKDROP_Q,
             resource: milkdrop_buf.as_entire_binding(),
         });
     }
 
-    // iChannels 0..10
     // iChannel0 binds the audio texture
     entries.push(wgpu::BindGroupEntry {
-        binding: 4,
+        binding: ichannel_texture(0),
         resource: wgpu::BindingResource::TextureView(audio_view),
     });
     entries.push(wgpu::BindGroupEntry {
-        binding: 5,
+        binding: ichannel_sampler(0),
         resource: wgpu::BindingResource::Sampler(sampler),
     });
 
     for n in 1..10 {
-        let tex_binding = (4 + n * 2) as u32;
-        let samp_binding = (4 + n * 2 + 1) as u32;
         entries.push(wgpu::BindGroupEntry {
-            binding: tex_binding,
+            binding: ichannel_texture(n),
             resource: wgpu::BindingResource::TextureView(&dummy_view),
         });
         entries.push(wgpu::BindGroupEntry {
-            binding: samp_binding,
+            binding: ichannel_sampler(n),
             resource: wgpu::BindingResource::Sampler(sampler),
         });
     }
@@ -115,48 +113,44 @@ pub fn recreate_bind_groups_milkdrop(
     // 1. Warp bind group entries (reads from feedback_view)
     let mut warp_entries = vec![
         wgpu::BindGroupEntry {
-            binding: 0,
+            binding: BINDING_UNIFORM,
             resource: uniform_buffer.as_entire_binding(),
         },
         wgpu::BindGroupEntry {
-            binding: 1,
+            binding: BINDING_STORAGE,
             resource: storage_buffer.as_entire_binding(),
         },
     ];
     if let Some(isf_buf) = isf_uniform_buffer {
         warp_entries.push(wgpu::BindGroupEntry {
-            binding: 2,
+            binding: BINDING_ISF_UNIFORM,
             resource: isf_buf.as_entire_binding(),
         });
     }
     warp_entries.push(wgpu::BindGroupEntry {
-        binding: 3,
+        binding: BINDING_FEEDBACK,
         resource: wgpu::BindingResource::TextureView(feedback_view),
     });
     warp_entries.push(wgpu::BindGroupEntry {
-        binding: 24,
+        binding: BINDING_SAMPLER,
         resource: wgpu::BindingResource::Sampler(sampler),
     });
     if let Some(milkdrop_buf) = milkdrop_uniform_buffer {
         warp_entries.push(wgpu::BindGroupEntry {
-            binding: 25,
+            binding: BINDING_MILKDROP_Q,
             resource: milkdrop_buf.as_entire_binding(),
         });
     }
 
     warp_entries.push(wgpu::BindGroupEntry {
-        binding: 4,
+        binding: ichannel_texture(0),
         resource: wgpu::BindingResource::TextureView(audio_view),
     });
     warp_entries.push(wgpu::BindGroupEntry {
-        binding: 5,
+        binding: ichannel_sampler(0),
         resource: wgpu::BindingResource::Sampler(sampler),
     });
     for n in 1..10 {
-        let tex_binding = (4 + n * 2) as u32;
-        let samp_binding = (4 + n * 2 + 1) as u32;
-        // Bind blur textures at iChannels 5-7 (bindings 14-19)
-        // Bind rand atlas at iChannel 8 (bindings 20-21)
         let tex_view = if (5..=7).contains(&n) {
             let blur_idx = (n - 5) as usize;
             if let Some((_, ref view)) = blur_textures[blur_idx] {
@@ -174,11 +168,11 @@ pub fn recreate_bind_groups_milkdrop(
             &dummy_view
         };
         warp_entries.push(wgpu::BindGroupEntry {
-            binding: tex_binding,
+            binding: ichannel_texture(n),
             resource: wgpu::BindingResource::TextureView(tex_view),
         });
         warp_entries.push(wgpu::BindGroupEntry {
-            binding: samp_binding,
+            binding: ichannel_sampler(n),
             resource: wgpu::BindingResource::Sampler(sampler),
         });
     }
@@ -191,46 +185,44 @@ pub fn recreate_bind_groups_milkdrop(
     // 2. Composite bind group entries (reads from intermediate_view)
     let mut comp_entries = vec![
         wgpu::BindGroupEntry {
-            binding: 0,
+            binding: BINDING_UNIFORM,
             resource: uniform_buffer.as_entire_binding(),
         },
         wgpu::BindGroupEntry {
-            binding: 1,
+            binding: BINDING_STORAGE,
             resource: storage_buffer.as_entire_binding(),
         },
     ];
     if let Some(isf_buf) = isf_uniform_buffer {
         comp_entries.push(wgpu::BindGroupEntry {
-            binding: 2,
+            binding: BINDING_ISF_UNIFORM,
             resource: isf_buf.as_entire_binding(),
         });
     }
     comp_entries.push(wgpu::BindGroupEntry {
-        binding: 3,
+        binding: BINDING_FEEDBACK,
         resource: wgpu::BindingResource::TextureView(intermediate_view),
     });
     comp_entries.push(wgpu::BindGroupEntry {
-        binding: 24,
+        binding: BINDING_SAMPLER,
         resource: wgpu::BindingResource::Sampler(sampler),
     });
     if let Some(milkdrop_buf) = milkdrop_uniform_buffer {
         comp_entries.push(wgpu::BindGroupEntry {
-            binding: 25,
+            binding: BINDING_MILKDROP_Q,
             resource: milkdrop_buf.as_entire_binding(),
         });
     }
 
     comp_entries.push(wgpu::BindGroupEntry {
-        binding: 4,
+        binding: ichannel_texture(0),
         resource: wgpu::BindingResource::TextureView(audio_view),
     });
     comp_entries.push(wgpu::BindGroupEntry {
-        binding: 5,
+        binding: ichannel_sampler(0),
         resource: wgpu::BindingResource::Sampler(sampler),
     });
     for n in 1..10 {
-        let tex_binding = (4 + n * 2) as u32;
-        let samp_binding = (4 + n * 2 + 1) as u32;
         let tex_view = if (5..=7).contains(&n) {
             let blur_idx = (n - 5) as usize;
             if let Some((_, ref view)) = blur_textures[blur_idx] {
@@ -248,11 +240,11 @@ pub fn recreate_bind_groups_milkdrop(
             &dummy_view
         };
         comp_entries.push(wgpu::BindGroupEntry {
-            binding: tex_binding,
+            binding: ichannel_texture(n),
             resource: wgpu::BindingResource::TextureView(tex_view),
         });
         comp_entries.push(wgpu::BindGroupEntry {
-            binding: samp_binding,
+            binding: ichannel_sampler(n),
             resource: wgpu::BindingResource::Sampler(sampler),
         });
     }

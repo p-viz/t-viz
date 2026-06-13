@@ -233,11 +233,11 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Dependencies:** `crossterm`
 - **Used by:** Main loop
 ### Configuration Layer (`src/config/`)
-- **Purpose:** Application configuration defaults
+- **Purpose:** CLI argument parsing and default values
 - **Location:** `src/config/`
-- **Contains:** `Settings` struct
-- **Dependencies:** None (pure data)
-- **Used by:** Potentially main loop (currently underutilized)
+- **Contains:** `Cli` (clap derive struct), `defaults` module (MilkDrop preset defaults)
+- **Dependencies:** `clap`
+- **Used by:** `main.rs` (CLI parsing)
 ## Data Flow
 ### Primary Request Path (per-frame at 60fps)
 ### Shader Hot-Reload Flow (background thread)
@@ -261,7 +261,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Channels:** 10 iChannel bindings (iChannel0 = audio texture), feedback texture, ISF uniforms, MilkDrop Q uniforms
 ### `EffectRegistry` (`src/vis/effect_registry.rs`)
 - **Purpose:** Catalog of all registered presets with on-demand compilation and LRU caching
-- **Cache limit:** 10 entries (MRU eviction)
+- **Cache limit:** Dynamic — `15.max(presets.len() / 2)` entries (scales with preset count)
 - **Prefetch:** Background thread compiles adjacent presets (previous/next in playlist sequence)
 - **Built-ins:** "Equaliser Bars" and "Spectrogram" registered first, then external presets
 ### `ShaderFormat` (`src/shaders/mod.rs`)

@@ -540,13 +540,9 @@ impl AudioPlayer {
                 }
 
                 // Real-time pacing: sleep so the decode thread runs at audio rate.
-                // total_output_frames tracks frames AFTER resampling (device_rate).
-                // Sleep based on device_rate, not file_rate, because output audio
-                // duration = output_frames / (device_rate * channels).
-                // When upsampling (44100->48000), output takes longer to play than
-                // the input audio duration. Using file_rate would under-sleep,
-                // causing ring buffer underruns (clicking).
-                let output_audio_secs = total_output_frames as f64 / (device_rate as f64 * 2.0);
+                // total_output_frames tracks per-channel frames at device_rate.
+                // Sleep based on device_rate so output audio duration = frames / device_rate.
+                let output_audio_secs = total_output_frames as f64 / device_rate as f64;
                 let wall_secs = pacing_start.elapsed().as_secs_f64();
                 if wall_secs < output_audio_secs {
                     thread::sleep(Duration::from_secs_f64(output_audio_secs - wall_secs));

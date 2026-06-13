@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::engine::app::VisualizerApp;
-use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
+use crate::engine::state::{AppState, EngineState, PresetRepeatMode, TransientState};
 use crate::fft::bands;
 use crate::fft::eq_bins::{FFT_SIZE, LinearBinCenters};
 use crate::fft::features::AudioFeatures;
@@ -69,7 +69,7 @@ impl VisualizerApp {
     pub fn trigger_prefetch_for_current(
         gpu_renderer: &GpuRenderer,
         state: &EngineState,
-        shared_state: &Arc<Mutex<EngineState>>,
+        transient_state: &Arc<Mutex<TransientState>>,
     ) {
         if state.preset.total_presets <= 1 {
             return;
@@ -111,28 +111,43 @@ impl VisualizerApp {
             next_index,
             Arc::clone(&device_clone),
             config_clone.clone(),
-            Some(Arc::clone(shared_state)),
+            Some(Arc::clone(transient_state)),
         );
         EffectRegistry::trigger_prefetch(
             effects_clone,
             prev_index,
             device_clone,
             config_clone,
-            Some(Arc::clone(shared_state)),
+            Some(Arc::clone(transient_state)),
         );
     }
 
     fn sync_effects_state(&mut self) {
-        if let Ok(mut s) = self.shared_state.lock()
-            && s.transient.effects_dirty
+        if let Ok(mut s) = self.transient_state.lock()
+            && s.effects_dirty
         {
-            s.transient.effects_dirty = false;
+            s.effects_dirty = false;
             self.state.preset.total_presets = self.gpu_renderer.effect_count();
             if self.state.preset.current_preset >= self.state.preset.total_presets {
                 self.state.preset.current_preset = 0;
             }
             self.gpu_renderer
                 .activate_effect(self.state.preset.current_preset);
+
+            // Cache effect metadata to avoid per-frame Mutex lock
+            if let Ok(mut registry_opt) = self.gpu_renderer.effects.lock()
+                && let Some(ref mut registry) = *registry_opt
+                && let Ok(effect) = registry.get_or_compile_effect(
+                    registry.active,
+                    &self.gpu_renderer.device,
+                    &self.gpu_renderer.config,
+                )
+            {
+                self.audio_analysis.is_milkdrop = effect.is_milkdrop();
+                let (a, d) = effect.get_fft_attack_decay();
+                self.audio_analysis.fft_attack = a;
+                self.audio_analysis.fft_decay = d;
+            }
 
             if self.state.preset.preset_shuffle {
                 self.state.preset.preset_shuffle_order =
@@ -145,38 +160,36 @@ impl VisualizerApp {
             }
 
             let _ = self.gpu_renderer.clear_crossfade();
-            Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.shared_state);
+            Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.transient_state);
         }
     }
 
     pub fn decrement_hot_reload_timer(&mut self) -> Option<String> {
         if self.cli.dev_mode {
-            if let Ok(mut s) = self.shared_state.lock() {
-                if s.transient.hot_reload_error_frames_remaining > 0 {
-                    s.transient.hot_reload_error_frames_remaining = s
-                        .transient
+            if let Ok(mut s) = self.transient_state.lock() {
+                if s.hot_reload_error_frames_remaining > 0 {
+                    s.hot_reload_error_frames_remaining = s
                         .hot_reload_error_frames_remaining
                         .saturating_sub(1);
-                    s.transient.last_hot_reload_error.clone()
+                    s.last_hot_reload_error.clone()
                 } else {
-                    s.transient.last_hot_reload_error.take()
+                    s.last_hot_reload_error.take()
                 }
             } else {
                 None
             }
         } else {
-            if let Ok(mut s) = self.shared_state.lock() {
-                if s.transient.hot_reload_error_frames_remaining > 0 {
-                    s.transient.hot_reload_error_frames_remaining = s
-                        .transient
+            if let Ok(mut s) = self.transient_state.lock() {
+                if s.hot_reload_error_frames_remaining > 0 {
+                    s.hot_reload_error_frames_remaining = s
                         .hot_reload_error_frames_remaining
                         .saturating_sub(1);
-                    if s.transient.hot_reload_error_frames_remaining == 0 {
-                        s.transient.last_hot_reload_error.take();
+                    if s.hot_reload_error_frames_remaining == 0 {
+                        s.last_hot_reload_error.take();
                     }
                     None
                 } else {
-                    s.transient.last_hot_reload_error.take();
+                    s.last_hot_reload_error.take();
                     None
                 }
             } else {
@@ -205,8 +218,10 @@ impl VisualizerApp {
         }
 
         let (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r) = {
-            let mut read_buf = vec![0.0f32; available.min(FFT_SIZE * 2)];
-            let n = self.audio.fft_consumer_pop(&mut read_buf);
+            let read_len = available.min(FFT_SIZE * 2);
+            self.audio_analysis.read_buf[..read_len].fill(0.0);
+            let n = self.audio.fft_consumer_pop(&mut self.audio_analysis.read_buf[..read_len]);
+            let read_buf = &self.audio_analysis.read_buf[..read_len];
             let channels = self.audio.channels() as usize;
 
             let mut left_samples = [0.0f32; FFT_SIZE];
@@ -309,25 +324,9 @@ impl VisualizerApp {
             self.audio_analysis.fft_processor.band_history_mut(),
         );
 
-        let (fft_attack, fft_decay, is_milkdrop) =
-            if let Ok(ref mut registry_opt) = self.gpu_renderer.effects.lock() {
-                if let Some(ref mut registry) = **registry_opt {
-                    if let Ok(effect) = registry.get_or_compile_effect(
-                        registry.active,
-                        &self.gpu_renderer.device,
-                        &self.gpu_renderer.config,
-                    ) {
-                        let (a, d) = effect.get_fft_attack_decay();
-                        (a, d, effect.is_milkdrop())
-                    } else {
-                        (0.15, 0.15, false)
-                    }
-                } else {
-                    (0.15, 0.15, false)
-                }
-            } else {
-                (0.15, 0.15, false)
-            };
+        let fft_attack = self.audio_analysis.fft_attack;
+        let fft_decay = self.audio_analysis.fft_decay;
+        let is_milkdrop = self.audio_analysis.is_milkdrop;
 
         let attack_coeff = if fft_attack > 0.0 {
             1.0 - (-dt / fft_attack).exp()

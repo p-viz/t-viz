@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::engine::state::EngineState;
+use crate::engine::state::TransientState;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline;
 use crate::renderer::texture;
@@ -150,7 +150,7 @@ pub struct GpuRenderer {
     pub sampler: wgpu::Sampler,
     pub effects: Arc<Mutex<Option<EffectRegistry>>>,
     pub last_successful_index: Option<usize>,
-    pub engine_state: Option<Arc<Mutex<EngineState>>>,
+    pub transient_state: Option<Arc<Mutex<TransientState>>>,
     pub audio_texture: Option<crate::renderer::AudioTexture>,
     pub audio_texture_isf_fft: Option<crate::renderer::AudioTexture>,
     pub audio_texture_isf_wave: Option<crate::renderer::AudioTexture>,
@@ -232,7 +232,7 @@ impl GpuRenderer {
             sampler,
             effects: Arc::new(Mutex::new(None)),
             last_successful_index: None,
-            engine_state: None,
+            transient_state: None,
             audio_texture: Some(audio_texture),
             audio_texture_isf_fft: Some(audio_texture_isf_fft),
             audio_texture_isf_wave: Some(audio_texture_isf_wave),
@@ -243,8 +243,8 @@ impl GpuRenderer {
         *self.effects.lock().unwrap_or_else(|e| e.into_inner()) = Some(registry);
     }
 
-    pub fn set_engine_state(&mut self, state: Arc<Mutex<EngineState>>) {
-        self.engine_state = Some(state);
+    pub fn set_transient_state(&mut self, state: Arc<Mutex<TransientState>>) {
+        self.transient_state = Some(state);
     }
 
     pub fn get_effects_clone(&self) -> Arc<Mutex<Option<EffectRegistry>>> {
@@ -456,11 +456,11 @@ impl GpuRenderer {
                     .name
                     .clone();
                     crate::shaders::log_shader_error(&name, &e);
-                    if let Some(ref state_arc) = self.engine_state
+                    if let Some(ref state_arc) = self.transient_state
                         && let Ok(mut s) = state_arc.lock()
                     {
-                        s.transient.last_hot_reload_error = Some(e.clone());
-                        s.transient.hot_reload_error_frames_remaining = 120;
+                        s.last_hot_reload_error = Some(e.clone());
+                        s.hot_reload_error_frames_remaining = 120;
                     }
                 }
             }
@@ -583,11 +583,11 @@ impl GpuRenderer {
                         name,
                         e
                     );
-                    if let Some(ref state_arc) = self.engine_state
+                    if let Some(ref state_arc) = self.transient_state
                         && let Ok(mut s) = state_arc.lock()
                     {
-                        s.transient.last_hot_reload_error = Some(e.clone());
-                        s.transient.hot_reload_error_frames_remaining = 120;
+                        s.last_hot_reload_error = Some(e.clone());
+                        s.hot_reload_error_frames_remaining = 120;
                     }
 
                     // Abort crossfade, revert active to old_effect_index
@@ -725,11 +725,11 @@ impl GpuRenderer {
                         name,
                         err
                     );
-                    if let Some(ref state_arc) = self.engine_state
+                    if let Some(ref state_arc) = self.transient_state
                         && let Ok(mut s) = state_arc.lock()
                     {
-                        s.transient.last_hot_reload_error = Some(err.clone());
-                        s.transient.hot_reload_error_frames_remaining = 120;
+                        s.last_hot_reload_error = Some(err.clone());
+                        s.hot_reload_error_frames_remaining = 120;
                     }
 
                     // Fallback logic

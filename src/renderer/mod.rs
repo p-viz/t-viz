@@ -1,3 +1,4 @@
+pub mod bindings;
 pub mod gpu;
 pub mod pipeline;
 pub mod render_graph;

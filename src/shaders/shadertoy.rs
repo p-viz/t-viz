@@ -429,11 +429,11 @@ pub fn transpile_preset(source: &str) -> Result<String, String> {
     let wgsl = match super::transpile::glsl_to_wgsl(&preprocessed) {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("--- PREPROCESSED GLSL ---");
+            tracing::trace!("--- PREPROCESSED GLSL ---");
             for (i, line) in preprocessed.lines().enumerate() {
-                eprintln!("{:4}: {}", i + 1, line);
+                tracing::trace!("{:4}: {}", i + 1, line);
             }
-            eprintln!("-------------------------");
+            tracing::trace!("-------------------------");
             return Err(e);
         }
     };

@@ -15,6 +15,14 @@ use std::collections::HashMap;
 /// a `tracing::warn!` so the regression is visible in logs.
 pub const MAX_LOOP_ITERATIONS: usize = 500000;
 
+pub(crate) fn upsert(map: &mut HashMap<String, Value>, key: &str, val: Value) {
+    if let Some(existing) = map.get_mut(key) {
+        *existing = val;
+    } else {
+        map.insert(key.to_string(), val);
+    }
+}
+
 /// Evaluate a single AST `Node` against a mutable context, with explicit
 /// handling of `loop(count, body)` and `while(cond, body)`.
 ///
@@ -578,14 +586,14 @@ mod tests {
     fn run_walker_stmts(stmts: &[&str], ctx: &mut HashMapContext) -> Result<Value, EvalexprError> {
         for stmt in stmts {
             let node = build_operator_tree(stmt)?;
-            eprintln!("STMT: {} -> top operator = {:?}", stmt, node.operator());
+            tracing::trace!("STMT: {} -> top operator = {:?}", stmt, node.operator());
             // Dump inner structure
             let mut stack: Vec<(usize, &Node)> = vec![(0, &node)];
             while let Some((depth, n)) = stack.pop() {
                 let indent = "  ".repeat(depth);
-                eprintln!("{}op = {:?}", indent, n.operator());
+                tracing::trace!("{}op = {:?}", indent, n.operator());
                 for (i, c) in n.children().iter().enumerate() {
-                    eprintln!("{}  child[{}]", indent, i);
+                    tracing::trace!("{}  child[{}]", indent, i);
                     stack.push((depth + 2, c));
                 }
             }

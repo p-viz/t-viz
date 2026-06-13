@@ -3,19 +3,13 @@ use std::collections::HashMap;
 use evalexpr::*;
 
 use crate::fft::features::AudioFeatures;
-use crate::shaders::math_context::{eval_node_with_fallback, get_context_f64, get_map_f64};
+use crate::shaders::math_context::{
+    eval_node_with_fallback, get_context_f64, get_map_f64, upsert,
+};
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::vertex_types::{DynamicDrawCall, GeometryVertex};
 
 const T_VAR_NAMES: [&str; 8] = ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"];
-
-fn upsert(map: &mut HashMap<String, Value>, key: &str, val: Value) {
-    if let Some(existing) = map.get_mut(key) {
-        *existing = val;
-    } else {
-        map.insert(key.to_string(), val);
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_waves(

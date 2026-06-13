@@ -7,7 +7,7 @@ GPU-accelerated audio visualization in your terminal. Play local audio files and
 - **Audio Playback** — Load and play MP3, FLAC, WAV, OGG, AAC, MP4, M4A files with seek support
 - **Loopback Capture** — When no audio file is specified, captures and visualizes system-wide audio output (Spotify, YouTube, games, etc.)
 - **Real-Time FFT** — Perceptual frequency bands (bass/mid/treble) with beat detection
-- **GPU Effects** — 3 built-in WGSL shader effects via wgpu 22: Equaliser Bars, Spectrogram, Glitch
+- **GPU Effects** — 3 built-in WGSL shader effects via wgpu 29: Equaliser Bars, Spectrogram, Glitch
 - **Terminal Rendering** — Character grid output with Unicode glyphs and color quantization
 - **Shader Ecosystem** — Load native WGSL (.wgsl), ShaderToy GLSL (.glsl), ISF (.fs/.vs), MilkDrop (.milk), and ShaderToy JSON (.json) presets
 - **Multi-Pass Rendering** — ShaderToy Buffers A-D and ISF multi-pass via RenderGraph pipeline

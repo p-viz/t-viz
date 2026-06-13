@@ -1,5 +1,5 @@
 use super::effect_trait::VisualEffect;
-use crate::engine::state::EngineState;
+use crate::engine::state::TransientState;
 use crate::renderer::RenderConfig;
 use crate::shaders::{
     Diagnostic, ShaderFormat, ShaderSource, load_shader_as_effect, read_shader_source,
@@ -217,7 +217,7 @@ impl EffectRegistry {
         target_index: usize,
         device: Arc<wgpu::Device>,
         config: RenderConfig,
-        state: Option<Arc<Mutex<EngineState>>>,
+        state: Option<Arc<Mutex<TransientState>>>,
     ) {
         // 1. Lock registry to check cache, in-flight status, and get cached shader_source
         let (name, source, shader_source) = {
@@ -334,8 +334,8 @@ impl EffectRegistry {
                         if let Some(ref state_arc) = state
                             && let Ok(mut s) = state_arc.lock()
                         {
-                            s.transient.last_hot_reload_error = Some(e.clone());
-                            s.transient.hot_reload_error_frames_remaining = 120;
+                            s.last_hot_reload_error = Some(e.clone());
+                            s.hot_reload_error_frames_remaining = 120;
                         }
                     }
                 }

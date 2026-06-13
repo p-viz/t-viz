@@ -17,7 +17,7 @@ pub fn scan_audio_files(dir: &Path, recursive: bool) -> Vec<String> {
     let entries: Vec<_> = match std::fs::read_dir(dir) {
         Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
         Err(e) => {
-            eprintln!("Error reading directory {}: {}", dir.display(), e);
+            tracing::warn!("Error reading directory {}: {}", dir.display(), e);
             return files;
         }
     };
@@ -97,14 +97,14 @@ pub fn parse_m3u(path: &Path) -> Vec<String> {
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Error reading playlist {}: {}", path.display(), e);
+            tracing::warn!("Error reading playlist {}: {}", path.display(), e);
             return Vec::new();
         }
     };
 
     let parent = path.parent().unwrap_or(Path::new("."));
     let parent_canon_opt = std::fs::canonicalize(parent).ok();
-    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "mp4"];
+    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac"];
     let mut files = Vec::new();
 
     for line in content.lines() {

@@ -711,93 +711,113 @@ pub fn preprocess_for_naga(glsl: &str) -> String {
     result
 }
 
+struct ChannelRegexes {
+    sample: Regex,
+    sample_vec3: Regex,
+    sample_bias: Regex,
+    sample_bias_vec3: Regex,
+    lod: Regex,
+    lod_vec3: Regex,
+    fetch: Regex,
+}
+
+fn build_channel_regexes(n: usize) -> ChannelRegexes {
+    ChannelRegexes {
+        sample: Regex::new(&format!(
+            r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<f32>\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
+            n
+        )).unwrap(),
+        sample_vec3: Regex::new(&format!(
+            r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec3<f32>\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
+            n
+        )).unwrap(),
+        sample_bias: Regex::new(&format!(
+            r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
+            n
+        )).unwrap(),
+        sample_bias_vec3: Regex::new(&format!(
+            r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec3<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
+            n
+        )).unwrap(),
+        lod: Regex::new(&format!(
+            r"(?ms)fn\s+ichannel_sample_lod_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
+            n
+        )).unwrap(),
+        lod_vec3: Regex::new(&format!(
+            r"(?ms)fn\s+ichannel_sample_lod_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec3<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
+            n
+        )).unwrap(),
+        fetch: Regex::new(&format!(
+            r"(?ms)fn\s+ichannel_texel_fetch_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<i32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*i32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
+            n
+        )).unwrap(),
+    }
+}
+
+static CHANNEL_REGEXES: LazyLock<[ChannelRegexes; 10]> = LazyLock::new(|| {
+    [
+        build_channel_regexes(0),
+        build_channel_regexes(1),
+        build_channel_regexes(2),
+        build_channel_regexes(3),
+        build_channel_regexes(4),
+        build_channel_regexes(5),
+        build_channel_regexes(6),
+        build_channel_regexes(7),
+        build_channel_regexes(8),
+        build_channel_regexes(9),
+    ]
+});
+
 /// Replace __ICHANNEL_SAMPLE_N placeholders with actual WGSL textureSample calls.
 pub fn postprocess_wgsl(wgsl: &str) -> String {
     let mut result = wgsl.to_string();
 
     // Replace helper function definitions with native WGSL textureSample / textureSampleLevel / textureLoad calls
     for n in 0..10 {
-        let re_sample = regex::Regex::new(&format!(
-            r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<f32>\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
-            n
-        )).unwrap();
+        let re = &CHANNEL_REGEXES[n];
+
         let replacement_sample = format!(
             "fn ichannel_sample_{}_($1: vec2<f32>) -> vec4<f32> {{\n    return textureSample(iChannel{}, iChannelSampler{}, $1);\n}}",
             n, n, n
         );
-        result = re_sample
-            .replace_all(&result, &replacement_sample)
-            .to_string();
+        result = re.sample.replace_all(&result, &replacement_sample).to_string();
 
-        let re_sample_vec3 = regex::Regex::new(&format!(
-            r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec3<f32>\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
-            n
-        )).unwrap();
         let replacement_sample_vec3 = format!(
             "fn ichannel_sample_{}_($1: vec3<f32>) -> vec4<f32> {{\n    return textureSample(iChannel{}, iChannelSampler{}, $1.xy);\n}}",
             n, n, n
         );
-        result = re_sample_vec3
-            .replace_all(&result, &replacement_sample_vec3)
-            .to_string();
+        result = re.sample_vec3.replace_all(&result, &replacement_sample_vec3).to_string();
 
-        let re_sample_bias = regex::Regex::new(&format!(
-            r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
-            n
-        )).unwrap();
         let replacement_sample_bias = format!(
             "fn ichannel_sample_{}_($1: vec2<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleBias(iChannel{}, iChannelSampler{}, $1, $2);\n}}",
             n, n, n
         );
-        result = re_sample_bias
-            .replace_all(&result, &replacement_sample_bias)
-            .to_string();
+        result = re.sample_bias.replace_all(&result, &replacement_sample_bias).to_string();
 
-        let re_sample_bias_vec3 = regex::Regex::new(&format!(
-            r"(?ms)fn\s+ichannel_sample_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec3<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
-            n
-        )).unwrap();
         let replacement_sample_bias_vec3 = format!(
             "fn ichannel_sample_{}_($1: vec3<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleBias(iChannel{}, iChannelSampler{}, $1.xy, $2);\n}}",
             n, n, n
         );
-        result = re_sample_bias_vec3
-            .replace_all(&result, &replacement_sample_bias_vec3)
-            .to_string();
+        result = re.sample_bias_vec3.replace_all(&result, &replacement_sample_bias_vec3).to_string();
 
-        let re_lod = regex::Regex::new(&format!(
-            r"(?ms)fn\s+ichannel_sample_lod_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
-            n
-        )).unwrap();
         let replacement_lod = format!(
             "fn ichannel_sample_lod_{}_($1: vec2<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleLevel(iChannel{}, iChannelSampler{}, $1, $2);\n}}",
             n, n, n
         );
-        result = re_lod.replace_all(&result, &replacement_lod).to_string();
+        result = re.lod.replace_all(&result, &replacement_lod).to_string();
 
-        let re_lod_vec3 = regex::Regex::new(&format!(
-            r"(?ms)fn\s+ichannel_sample_lod_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec3<f32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*f32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
-            n
-        )).unwrap();
         let replacement_lod_vec3 = format!(
             "fn ichannel_sample_lod_{}_($1: vec3<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleLevel(iChannel{}, iChannelSampler{}, $1.xy, $2);\n}}",
             n, n, n
         );
-        result = re_lod_vec3
-            .replace_all(&result, &replacement_lod_vec3)
-            .to_string();
+        result = re.lod_vec3.replace_all(&result, &replacement_lod_vec3).to_string();
 
-        let re_fetch = regex::Regex::new(&format!(
-            r"(?ms)fn\s+ichannel_texel_fetch_{}_\s*\(\s*([a-zA-Z0-9_]+)\s*:\s*vec2<i32>\s*,\s*([a-zA-Z0-9_]+)\s*:\s*i32\s*\)\s*->\s*vec4<f32>\s*\{{[^}}]*\}}",
-            n
-        )).unwrap();
         let replacement_fetch = format!(
             "fn ichannel_texel_fetch_{}_($1: vec2<i32>, $2: i32) -> vec4<f32> {{\n    return textureLoad(iChannel{}, $1, $2);\n}}",
             n, n
         );
-        result = re_fetch
-            .replace_all(&result, &replacement_fetch)
-            .to_string();
+        result = re.fetch.replace_all(&result, &replacement_fetch).to_string();
     }
 
     result

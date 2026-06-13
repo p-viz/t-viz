@@ -50,12 +50,13 @@ pub fn process_frame(ctx: FrameContext) -> bool {
         return false;
     }
 
-    if app.state.is_visualizing()
-        && let Some(features) = app.process_audio_frame(dt)
-    {
+    if app.state.is_visualizing() {
+        let features = app.process_audio_frame(dt);
         let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            app.render_frame(&features, dt);
-            app.downsample_and_output(&features, hot_reload_error);
+            if let Some(ref features) = features {
+                app.render_frame(features, dt);
+            }
+            app.downsample_and_output(hot_reload_error);
         }));
         if let Err(panic_err) = frame_result {
             tracing::error!("Frame processing panicked: {:?}", panic_err);
@@ -561,7 +562,6 @@ impl VisualizerApp {
 
     pub fn downsample_and_output(
         &mut self,
-        _features: &AudioFeatures,
         hot_reload_error: Option<String>,
     ) {
         if self.transport.should_render() {

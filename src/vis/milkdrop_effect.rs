@@ -679,6 +679,14 @@ impl VisualEffect for MilkDropEffect {
         self.dummy_texture = Some(dummy_tex);
         self.sampler = Some(sampler);
 
+        self.hue_buffer = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{} Composite Hue Uniform", self.name)),
+                contents: bytemuck::cast_slice(&[1.0f32, 1.0, 1.0, 1.0]),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }),
+        );
+
         let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
         let (warp_bg, comp_bg) = bind_group::recreate_bind_groups_milkdrop(
             device,
@@ -730,14 +738,6 @@ impl VisualEffect for MilkDropEffect {
         ));
 
         self.generate_composite_grid_mesh(device, config);
-
-        self.hue_buffer = Some(
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(&format!("{} Composite Hue Uniform", self.name)),
-                contents: bytemuck::cast_slice(&[1.0f32, 1.0, 1.0, 1.0]),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            }),
-        );
 
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.init_blur(device, config, &pipeline_layout);

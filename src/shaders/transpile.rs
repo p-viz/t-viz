@@ -781,25 +781,37 @@ pub fn postprocess_wgsl(wgsl: &str) -> String {
             "fn ichannel_sample_{}_($1: vec2<f32>) -> vec4<f32> {{\n    return textureSample(iChannel{}, iChannelSampler{}, $1);\n}}",
             n, n, n
         );
-        result = re.sample.replace_all(&result, &replacement_sample).to_string();
+        result = re
+            .sample
+            .replace_all(&result, &replacement_sample)
+            .to_string();
 
         let replacement_sample_vec3 = format!(
             "fn ichannel_sample_{}_($1: vec3<f32>) -> vec4<f32> {{\n    return textureSample(iChannel{}, iChannelSampler{}, $1.xy);\n}}",
             n, n, n
         );
-        result = re.sample_vec3.replace_all(&result, &replacement_sample_vec3).to_string();
+        result = re
+            .sample_vec3
+            .replace_all(&result, &replacement_sample_vec3)
+            .to_string();
 
         let replacement_sample_bias = format!(
             "fn ichannel_sample_{}_($1: vec2<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleBias(iChannel{}, iChannelSampler{}, $1, $2);\n}}",
             n, n, n
         );
-        result = re.sample_bias.replace_all(&result, &replacement_sample_bias).to_string();
+        result = re
+            .sample_bias
+            .replace_all(&result, &replacement_sample_bias)
+            .to_string();
 
         let replacement_sample_bias_vec3 = format!(
             "fn ichannel_sample_{}_($1: vec3<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleBias(iChannel{}, iChannelSampler{}, $1.xy, $2);\n}}",
             n, n, n
         );
-        result = re.sample_bias_vec3.replace_all(&result, &replacement_sample_bias_vec3).to_string();
+        result = re
+            .sample_bias_vec3
+            .replace_all(&result, &replacement_sample_bias_vec3)
+            .to_string();
 
         let replacement_lod = format!(
             "fn ichannel_sample_lod_{}_($1: vec2<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleLevel(iChannel{}, iChannelSampler{}, $1, $2);\n}}",
@@ -811,13 +823,19 @@ pub fn postprocess_wgsl(wgsl: &str) -> String {
             "fn ichannel_sample_lod_{}_($1: vec3<f32>, $2: f32) -> vec4<f32> {{\n    return textureSampleLevel(iChannel{}, iChannelSampler{}, $1.xy, $2);\n}}",
             n, n, n
         );
-        result = re.lod_vec3.replace_all(&result, &replacement_lod_vec3).to_string();
+        result = re
+            .lod_vec3
+            .replace_all(&result, &replacement_lod_vec3)
+            .to_string();
 
         let replacement_fetch = format!(
             "fn ichannel_texel_fetch_{}_($1: vec2<i32>, $2: i32) -> vec4<f32> {{\n    return textureLoad(iChannel{}, $1, $2);\n}}",
             n, n
         );
-        result = re.fetch.replace_all(&result, &replacement_fetch).to_string();
+        result = re
+            .fetch
+            .replace_all(&result, &replacement_fetch)
+            .to_string();
     }
 
     result

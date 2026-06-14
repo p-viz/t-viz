@@ -27,10 +27,13 @@ pub struct CrossfadeState {
 }
 
 impl CrossfadeState {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         config: &RenderConfig,
         sampler: &wgpu::Sampler,
+        crossfade_pipeline: &wgpu::RenderPipeline,
+        crossfade_bind_group_layout: &wgpu::BindGroupLayout,
         old_effect_index: usize,
         new_effect_index: usize,
         duration: f32,
@@ -65,9 +68,6 @@ impl CrossfadeState {
             view_formats: &[],
         });
 
-        let (crossfade_pipeline, bind_group_layout) =
-            pipeline::create_crossfade_pipeline(device, config.texture_format);
-
         let old_view = old_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let new_view = new_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -80,7 +80,7 @@ impl CrossfadeState {
 
         let crossfade_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Crossfade Bind Group"),
-            layout: &bind_group_layout,
+            layout: crossfade_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -114,7 +114,7 @@ impl CrossfadeState {
             new_texture,
             old_effect_index,
             new_effect_index,
-            crossfade_pipeline,
+            crossfade_pipeline: crossfade_pipeline.clone(),
             crossfade_bind_group,
             crossfade_uniform_buffer,
         }
@@ -154,6 +154,8 @@ pub struct GpuRenderer {
     pub audio_texture: Option<crate::renderer::AudioTexture>,
     pub audio_texture_isf_fft: Option<crate::renderer::AudioTexture>,
     pub audio_texture_isf_wave: Option<crate::renderer::AudioTexture>,
+    pub crossfade_pipeline: wgpu::RenderPipeline,
+    pub crossfade_bind_group_layout: wgpu::BindGroupLayout,
 }
 
 impl GpuRenderer {
@@ -201,6 +203,8 @@ impl GpuRenderer {
         let mapping_id_1 = Arc::new(AtomicUsize::new(0));
 
         let sampler = pipeline::create_linear_sampler(&device);
+        let (crossfade_pipeline, crossfade_bind_group_layout) =
+            pipeline::create_crossfade_pipeline(&device, config.texture_format);
         let audio_texture = texture::create_audio_texture(&device);
         let audio_texture_isf_fft = texture::create_audio_texture(&device);
         let audio_texture_isf_wave = texture::create_audio_texture(&device);
@@ -236,6 +240,8 @@ impl GpuRenderer {
             audio_texture: Some(audio_texture),
             audio_texture_isf_fft: Some(audio_texture_isf_fft),
             audio_texture_isf_wave: Some(audio_texture_isf_wave),
+            crossfade_pipeline,
+            crossfade_bind_group_layout,
         })
     }
 
@@ -837,6 +843,8 @@ impl GpuRenderer {
 
         // is_milkdrop passed from caller to avoid redundant Mutex lock
 
+        drop(registry_guard);
+
         if let (Some(at), Some(at_fft), Some(at_wave)) = (
             &self.audio_texture,
             &self.audio_texture_isf_fft,
@@ -857,8 +865,6 @@ impl GpuRenderer {
             at_fft.write_isf_fft_data(&self.queue, bins_l, bins_r);
             at_wave.write_isf_wave_data(&self.queue, &features.waveform_l, &features.waveform_r);
         }
-
-        drop(registry_guard);
 
         if use_multi_pass {
             std::mem::swap(&mut self.feedback_target, &mut self.intermediate_target);
@@ -881,6 +887,8 @@ impl GpuRenderer {
                 &self.device,
                 &self.config,
                 &self.sampler,
+                &self.crossfade_pipeline,
+                &self.crossfade_bind_group_layout,
                 old_effect_index,
                 new_effect_index,
                 transition_duration,

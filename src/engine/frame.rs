@@ -161,7 +161,11 @@ impl VisualizerApp {
             }
 
             let _ = self.gpu_renderer.clear_crossfade();
-            Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.transient_state);
+            Self::trigger_prefetch_for_current(
+                &self.gpu_renderer,
+                &self.state,
+                &self.transient_state,
+            );
         }
     }
 
@@ -169,9 +173,8 @@ impl VisualizerApp {
         if self.cli.dev_mode {
             if let Ok(mut s) = self.transient_state.lock() {
                 if s.hot_reload_error_frames_remaining > 0 {
-                    s.hot_reload_error_frames_remaining = s
-                        .hot_reload_error_frames_remaining
-                        .saturating_sub(1);
+                    s.hot_reload_error_frames_remaining =
+                        s.hot_reload_error_frames_remaining.saturating_sub(1);
                     s.last_hot_reload_error.clone()
                 } else {
                     s.last_hot_reload_error.take()
@@ -182,9 +185,8 @@ impl VisualizerApp {
         } else {
             if let Ok(mut s) = self.transient_state.lock() {
                 if s.hot_reload_error_frames_remaining > 0 {
-                    s.hot_reload_error_frames_remaining = s
-                        .hot_reload_error_frames_remaining
-                        .saturating_sub(1);
+                    s.hot_reload_error_frames_remaining =
+                        s.hot_reload_error_frames_remaining.saturating_sub(1);
                     if s.hot_reload_error_frames_remaining == 0 {
                         s.last_hot_reload_error.take();
                     }
@@ -221,7 +223,9 @@ impl VisualizerApp {
         let (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r) = {
             let read_len = available.min(FFT_SIZE * 2);
             self.audio_analysis.read_buf[..read_len].fill(0.0);
-            let n = self.audio.fft_consumer_pop(&mut self.audio_analysis.read_buf[..read_len]);
+            let n = self
+                .audio
+                .fft_consumer_pop(&mut self.audio_analysis.read_buf[..read_len]);
             let read_buf = &self.audio_analysis.read_buf[..read_len];
             let channels = self.audio.channels() as usize;
 
@@ -560,10 +564,7 @@ impl VisualizerApp {
         }
     }
 
-    pub fn downsample_and_output(
-        &mut self,
-        hot_reload_error: Option<String>,
-    ) {
+    pub fn downsample_and_output(&mut self, hot_reload_error: Option<String>) {
         if self.transport.should_render() {
             let mut readback_encoder =
                 self.gpu_renderer

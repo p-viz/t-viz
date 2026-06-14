@@ -2,9 +2,7 @@ use std::collections::HashMap;
 
 use evalexpr::*;
 
-use crate::shaders::math_context::{
-    eval_node_with_fallback, get_context_f64, get_map_f64, upsert,
-};
+use crate::shaders::math_context::{eval_node_with_fallback, get_context_f64, get_map_f64, upsert};
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::vertex_types::{DynamicDrawCall, GeometryVertex};
 

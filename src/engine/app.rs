@@ -544,7 +544,9 @@ impl VisualizerApp {
                     {
                         tracing::info!("Next track: {}", next_path);
                         self.audio.stop();
-                        if let Err(e) = load_and_play_track(&mut self.state, &mut self.audio, &next_path, true) {
+                        if let Err(e) =
+                            load_and_play_track(&mut self.state, &mut self.audio, &next_path, true)
+                        {
                             tracing::error!("Failed to load next track: {}", e);
                             self.state.transition(AppState::Paused);
                         }
@@ -558,7 +560,9 @@ impl VisualizerApp {
                     {
                         tracing::info!("Previous track: {}", track_path);
                         self.audio.stop();
-                        if let Err(e) = load_and_play_track(&mut self.state, &mut self.audio, &track_path, true) {
+                        if let Err(e) =
+                            load_and_play_track(&mut self.state, &mut self.audio, &track_path, true)
+                        {
                             tracing::error!("Failed to load previous track: {}", e);
                             self.state.transition(AppState::Paused);
                         }
@@ -653,7 +657,11 @@ impl VisualizerApp {
                 self.state.preset.current_preset,
                 self.gpu_renderer.active_effect_name()
             );
-            Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.transient_state);
+            Self::trigger_prefetch_for_current(
+                &self.gpu_renderer,
+                &self.state,
+                &self.transient_state,
+            );
         }
 
         // Auto-advance track
@@ -661,7 +669,9 @@ impl VisualizerApp {
             tracing::info!("Track ended — advancing to next track");
             if let Some(next_path) = self.state.next_track() {
                 self.audio.stop();
-                if let Err(e) = load_and_play_track(&mut self.state, &mut self.audio, &next_path, true) {
+                if let Err(e) =
+                    load_and_play_track(&mut self.state, &mut self.audio, &next_path, true)
+                {
                     tracing::error!("Failed to load next track: {}", e);
                     self.state.transition(AppState::Paused);
                 }

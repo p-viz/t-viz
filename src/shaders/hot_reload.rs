@@ -22,7 +22,7 @@ pub struct HotReloadHandler {
     device: Arc<Device>,
     config: Arc<Mutex<RenderConfig>>,
     effects: Arc<Mutex<Option<EffectRegistry>>>,
-        state: Arc<Mutex<TransientState>>,
+    state: Arc<Mutex<TransientState>>,
     #[allow(clippy::type_complexity)]
     write_error: Arc<dyn Fn(&str, &str) + Send + Sync>,
     watch_file: Option<PathBuf>,
@@ -33,7 +33,7 @@ impl HotReloadHandler {
         device: Arc<Device>,
         config: Arc<Mutex<RenderConfig>>,
         effects: Arc<Mutex<Option<EffectRegistry>>>,
-    state: Arc<Mutex<TransientState>>,
+        state: Arc<Mutex<TransientState>>,
         write_error: impl Fn(&str, &str) + Send + Sync + 'static,
         watch_file: Option<PathBuf>,
     ) -> Self {
@@ -508,10 +508,7 @@ mod tests {
             let mut s = state.lock().unwrap();
             s.last_hot_reload_error = Some("test error".to_string());
             s.hot_reload_error_frames_remaining = 120;
-            assert_eq!(
-                s.last_hot_reload_error,
-                Some("test error".to_string())
-            );
+            assert_eq!(s.last_hot_reload_error, Some("test error".to_string()));
             assert_eq!(s.hot_reload_error_frames_remaining, 120);
         }
 
@@ -533,10 +530,7 @@ mod tests {
             let mut s = state.lock().unwrap();
             s.last_hot_reload_error = Some("test error".to_string());
             s.hot_reload_error_frames_remaining = 120;
-            assert_eq!(
-                s.last_hot_reload_error,
-                Some("test error".to_string())
-            );
+            assert_eq!(s.last_hot_reload_error, Some("test error".to_string()));
             assert_eq!(s.hot_reload_error_frames_remaining, 120);
         }
 

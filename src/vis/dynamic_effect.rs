@@ -841,7 +841,14 @@ impl VisualEffect for DynamicEffect {
         intermediate_view: Option<&wgpu::TextureView>,
         feedback_view: Option<&wgpu::TextureView>,
     ) {
-        delegate_visual_effect!(self, render, encoder, target_view, intermediate_view, feedback_view)
+        delegate_visual_effect!(
+            self,
+            render,
+            encoder,
+            target_view,
+            intermediate_view,
+            feedback_view
+        )
     }
 
     fn bind_audio_texture(
@@ -851,7 +858,14 @@ impl VisualEffect for DynamicEffect {
         audio_view_isf_fft: &wgpu::TextureView,
         audio_view_isf_wave: &wgpu::TextureView,
     ) {
-        delegate_visual_effect!(self, bind_audio_texture, device, audio_view, audio_view_isf_fft, audio_view_isf_wave)
+        delegate_visual_effect!(
+            self,
+            bind_audio_texture,
+            device,
+            audio_view,
+            audio_view_isf_fft,
+            audio_view_isf_wave
+        )
     }
 
     fn bind_feedback_texture(&mut self, _device: &wgpu::Device, _view: &wgpu::TextureView) {}
@@ -865,7 +879,16 @@ impl VisualEffect for DynamicEffect {
         feedback_view: &wgpu::TextureView,
         intermediate_view: &wgpu::TextureView,
     ) {
-        delegate_visual_effect!(self, bind_textures, device, audio_view, audio_view_isf_fft, audio_view_isf_wave, feedback_view, intermediate_view)
+        delegate_visual_effect!(
+            self,
+            bind_textures,
+            device,
+            audio_view,
+            audio_view_isf_fft,
+            audio_view_isf_wave,
+            feedback_view,
+            intermediate_view
+        )
     }
 
     fn is_multi_pass(&self) -> bool {

@@ -100,13 +100,16 @@ impl KeyboardInput {
             // Repeat cycle (REPEAT-01)
             (KeyCode::Char('r'), KeyModifiers::NONE) => Some(KeyEvent::ToggleRepeat),
             // Preset lock (PRES-02) R
-            (KeyCode::Char('R'), KeyModifiers::SHIFT) => Some(KeyEvent::PresetLock),
+            // Match regardless of modifier — consistent with other preset controls
+            (KeyCode::Char('R'), _) => Some(KeyEvent::PresetLock),
             // Preset shuffle (PRES-03) S
-            (KeyCode::Char('S'), KeyModifiers::SHIFT) => Some(KeyEvent::PresetShuffle),
+            (KeyCode::Char('S'), _) => Some(KeyEvent::PresetShuffle),
             // Preset prev (PRES-03) {
-            (KeyCode::Char('{'), KeyModifiers::SHIFT) => Some(KeyEvent::PresetPrev),
+            // Match regardless of modifier — WSL2 terminals may not report SHIFT
+            // when the shifted character itself is delivered (e.g. '{' from Shift+[)
+            (KeyCode::Char('{'), _) => Some(KeyEvent::PresetPrev),
             // Preset next (PRES-03) }
-            (KeyCode::Char('}'), KeyModifiers::SHIFT) => Some(KeyEvent::PresetNext),
+            (KeyCode::Char('}'), _) => Some(KeyEvent::PresetNext),
             _ => None,
         }
     }

@@ -73,10 +73,14 @@ pub fn render_info_bar(
     let separator_col = preset_section_width;
     let audio_start_col = separator_col + 2;
 
-    let elapsed_str = format_duration(elapsed);
-    let total_str = total
-        .map(format_duration)
-        .unwrap_or_else(|| "--:--".to_string());
+    let mut elapsed_str = String::with_capacity(5);
+    format_duration(elapsed, &mut elapsed_str);
+    let mut total_str = String::with_capacity(5);
+    if let Some(d) = total {
+        format_duration(d, &mut total_str);
+    } else {
+        total_str.push_str("--:--");
+    }
 
     let play_indicator = format!("[{}]", play_state);
     let audio_indicators = {
@@ -149,7 +153,8 @@ pub fn render_info_bar(
 
         // Middle fills space between prefix and suffix
         let middle_max = suffix_start.saturating_sub(prefix_end).max(1);
-        let scrolled = scroll_text(preset_name, middle_max, scroll_frame);
+        let mut scroll_buf = String::with_capacity(256);
+        scroll_text(preset_name, middle_max, scroll_frame, &mut scroll_buf);
 
         // Write prefix (left)
         for (i, ch) in preset_prefix.chars().enumerate() {
@@ -164,7 +169,7 @@ pub fn render_info_bar(
             );
         }
         // Write middle (scrolling)
-        for (i, ch) in scrolled.chars().enumerate() {
+        for (i, ch) in scroll_buf.chars().enumerate() {
             let x = prefix_end + i;
             if x >= suffix_start {
                 break;
@@ -245,7 +250,7 @@ pub fn render_info_bar(
     };
 
     macro_rules! audio_scroll_middle {
-        () => {{
+        ($buf:expr) => {{
             let fields: Vec<&str> = if let Some(tm) = track_meta {
                 let mut f = Vec::new();
                 if !tm.title.is_empty() {
@@ -276,7 +281,7 @@ pub fn render_info_bar(
             let prefix_end = audio_start_col + audio_prefix.len();
             let suffix_start = gw.saturating_sub(audio_suffix.chars().count());
             let middle_max = suffix_start.saturating_sub(prefix_end).max(1);
-            scroll_text(text, middle_max, scroll_frame)
+            scroll_text(text, middle_max, scroll_frame, $buf)
         }};
     }
 
@@ -311,10 +316,12 @@ pub fn render_info_bar(
     let prefix_end = audio_start_col + audio_prefix.len();
     let suffix_len = audio_suffix.chars().count();
     let suffix_start_col = gw.saturating_sub(suffix_len);
-    let mut middle_text = audio_scroll_middle!();
+    let mut scroll_buf = String::with_capacity(256);
+    audio_scroll_middle!(&mut scroll_buf);
 
     if let Some(msg) = demo_message {
-        middle_text = msg.to_string();
+        scroll_buf.clear();
+        scroll_buf.push_str(msg);
     }
 
     // Write audio prefix (left)
@@ -330,7 +337,7 @@ pub fn render_info_bar(
         );
     }
     // Write audio middle (scrolling)
-    for (i, ch) in middle_text.chars().enumerate() {
+    for (i, ch) in scroll_buf.chars().enumerate() {
         let x = prefix_end + i;
         if x >= suffix_start_col {
             break;
@@ -458,26 +465,29 @@ fn clear_grid_row(grid: &mut CharGrid, row: u32) {
     }
 }
 
-fn format_duration(d: Duration) -> String {
+fn format_duration(d: Duration, buf: &mut String) {
     let total_secs = d.as_secs();
     let mins = total_secs / 60;
     let secs = total_secs % 60;
-    format!("{:02}:{:02}", mins, secs)
+    use std::fmt::Write;
+    let _ = write!(buf, "{:02}:{:02}", mins, secs);
 }
 
-fn scroll_text(text: &str, max_len: usize, scroll_frame: u64) -> String {
+fn scroll_text(text: &str, max_len: usize, scroll_frame: u64, buf: &mut String) {
+    buf.clear();
     if max_len < 4 {
-        return text.chars().take(max_len.max(1)).collect();
+        buf.extend(text.chars().take(max_len.max(1)));
+        return;
     }
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max_len {
-        return text.to_string();
+    let char_count = text.chars().count();
+    if char_count <= max_len {
+        buf.push_str(text);
+        return;
     }
 
-    // Marquee scroll: scroll through full text, then snap back to start and pause before repeating
     let pause_frames = 120u64;
     let scroll_speed = 3u64;
-    let scroll_distance = (chars.len() - max_len) as u64;
+    let scroll_distance = (char_count - max_len) as u64;
     let scroll_frames = scroll_distance * scroll_speed;
     let cycle_frames = pause_frames + scroll_frames + pause_frames;
     let phase = scroll_frame % cycle_frames;
@@ -492,20 +502,27 @@ fn scroll_text(text: &str, max_len: usize, scroll_frame: u64) -> String {
 
     let start = offset as usize;
     let end = start + max_len;
-    chars[start..end].iter().collect()
+    let start_byte = text.char_indices().nth(start).map(|(i, _)| i).unwrap_or(0);
+    let end_byte = text
+        .char_indices()
+        .nth(end)
+        .map(|(i, _)| i)
+        .unwrap_or(text.len());
+    buf.push_str(&text[start_byte..end_byte]);
 }
 
 fn guess_codec(filename: &str) -> &'static str {
-    let lower = filename.to_lowercase();
-    if lower.ends_with(".mp3") {
+    if filename.ends_with(".mp3") || filename.ends_with(".MP3") {
         "MP3"
-    } else if lower.ends_with(".flac") {
+    } else if filename.ends_with(".flac") || filename.ends_with(".FLAC") {
         "FLAC"
-    } else if lower.ends_with(".wav") {
+    } else if filename.ends_with(".wav") || filename.ends_with(".WAV") {
         "WAV"
-    } else if lower.ends_with(".ogg") {
+    } else if filename.ends_with(".ogg") || filename.ends_with(".OGG") {
         "OGG"
-    } else if lower.ends_with(".m4a") || lower.ends_with(".aac") {
+    } else if (filename.ends_with(".m4a") || filename.ends_with(".M4A"))
+        || (filename.ends_with(".aac") || filename.ends_with(".AAC"))
+    {
         "AAC"
     } else {
         "Audio"
@@ -529,17 +546,19 @@ mod tests {
     #[test]
     fn test_scroll_text_truncates_long_text() {
         // "Hello World" is 11 chars, max_len 10 → truncated to 10 chars
-        let result = scroll_text("Hello World", 10, 0);
-        assert_eq!(result.len(), 10);
+        let mut buf = String::new();
+        scroll_text("Hello World", 10, 0, &mut buf);
+        assert_eq!(buf.len(), 10);
         // At frame 0 (pause phase), offset is 0, so we get first 10 chars
-        assert_eq!(result, "Hello Worl");
+        assert_eq!(buf, "Hello Worl");
     }
 
     #[test]
     fn test_scroll_text_returns_full_when_short() {
         // "Short" is 5 chars, max_len 10 → full text fits
-        let result = scroll_text("Short", 10, 0);
-        assert_eq!(result, "Short");
+        let mut buf = String::new();
+        scroll_text("Short", 10, 0, &mut buf);
+        assert_eq!(buf, "Short");
     }
 
     #[test]
@@ -548,29 +567,30 @@ mod tests {
         // scroll_distance = 16, scroll_frames = 48, cycle = 120 + 48 + 120 = 288
         let text = "VeryLongTextThatExceedsMax";
         let max_len = 10;
+        let mut buf = String::new();
 
         // Frame 0 — pause phase, offset 0 → first 10 chars
-        let r0 = scroll_text(text, max_len, 0);
-        assert_eq!(r0, "VeryLongTe");
+        scroll_text(text, max_len, 0, &mut buf);
+        assert_eq!(buf, "VeryLongTe");
 
         // Frame 119 — still pause phase, offset 0
-        let r119 = scroll_text(text, max_len, 119);
-        assert_eq!(r119, "VeryLongTe");
+        scroll_text(text, max_len, 119, &mut buf);
+        assert_eq!(buf, "VeryLongTe");
 
         // Frame 120 — first scroll frame, offset 0
-        let r120 = scroll_text(text, max_len, 120);
-        assert_eq!(r120, "VeryLongTe");
+        scroll_text(text, max_len, 120, &mut buf);
+        assert_eq!(buf, "VeryLongTe");
 
         // Frame 123 — 1 char scrolled, offset 1
-        let r123 = scroll_text(text, max_len, 123);
-        assert_eq!(r123, "eryLongTex");
+        scroll_text(text, max_len, 123, &mut buf);
+        assert_eq!(buf, "eryLongTex");
 
         // Frame 287 (last frame of cycle - 1) — second pause phase, snaps back to start
-        let r287 = scroll_text(text, max_len, 287);
-        assert_eq!(r287, "VeryLongTe");
+        scroll_text(text, max_len, 287, &mut buf);
+        assert_eq!(buf, "VeryLongTe");
 
         // Frame 288 = cycle → wraps to frame 0
-        let r288 = scroll_text(text, max_len, 288);
-        assert_eq!(r288, "VeryLongTe");
+        scroll_text(text, max_len, 288, &mut buf);
+        assert_eq!(buf, "VeryLongTe");
     }
 }

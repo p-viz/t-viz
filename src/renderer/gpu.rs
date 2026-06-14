@@ -24,6 +24,8 @@ pub struct CrossfadeState {
     pub crossfade_pipeline: wgpu::RenderPipeline,
     pub crossfade_bind_group: wgpu::BindGroup,
     pub crossfade_uniform_buffer: wgpu::Buffer,
+    pub old_is_multi_pass: bool,
+    pub new_is_multi_pass: bool,
 }
 
 impl CrossfadeState {
@@ -117,6 +119,8 @@ impl CrossfadeState {
             crossfade_pipeline: crossfade_pipeline.clone(),
             crossfade_bind_group,
             crossfade_uniform_buffer,
+            old_is_multi_pass: false,
+            new_is_multi_pass: false,
         }
     }
 
@@ -156,6 +160,7 @@ pub struct GpuRenderer {
     pub audio_texture_isf_wave: Option<crate::renderer::AudioTexture>,
     pub crossfade_pipeline: wgpu::RenderPipeline,
     pub crossfade_bind_group_layout: wgpu::BindGroupLayout,
+    pub cached_effect_name: String,
 }
 
 impl GpuRenderer {
@@ -242,6 +247,7 @@ impl GpuRenderer {
             audio_texture_isf_wave: Some(audio_texture_isf_wave),
             crossfade_pipeline,
             crossfade_bind_group_layout,
+            cached_effect_name: String::new(),
         })
     }
 
@@ -372,15 +378,7 @@ impl GpuRenderer {
 
         // Determine if we should use the multi-pass rendering pipeline for this frame.
         let use_multi_pass = if let Some(ref crossfade) = self.crossfade {
-            if let Ok(new_effect) = registry.get_or_compile_effect(
-                crossfade.new_effect_index,
-                &self.device,
-                &self.config,
-            ) {
-                new_effect.is_multi_pass()
-            } else {
-                false
-            }
+            crossfade.new_is_multi_pass
         } else {
             if let Ok(active_effect) =
                 registry.get_or_compile_effect(registry.active, &self.device, &self.config)
@@ -870,6 +868,7 @@ impl GpuRenderer {
             std::mem::swap(&mut self.feedback_target, &mut self.intermediate_target);
         }
 
+        self.begin_readback(&mut encoder);
         self.queue.submit(std::iter::once(encoder.finish()));
         Ok(())
     }
@@ -894,6 +893,20 @@ impl GpuRenderer {
                 transition_duration,
             );
             self.crossfade = Some(crossfade);
+            if let Ok(mut registry_opt) = self.effects.lock()
+                && let Some(ref mut registry) = *registry_opt
+            {
+                if let Ok(e) =
+                    registry.get_or_compile_effect(new_effect_index, &self.device, &self.config)
+                {
+                    self.crossfade.as_mut().unwrap().new_is_multi_pass = e.is_multi_pass();
+                }
+                if let Ok(e) =
+                    registry.get_or_compile_effect(old_effect_index, &self.device, &self.config)
+                {
+                    self.crossfade.as_mut().unwrap().old_is_multi_pass = e.is_multi_pass();
+                }
+            }
         }
     }
 

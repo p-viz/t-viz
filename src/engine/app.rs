@@ -391,6 +391,7 @@ impl VisualizerApp {
             let (a, d) = effect.get_fft_attack_decay();
             self.audio_analysis.fft_attack = a;
             self.audio_analysis.fft_decay = d;
+            self.gpu_renderer.cached_effect_name = registry.active_name().to_string();
         }
     }
 
@@ -655,7 +656,7 @@ impl VisualizerApp {
             tracing::info!(
                 "Auto-advanced to preset {} ({})",
                 self.state.preset.current_preset,
-                self.gpu_renderer.active_effect_name()
+                self.gpu_renderer.cached_effect_name.as_str()
             );
             Self::trigger_prefetch_for_current(
                 &self.gpu_renderer,

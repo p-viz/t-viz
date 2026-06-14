@@ -4,7 +4,7 @@ use crate::renderer::RenderConfig;
 use crate::shaders::{
     Diagnostic, ShaderFormat, ShaderSource, load_shader_as_effect, read_shader_source,
 };
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -29,7 +29,7 @@ pub struct PresetMetadata {
 
 pub struct EffectRegistry {
     pub presets: Vec<PresetMetadata>,
-    pub cache: Vec<(String, Box<dyn VisualEffect>)>,
+    pub cache: VecDeque<(String, Box<dyn VisualEffect>)>,
     pub active: usize,
     pub in_flight: Arc<Mutex<HashSet<String>>>,
     dev_mode: bool,
@@ -46,7 +46,7 @@ impl EffectRegistry {
     pub fn new() -> Self {
         Self {
             presets: Vec::new(),
-            cache: Vec::new(),
+            cache: VecDeque::new(),
             active: 0,
             in_flight: Arc::new(Mutex::new(HashSet::new())),
             dev_mode: false,
@@ -96,9 +96,9 @@ impl EffectRegistry {
             diagnostic: None,
             shader_source: None,
         });
-        self.cache.push((name, effect));
+        self.cache.push_back((name, effect));
         if self.cache.len() > self.cache_capacity() {
-            self.cache.remove(0);
+            self.cache.pop_front();
         }
     }
 
@@ -142,11 +142,14 @@ impl EffectRegistry {
             .position(|(n, _)| n == &self.presets[idx].name)
         {
             // Move to end (MRU)
-            let item = self.cache.remove(pos);
-            self.cache.push(item);
+            let item = self
+                .cache
+                .remove(pos)
+                .expect("cache item should exist at position");
+            self.cache.push_back(item);
             return Ok(&mut self
                 .cache
-                .last_mut()
+                .back_mut()
                 .expect("cache: non-empty — just inserted")
                 .1);
         }
@@ -200,14 +203,14 @@ impl EffectRegistry {
         let final_name = self.presets[idx].name.clone();
 
         // Insert into cache
-        self.cache.push((final_name.clone(), effect));
+        self.cache.push_back((final_name.clone(), effect));
         if self.cache.len() > self.cache_capacity() {
-            self.cache.remove(0); // Eject oldest
+            self.cache.pop_front();
         }
 
         Ok(&mut self
             .cache
-            .last_mut()
+            .back_mut()
             .expect("cache: non-empty — just inserted")
             .1)
     }
@@ -321,9 +324,9 @@ impl EffectRegistry {
 
                             // Ensure it wasn't compiled by another thread/path in the meantime
                             if !registry.cache.iter().any(|(n, _)| n == &cache_name) {
-                                registry.cache.push((cache_name.clone(), effect));
+                                registry.cache.push_back((cache_name.clone(), effect));
                                 if registry.cache.len() > registry.cache_capacity() {
-                                    registry.cache.remove(0);
+                                    registry.cache.pop_front();
                                 }
                                 tracing::info!("Prefetched and cached preset: {}", cache_name);
                             }
@@ -360,11 +363,11 @@ impl EffectRegistry {
         if index < self.presets.len() {
             let name = self.presets[index].name.clone();
             if let Some(pos) = self.cache.iter().position(|(n, _)| n == &name) {
-                self.cache.remove(pos);
+                self.cache.remove(pos).expect("cache: position from iter");
             }
-            self.cache.push((name, effect));
+            self.cache.push_back((name, effect));
             if self.cache.len() > self.cache_capacity() {
-                self.cache.remove(0);
+                self.cache.pop_front();
             }
         }
     }
@@ -377,7 +380,7 @@ impl EffectRegistry {
         self.presets.remove(idx);
 
         if let Some(pos) = self.cache.iter().position(|(n, _)| n == name) {
-            self.cache.remove(pos);
+            self.cache.remove(pos).expect("cache: position from iter");
         }
 
         if !self.presets.is_empty() {

@@ -42,9 +42,7 @@ pub fn process_frame(ctx: FrameContext) -> bool {
             app.state.ui.demo_message_frames_remaining.saturating_sub(1);
     }
 
-    let hot_reload_error = app.decrement_hot_reload_timer();
-
-    app.sync_effects_state();
+    let hot_reload_error = app.process_transient_state();
 
     if !app.handle_inputs() {
         return false;
@@ -123,81 +121,71 @@ impl VisualizerApp {
         );
     }
 
-    fn sync_effects_state(&mut self) {
-        if let Ok(mut s) = self.transient_state.lock()
-            && s.effects_dirty
-        {
-            s.effects_dirty = false;
-            self.state.preset.total_presets = self.gpu_renderer.effect_count();
-            if self.state.preset.current_preset >= self.state.preset.total_presets {
-                self.state.preset.current_preset = 0;
-            }
-            self.gpu_renderer
-                .activate_effect(self.state.preset.current_preset);
-
-            // Cache effect metadata to avoid per-frame Mutex lock
-            if let Ok(mut registry_opt) = self.gpu_renderer.effects.lock()
-                && let Some(ref mut registry) = *registry_opt
-                && let Ok(effect) = registry.get_or_compile_effect(
-                    registry.active,
-                    &self.gpu_renderer.device,
-                    &self.gpu_renderer.config,
-                )
-            {
-                self.audio_analysis.is_milkdrop = effect.is_milkdrop();
-                let (a, d) = effect.get_fft_attack_decay();
-                self.audio_analysis.fft_attack = a;
-                self.audio_analysis.fft_decay = d;
+    fn process_transient_state(&mut self) -> Option<String> {
+        if let Ok(mut s) = self.transient_state.lock() {
+            if s.hot_reload_error_frames_remaining > 0 {
+                s.hot_reload_error_frames_remaining =
+                    s.hot_reload_error_frames_remaining.saturating_sub(1);
             }
 
-            if self.state.preset.preset_shuffle {
-                self.state.preset.preset_shuffle_order =
-                    (0..self.state.preset.total_presets).collect();
-                use rand::seq::SliceRandom;
-                self.state
-                    .preset
-                    .preset_shuffle_order
-                    .shuffle(&mut rand::thread_rng());
-            }
-
-            let _ = self.gpu_renderer.clear_crossfade();
-            Self::trigger_prefetch_for_current(
-                &self.gpu_renderer,
-                &self.state,
-                &self.transient_state,
-            );
-        }
-    }
-
-    pub fn decrement_hot_reload_timer(&mut self) -> Option<String> {
-        if self.cli.dev_mode {
-            if let Ok(mut s) = self.transient_state.lock() {
+            let hot_reload_error = if self.cli.dev_mode {
                 if s.hot_reload_error_frames_remaining > 0 {
-                    s.hot_reload_error_frames_remaining =
-                        s.hot_reload_error_frames_remaining.saturating_sub(1);
                     s.last_hot_reload_error.clone()
                 } else {
                     s.last_hot_reload_error.take()
                 }
             } else {
-                None
-            }
-        } else {
-            if let Ok(mut s) = self.transient_state.lock() {
-                if s.hot_reload_error_frames_remaining > 0 {
-                    s.hot_reload_error_frames_remaining =
-                        s.hot_reload_error_frames_remaining.saturating_sub(1);
-                    if s.hot_reload_error_frames_remaining == 0 {
-                        s.last_hot_reload_error.take();
-                    }
-                    None
-                } else {
+                if s.hot_reload_error_frames_remaining == 0 {
                     s.last_hot_reload_error.take();
-                    None
                 }
-            } else {
                 None
+            };
+
+            if s.effects_dirty {
+                s.effects_dirty = false;
+                self.state.preset.total_presets = self.gpu_renderer.effect_count();
+                if self.state.preset.current_preset >= self.state.preset.total_presets {
+                    self.state.preset.current_preset = 0;
+                }
+                self.gpu_renderer
+                    .activate_effect(self.state.preset.current_preset);
+
+                if let Ok(mut registry_opt) = self.gpu_renderer.effects.lock()
+                    && let Some(ref mut registry) = *registry_opt
+                    && let Ok(effect) = registry.get_or_compile_effect(
+                        registry.active,
+                        &self.gpu_renderer.device,
+                        &self.gpu_renderer.config,
+                    )
+                {
+                    self.audio_analysis.is_milkdrop = effect.is_milkdrop();
+                    let (a, d) = effect.get_fft_attack_decay();
+                    self.audio_analysis.fft_attack = a;
+                    self.audio_analysis.fft_decay = d;
+                    self.gpu_renderer.cached_effect_name = registry.active_name().to_string();
+                }
+
+                if self.state.preset.preset_shuffle {
+                    self.state.preset.preset_shuffle_order =
+                        (0..self.state.preset.total_presets).collect();
+                    use rand::seq::SliceRandom;
+                    self.state
+                        .preset
+                        .preset_shuffle_order
+                        .shuffle(&mut rand::thread_rng());
+                }
+
+                let _ = self.gpu_renderer.clear_crossfade();
+                Self::trigger_prefetch_for_current(
+                    &self.gpu_renderer,
+                    &self.state,
+                    &self.transient_state,
+                );
             }
+
+            hot_reload_error
+        } else {
+            None
         }
     }
 
@@ -357,9 +345,17 @@ impl VisualizerApp {
             1.0,
         );
 
-        let left_linear_bins = self.audio_analysis.linear_centers.process(
-            &self.audio_analysis.left_spectrum,
-            sample_rate,
+        let left_raw = self
+            .audio_analysis
+            .linear_centers
+            .compute_raw_magnitudes(&self.audio_analysis.left_spectrum, sample_rate);
+        let right_raw = self
+            .audio_analysis
+            .linear_centers
+            .compute_raw_magnitudes(&self.audio_analysis.right_spectrum, sample_rate);
+
+        let left_linear_bins = LinearBinCenters::smooth_and_process(
+            &left_raw,
             &mut self.audio_analysis.prev_linear_bins_l,
             0.35,
             0.35,
@@ -371,9 +367,8 @@ impl VisualizerApp {
             false,
             true,
         );
-        let right_linear_bins = self.audio_analysis.linear_centers.process(
-            &self.audio_analysis.right_spectrum,
-            sample_rate,
+        let right_linear_bins = LinearBinCenters::smooth_and_process(
+            &right_raw,
             &mut self.audio_analysis.prev_linear_bins_r,
             0.35,
             0.35,
@@ -386,9 +381,8 @@ impl VisualizerApp {
             true,
         );
 
-        let left_milkdrop_bins = self.audio_analysis.linear_centers.process(
-            &self.audio_analysis.left_spectrum,
-            sample_rate,
+        let left_milkdrop_bins = LinearBinCenters::smooth_and_process(
+            &left_raw,
             &mut self.audio_analysis.prev_milkdrop_bins_l,
             attack_coeff,
             decay_coeff,
@@ -400,9 +394,8 @@ impl VisualizerApp {
             true,
             false,
         );
-        let right_milkdrop_bins = self.audio_analysis.linear_centers.process(
-            &self.audio_analysis.right_spectrum,
-            sample_rate,
+        let right_milkdrop_bins = LinearBinCenters::smooth_and_process(
+            &right_raw,
             &mut self.audio_analysis.prev_milkdrop_bins_r,
             attack_coeff,
             decay_coeff,
@@ -566,17 +559,6 @@ impl VisualizerApp {
 
     pub fn downsample_and_output(&mut self, hot_reload_error: Option<String>) {
         if self.transport.should_render() {
-            let mut readback_encoder =
-                self.gpu_renderer
-                    .device
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("Readback Encoder"),
-                    });
-
-            self.gpu_renderer.begin_readback(&mut readback_encoder);
-            self.gpu_renderer
-                .queue
-                .submit(std::iter::once(readback_encoder.finish()));
             self.gpu_renderer.map_current_write_buffer();
 
             match self.gpu_renderer.readback_pixels(&mut self.pixel_buffer) {
@@ -610,16 +592,16 @@ impl VisualizerApp {
                         }
                     };
                     let preset_cycling = match self.state.preset.preset_repeat_mode {
-                        PresetRepeatMode::Off => " R".to_string(),
-                        PresetRepeatMode::Sequential => String::new(),
-                        PresetRepeatMode::Shuffle => String::new(),
+                        PresetRepeatMode::Off => " R",
+                        PresetRepeatMode::Sequential => "",
+                        PresetRepeatMode::Shuffle => "",
                     };
                     let preset_shuffle_str = if self.state.preset.preset_shuffle {
                         " S"
                     } else {
                         ""
                     };
-                    let active_preset_name = self.gpu_renderer.active_effect_name();
+                    let active_preset_name = &self.gpu_renderer.cached_effect_name;
                     let preset_section = if preset_cycling.is_empty()
                         && preset_shuffle_str.is_empty()
                         && active_preset_name.is_empty()
@@ -663,7 +645,7 @@ impl VisualizerApp {
                         self.state.playlist.repeat_mode,
                         self.state.preset.preset_repeat_mode,
                         self.state.preset.preset_shuffle,
-                        &active_preset_name,
+                        active_preset_name,
                         self.state.ui.info_scroll,
                         &preset_section,
                         self.state.preset.skipped_presets_count,

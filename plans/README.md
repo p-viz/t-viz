@@ -10,20 +10,20 @@ honor its STOP conditions, and update your row when done.
 |------|-------|----------|--------|------------|--------|
 | 002 | Reduce Effects Mutex hold time in render_frame | P1 | M | — | DONE |
 | 003 | Pre-allocate crossfade GPU resources and cache pipeline | P1 | M | — | DONE |
-| 005 | Merge GPU command submissions (render + readback) | P2 | S | — | TODO |
-| 006 | Cache bind groups across frames | P2 | M | — | TODO |
-| 007 | Throttle MilkDrop noise texture uploads | P2 | M | — | TODO |
-| 008 | Optimize MilkDrop composite vertex buffer upload | P3 | S | — | TODO |
-| 009 | Cache crossfade effect lookups per frame | P2 | S | — | TODO |
-| 010 | Cache active preset name and eliminate per-frame effects lock | P2 | S | — | TODO |
-| 011 | Reduce heap allocations in info bar rendering | P2 | M | — | TODO |
-| 012 | Add fast-path early returns for transient_state Mutex | P3 | S | — | TODO |
-| 013 | Merge redundant bin-processing passes | P3 | M | — | TODO |
-| 014 | Replace Vec cache with VecDeque for O(1) eviction | P3 | S | — | TODO |
-| 015 | Detach decode thread on stop instead of blocking join | P2 | S | — | TODO |
-| 016 | Pre-allocate audio decode buffers | P3 | S | — | TODO |
-| 017 | Eliminate scroll_text heap allocations | P3 | S | — | TODO |
-| 018 | Use pop_slice in cpal callback | P3 | S | — | TODO |
+| 005 | Merge GPU command submissions (render + readback) | P2 | S | — | DONE |
+| 006 | Cache bind groups across frames | P2 | M | — | DONE |
+| 007 | Throttle MilkDrop noise texture uploads | P2 | M | — | DONE |
+| 008 | Optimize MilkDrop composite vertex buffer upload | P3 | S | — | DONE |
+| 009 | Cache crossfade effect lookups per frame | P2 | S | — | DONE |
+| 010 | Cache active preset name and eliminate per-frame effects lock | P2 | S | — | DONE |
+| 011 | Reduce heap allocations in info bar rendering | P2 | M | — | DONE |
+| 012 | Add fast-path early returns for transient_state Mutex | P3 | S | — | DONE |
+| 013 | Merge redundant bin-processing passes | P3 | M | — | DONE |
+| 014 | Replace Vec cache with VecDeque for O(1) eviction | P3 | S | — | DONE |
+| 015 | Detach decode thread on stop instead of blocking join | P2 | S | — | DONE |
+| 016 | Pre-allocate audio decode buffers | P3 | S | — | DONE |
+| 017 | Eliminate scroll_text heap allocations | P3 | S | — | DONE |
+| 018 | Use pop_slice in cpal callback | P3 | S | — | DONE |
 
 **Deferred (not planned)**:
 - **Async shader compilation** (finding #1) — highest impact but L effort and high complexity. Revisit after the S/M plans land. The synchronous compilation at `app.rs:384` and `gpu.rs:369-473` is the #1 stutter cause, but requires restructuring the preset switch flow to compile in background and atomically swap.

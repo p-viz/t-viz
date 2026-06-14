@@ -16,6 +16,8 @@ pub const BINDING_FEEDBACK: u32 = 3;
 pub const BINDING_SAMPLER: u32 = 24;
 /// MilkDrop Q uniforms storage buffer (optional, at binding 25).
 pub const BINDING_MILKDROP_Q: u32 = 25;
+/// MilkDrop composite hue uniform buffer (optional, at binding 26).
+pub const BINDING_HUE: u32 = 26;
 
 /// Base binding index for iChannel textures. iChannel `n` texture is at `BINDING_ICHANNEL_BASE + n * 2`.
 pub const BINDING_ICHANNEL_BASE: u32 = 4;

@@ -14,6 +14,7 @@
 - **Depends on**: none
 - **Category**: perf
 - **Planned at**: commit `bde0326`, 2026-04-14
+- **Done at**: 2026-06-14
 
 ## Why this matters
 
@@ -100,11 +101,11 @@ Run the existing tests. If no tests cover bin processing, manually compare outpu
 
 ## Done criteria
 
-- [ ] `cargo check` exits 0
-- [ ] `cargo test` exits 0
-- [ ] `cargo clippy -- -D warnings` exits 0
-- [ ] The number of `process()` calls in `frame.rs` is reduced from 5 to 3 (eq + left + right)
-- [ ] `plans/README.md` status row updated
+- [x] `cargo check` exits 0
+- [x] `cargo test` exits 0
+- [x] `cargo clippy -- -D warnings` exits 0
+- [x] The number of `process()` calls in `frame.rs` is reduced from 5 to 3 (eq + left + right)
+- [x] `plans/README.md` status row updated
 
 ## STOP conditions
 

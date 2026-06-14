@@ -172,6 +172,130 @@ impl LinearBinCenters {
         Self { centers }
     }
 
+    /// Compute raw Gaussian-weighted magnitudes without equalization, smoothing, or normalization.
+    ///
+    /// This is the expensive part of bin processing. Call this once per spectrum,
+    /// then use [`smooth_and_process`] for each output that needs different smoothing params.
+    pub fn compute_raw_magnitudes(
+        &self,
+        spectrum: &[Complex<f32>],
+        sample_rate: f32,
+    ) -> [f32; NUM_EQ_BINS] {
+        let nyquist = sample_rate / 2.0;
+        let num_raw = spectrum.len();
+        let mut bins = [0.0f32; NUM_EQ_BINS];
+        let half_width = 3;
+
+        for (i, &center_freq) in self.centers.iter().enumerate() {
+            bins[i] = if center_freq >= nyquist || num_raw == 0 {
+                0.0
+            } else {
+                let center_bin = center_freq * FFT_SIZE as f32 / sample_rate;
+
+                let mut sum = 0.0f32;
+                let mut weight_sum = 0.0f32;
+                for offset in -half_width..=half_width {
+                    let raw_idx = (center_bin + offset as f32).round() as i32;
+                    if raw_idx >= 0 && (raw_idx as usize) < num_raw {
+                        let gaussian = GAUSSIAN_WEIGHTS[(offset + 3) as usize];
+                        let c = &spectrum[raw_idx as usize];
+                        let mag = (c.re * c.re + c.im * c.im).sqrt();
+                        sum += mag * gaussian;
+                        weight_sum += gaussian;
+                    }
+                }
+                if weight_sum > 0.0 {
+                    sum / weight_sum
+                } else {
+                    0.0
+                }
+            };
+        }
+        bins
+    }
+
+    /// Apply equalization, smoothing, normalization, and gain to pre-computed magnitudes.
+    ///
+    /// Pair with [`compute_raw_magnitudes`] to share the Gaussian computation across
+    /// multiple outputs that use the same spectrum but different smoothing params.
+    #[allow(clippy::too_many_arguments)]
+    pub fn smooth_and_process(
+        magnitudes: &[f32; NUM_EQ_BINS],
+        prev_bins: &mut [f32; NUM_EQ_BINS],
+        smooth_attack: f32,
+        smooth_decay: f32,
+        rolling_max: &mut f32,
+        max_decay: f32,
+        gain: f32,
+        use_db: bool,
+        clamp_val: f32,
+        use_equalization: bool,
+        normalize: bool,
+    ) -> [f32; NUM_EQ_BINS] {
+        let mut bins = [0.0f32; NUM_EQ_BINS];
+
+        for (i, &mag) in magnitudes.iter().enumerate() {
+            let raw_value = if use_equalization {
+                let num_bins_f = NUM_EQ_BINS as f32;
+                let numer = (NUM_EQ_BINS - i).max(1) as f32;
+                let eq = -0.02 * (numer / num_bins_f).ln();
+                mag * eq
+            } else {
+                mag
+            };
+
+            let factor = if raw_value > prev_bins[i] {
+                smooth_attack
+            } else {
+                smooth_decay
+            };
+            let smoothed = prev_bins[i] * (1.0 - factor) + raw_value * factor;
+            prev_bins[i] = smoothed;
+            bins[i] = smoothed;
+        }
+
+        if normalize {
+            let frame_max = bins.iter().copied().fold(0.0f32, f32::max);
+            if frame_max > *rolling_max {
+                *rolling_max = frame_max;
+            } else {
+                *rolling_max = (*rolling_max * max_decay).max(1e-3);
+            }
+
+            let inv_max = if *rolling_max > 1e-8 {
+                1.0 / *rolling_max
+            } else {
+                1.0
+            };
+            for b in bins.iter_mut() {
+                let norm_val = *b * inv_max;
+
+                let val = if use_db {
+                    let db = 20.0 * (norm_val + 1e-8).log10();
+                    let min_db = -60.0;
+                    ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
+                } else {
+                    norm_val
+                };
+
+                *b = (val * gain).min(clamp_val);
+            }
+        } else {
+            for b in bins.iter_mut() {
+                let val = if use_db {
+                    let db = 20.0 * (*b + 1e-8).log10();
+                    let min_db = -60.0;
+                    ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
+                } else {
+                    *b
+                };
+                *b = (val * gain).min(clamp_val);
+            }
+        }
+
+        bins
+    }
+
     /// Map raw FFT complex spectrum to 512 linear bins.
     #[allow(clippy::too_many_arguments)]
     pub fn process(
@@ -189,100 +313,20 @@ impl LinearBinCenters {
         use_equalization: bool,
         normalize: bool,
     ) -> [f32; NUM_EQ_BINS] {
-        let nyquist = sample_rate / 2.0;
-        let num_raw = spectrum.len();
-        let mut bins = [0.0f32; NUM_EQ_BINS];
-        let half_width = 3;
-
-        for (i, &center_freq) in self.centers.iter().enumerate() {
-            let raw_value = if center_freq >= nyquist || num_raw == 0 {
-                0.0
-            } else {
-                let center_bin = center_freq * FFT_SIZE as f32 / sample_rate;
-
-                // Gaussian-weighted average of ±half_width raw bins
-                let mut sum = 0.0f32;
-                let mut weight_sum = 0.0f32;
-                for offset in -half_width..=half_width {
-                    let raw_idx = (center_bin + offset as f32).round() as i32;
-                    if raw_idx >= 0 && (raw_idx as usize) < num_raw {
-                        let gaussian = GAUSSIAN_WEIGHTS[(offset + 3) as usize];
-                        let c = &spectrum[raw_idx as usize];
-                        let mag = (c.re * c.re + c.im * c.im).sqrt();
-                        sum += mag * gaussian;
-                        weight_sum += gaussian;
-                    }
-                }
-                let mut val = if weight_sum > 0.0 {
-                    sum / weight_sum
-                } else {
-                    0.0
-                };
-                if use_equalization {
-                    let num_bins_f = NUM_EQ_BINS as f32;
-                    let numer = (NUM_EQ_BINS - i).max(1) as f32;
-                    let eq = -0.02 * (numer / num_bins_f).ln();
-                    val *= eq;
-                }
-                val
-            };
-
-            // Exponential smoothing with attack and decay
-            let factor = if raw_value > prev_bins[i] {
-                smooth_attack
-            } else {
-                smooth_decay
-            };
-            let smoothed = prev_bins[i] * (1.0 - factor) + raw_value * factor;
-            prev_bins[i] = smoothed;
-            bins[i] = smoothed;
-        }
-
-        if normalize {
-            // Update global rolling maximum (fast attack, slow decay)
-            let frame_max = bins.iter().copied().fold(0.0f32, f32::max);
-            if frame_max > *rolling_max {
-                *rolling_max = frame_max;
-            } else {
-                *rolling_max = (*rolling_max * max_decay).max(1e-3); // Floor rolling max to prevent noise floor amplification
-            }
-
-            // Normalize to [0, 1] and apply gain
-            let inv_max = if *rolling_max > 1e-8 {
-                1.0 / *rolling_max
-            } else {
-                1.0
-            };
-            for b in bins.iter_mut() {
-                let norm_val = *b * inv_max;
-
-                let val = if use_db {
-                    // Convert to dB scale (compress dynamic range)
-                    // -60 dB to 0 dB mapped to 0..1
-                    let db = 20.0 * (norm_val + 1e-8).log10();
-                    let min_db = -60.0;
-                    ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
-                } else {
-                    norm_val
-                };
-
-                *b = (val * gain).min(clamp_val);
-            }
-        } else {
-            // No rolling-max normalisation
-            for b in bins.iter_mut() {
-                let val = if use_db {
-                    let db = 20.0 * (*b + 1e-8).log10();
-                    let min_db = -60.0;
-                    ((db - min_db) / (-min_db)).clamp(0.0, clamp_val)
-                } else {
-                    *b
-                };
-                *b = (val * gain).min(clamp_val);
-            }
-        }
-
-        bins
+        let magnitudes = self.compute_raw_magnitudes(spectrum, sample_rate);
+        Self::smooth_and_process(
+            &magnitudes,
+            prev_bins,
+            smooth_attack,
+            smooth_decay,
+            rolling_max,
+            max_decay,
+            gain,
+            use_db,
+            clamp_val,
+            use_equalization,
+            normalize,
+        )
     }
 }
 

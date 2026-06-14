@@ -122,7 +122,7 @@ pub fn create_base_layout_entries(
     has_milkdrop: bool,
 ) -> Vec<wgpu::BindGroupLayoutEntry> {
     use crate::renderer::bindings::{
-        BINDING_FEEDBACK, BINDING_ISF_UNIFORM, BINDING_MILKDROP_Q, BINDING_SAMPLER,
+        BINDING_FEEDBACK, BINDING_HUE, BINDING_ISF_UNIFORM, BINDING_MILKDROP_Q, BINDING_SAMPLER,
         BINDING_STORAGE, BINDING_UNIFORM, ichannel_sampler, ichannel_texture,
     };
 
@@ -187,6 +187,16 @@ pub fn create_base_layout_entries(
                 ty: wgpu::BufferBindingType::Storage { read_only: false },
                 has_dynamic_offset: false,
                 min_binding_size: wgpu::BufferSize::new(176),
+            },
+            count: None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: BINDING_HUE,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(16),
             },
             count: None,
         });
@@ -705,6 +715,13 @@ pub fn recreate_milkdrop_bind_groups(
                 entries.push(wgpu::BindGroupEntry {
                     binding: 25,
                     resource: buf.as_entire_binding(),
+                });
+            }
+
+            if let Some(hue_buf) = effect.hue_buffer() {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 26,
+                    resource: hue_buf.as_entire_binding(),
                 });
             }
 

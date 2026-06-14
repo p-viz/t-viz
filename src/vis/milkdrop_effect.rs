@@ -45,15 +45,19 @@ pub struct MilkDropEffect {
     milkdrop_warp_vertex_count: Arc<std::sync::atomic::AtomicU32>,
     noise_textures: Option<NoiseTextures>,
     noise_initialized: bool,
+    noise_update_counter: u32,
     composite_vertex_buffer: Option<Arc<wgpu::Buffer>>,
     composite_index_buffer: Option<Arc<wgpu::Buffer>>,
     composite_index_count: u32,
+    hue_buffer: Option<wgpu::Buffer>,
     blur_textures: Vec<Option<(wgpu::Texture, wgpu::TextureView)>>,
     blur_pipeline: Option<wgpu::RenderPipeline>,
+    cached_blur_bind_groups: Vec<Option<wgpu::BindGroup>>,
     rand_textures: Vec<Option<(wgpu::Texture, wgpu::TextureView)>>,
-    composite_vertices: Vec<[f32; 10]>,
+    composite_vertices: Vec<[f32; 6]>,
     has_custom_warp: bool,
     render_graph: RenderGraph,
+    bind_groups_dirty: bool,
 }
 
 impl MilkDropEffect {
@@ -94,15 +98,19 @@ impl MilkDropEffect {
             milkdrop_warp_vertex_count: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             noise_textures: None,
             noise_initialized: false,
+            noise_update_counter: 0,
             composite_vertex_buffer: None,
             composite_index_buffer: None,
             composite_index_count: 0,
+            hue_buffer: None,
             blur_textures: vec![None, None, None],
             blur_pipeline: None,
+            cached_blur_bind_groups: vec![None, None, None],
             rand_textures: (0..16).map(|_| None).collect(),
             composite_vertices: Vec::new(),
             has_custom_warp,
             render_graph: RenderGraph::new(),
+            bind_groups_dirty: true,
         }
     }
 
@@ -120,6 +128,10 @@ impl MilkDropEffect {
 
     pub fn milkdrop_uniform_buffer(&self) -> Option<&wgpu::Buffer> {
         self.milkdrop_uniform_buffer.as_ref()
+    }
+
+    pub fn hue_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.hue_buffer.as_ref()
     }
 
     pub fn dummy_texture(&self) -> &Option<wgpu::Texture> {
@@ -152,6 +164,94 @@ impl MilkDropEffect {
 
     pub fn name_str(&self) -> &str {
         &self.name
+    }
+
+    fn rebuild_blur_bind_groups(&mut self, device: &wgpu::Device) {
+        let sampler = match self.sampler.as_ref() {
+            Some(s) => s,
+            None => return,
+        };
+        let bind_group_layout = match self.bind_group_layout.as_ref() {
+            Some(bgl) => bgl,
+            None => return,
+        };
+
+        let make_blur_bg = |src_view: &wgpu::TextureView| {
+            let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
+            let mut entries = vec![
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self
+                        .uniform_buffer
+                        .as_ref()
+                        .expect("uniform_buffer set in init()")
+                        .as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self
+                        .storage_buffer
+                        .as_ref()
+                        .expect("storage_buffer set in init()")
+                        .as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 24,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ];
+
+            if let Some(ref milkdrop_buf) = self.milkdrop_uniform_buffer {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 25,
+                    resource: milkdrop_buf.as_entire_binding(),
+                });
+            }
+            if let Some(ref hue_buf) = self.hue_buffer {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 26,
+                    resource: hue_buf.as_entire_binding(),
+                });
+            }
+
+            for n in 0..10 {
+                let tex_binding = (4 + n * 2) as u32;
+                let samp_binding = (4 + n * 2 + 1) as u32;
+                entries.push(wgpu::BindGroupEntry {
+                    binding: tex_binding,
+                    resource: wgpu::BindingResource::TextureView(&dummy_view),
+                });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: samp_binding,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                });
+            }
+
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Blur Bind Group"),
+                layout: bind_group_layout,
+                entries: &entries,
+            })
+        };
+
+        if let Some((_, blur1_view)) = self.blur_textures[0].as_ref() {
+            let feedback_view = match self.render_graph.feedback_texture_views.get("feedback") {
+                Some((v0, _)) => v0,
+                None => return,
+            };
+            self.cached_blur_bind_groups[0] = Some(make_blur_bg(feedback_view));
+            self.cached_blur_bind_groups[1] = Some(make_blur_bg(blur1_view));
+        }
+
+        if let Some((_, blur2_view)) = self.blur_textures[1].as_ref()
+            && self.cached_blur_bind_groups[1].is_some()
+        {
+            self.cached_blur_bind_groups[2] = Some(make_blur_bg(blur2_view));
+        }
     }
 
     fn write_spectrum_noise_2d(
@@ -272,7 +372,7 @@ impl MilkDropEffect {
         let divided_by_x = 1.0 / (GRID_W - 2) as f32;
         let divided_by_y = 1.0 / (GRID_H - 2) as f32;
 
-        let mut vertices: Vec<[f32; 10]> = Vec::with_capacity((GRID_W * GRID_H) as usize);
+        let mut vertices: Vec<[f32; 6]> = Vec::with_capacity((GRID_W * GRID_H) as usize);
 
         for gy in 0..GRID_H {
             let gy2 = gy - gy / (GRID_H / 2);
@@ -293,18 +393,7 @@ impl MilkDropEffect {
                     ang += 6.283_185_5;
                 }
 
-                vertices.push([
-                    sx,
-                    sy,
-                    u + half_tex_w,
-                    v + half_tex_h,
-                    rad,
-                    ang,
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0,
-                ]);
+                vertices.push([sx, sy, u + half_tex_w, v + half_tex_h, rad, ang]);
             }
         }
 
@@ -690,6 +779,7 @@ impl VisualEffect for MilkDropEffect {
                 .expect("storage_buffer set in init()"),
             None,
             self.milkdrop_uniform_buffer.as_ref(),
+            self.hue_buffer.as_ref(),
             self.sampler.as_ref().expect("sampler set in init()"),
             &self.dummy_texture,
             &self.blur_textures,
@@ -726,6 +816,14 @@ impl VisualEffect for MilkDropEffect {
         ));
 
         self.generate_composite_grid_mesh(device, config);
+
+        self.hue_buffer = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("{} Composite Hue Uniform", self.name)),
+                contents: bytemuck::cast_slice(&[1.0f32, 1.0, 1.0, 1.0]),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }),
+        );
 
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.init_blur(device, config, &pipeline_layout);
@@ -860,6 +958,7 @@ impl VisualEffect for MilkDropEffect {
             let _ = graph.compile(device, config);
         }
         self.render_graph = graph;
+        self.bind_groups_dirty = true;
     }
 
     fn update(
@@ -912,14 +1011,17 @@ impl VisualEffect for MilkDropEffect {
             }
         }
 
-        if let Some(ref nt) = self.noise_textures {
+        self.noise_update_counter = self.noise_update_counter.wrapping_add(1);
+        if self.noise_update_counter.is_multiple_of(4)
+            && let Some(ref nt) = self.noise_textures
+        {
             Self::write_spectrum_noise_2d(queue, &nt.lq.0, 256, 256, &features.bins);
             Self::write_spectrum_noise_2d(queue, &nt.mq.0, 256, 256, &features.bins);
             Self::write_spectrum_noise_2d(queue, &nt.hq.0, 256, 256, &features.bins);
             Self::write_spectrum_noise_volume_atlas(queue, &nt.vol_hq.0, 32, 32, &features.bins);
         }
 
-        if let Some(ref vb) = self.composite_vertex_buffer {
+        if let Some(ref hue_buf) = self.hue_buffer {
             let tf = time;
             let hue = [
                 (tf * 0.27 + 3.0).cos(),
@@ -927,17 +1029,7 @@ impl VisualEffect for MilkDropEffect {
                 (tf * 0.09 + 1.2).cos(),
                 0.2 + 0.8 * (tf * 0.5).sin(),
             ];
-            for v in &mut self.composite_vertices {
-                v[6] = hue[0];
-                v[7] = hue[1];
-                v[8] = hue[2];
-                v[9] = hue[3];
-            }
-            queue.write_buffer(
-                vb.as_ref(),
-                0,
-                bytemuck::cast_slice(&self.composite_vertices),
-            );
+            queue.write_buffer(hue_buf, 0, bytemuck::cast_slice(&hue));
         }
 
         self.math_engine
@@ -1189,6 +1281,7 @@ impl VisualEffect for MilkDropEffect {
         _audio_view_isf_fft: &wgpu::TextureView,
         _audio_view_isf_wave: &wgpu::TextureView,
     ) {
+        self.bind_groups_dirty = true;
         crate::vis::dynamic_effect::recreate_milkdrop_bind_groups(self, device, audio_view);
     }
 
@@ -1201,7 +1294,12 @@ impl VisualEffect for MilkDropEffect {
         _feedback_view: &wgpu::TextureView,
         _intermediate_view: &wgpu::TextureView,
     ) {
+        if !self.bind_groups_dirty {
+            return;
+        }
         crate::vis::dynamic_effect::recreate_milkdrop_bind_groups(self, device, audio_view);
+        self.rebuild_blur_bind_groups(device);
+        self.bind_groups_dirty = false;
     }
 
     fn is_multi_pass(&self) -> bool {
@@ -1222,82 +1320,16 @@ impl VisualEffect for MilkDropEffect {
         Some(&self.render_graph)
     }
 
-    fn render_blurs(&self, encoder: &mut wgpu::CommandEncoder, device: &wgpu::Device) {
+    fn render_blurs(&self, encoder: &mut wgpu::CommandEncoder, _device: &wgpu::Device) {
         let pipeline = match self.blur_pipeline.as_ref() {
             Some(p) => p,
             None => return,
         };
-        let sampler = match self.sampler.as_ref() {
-            Some(s) => s,
-            None => return,
-        };
-        let bind_group_layout = match self.bind_group_layout.as_ref() {
-            Some(bgl) => bgl,
-            None => return,
-        };
 
-        let make_blur_bg = |src_view: &wgpu::TextureView| {
-            let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
-            let mut entries = vec![
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self
-                        .uniform_buffer
-                        .as_ref()
-                        .expect("uniform_buffer set in init()")
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self
-                        .storage_buffer
-                        .as_ref()
-                        .expect("storage_buffer set in init()")
-                        .as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(src_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 24,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ];
-
-            if let Some(ref milkdrop_buf) = self.milkdrop_uniform_buffer {
-                entries.push(wgpu::BindGroupEntry {
-                    binding: 25,
-                    resource: milkdrop_buf.as_entire_binding(),
-                });
-            }
-
-            for n in 0..10 {
-                let tex_binding = (4 + n * 2) as u32;
-                let samp_binding = (4 + n * 2 + 1) as u32;
-                entries.push(wgpu::BindGroupEntry {
-                    binding: tex_binding,
-                    resource: wgpu::BindingResource::TextureView(&dummy_view),
-                });
-                entries.push(wgpu::BindGroupEntry {
-                    binding: samp_binding,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                });
-            }
-
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Blur Bind Group"),
-                layout: bind_group_layout,
-                entries: &entries,
-            })
-        };
-
-        if let Some((_, blur1_view)) = self.blur_textures[0].as_ref() {
-            let feedback_view = match self.render_graph.feedback_texture_views.get("feedback") {
-                Some((v0, _)) => v0,
-                None => return,
-            };
-            let blur1_bg = make_blur_bg(feedback_view);
+        if let (Some((_, blur1_view)), Some(blur1_bg)) = (
+            self.blur_textures[0].as_ref(),
+            self.cached_blur_bind_groups[0].as_ref(),
+        ) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Blur1 Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1313,14 +1345,14 @@ impl VisualEffect for MilkDropEffect {
                 ..Default::default()
             });
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &blur1_bg, &[]);
+            pass.set_bind_group(0, blur1_bg, &[]);
             pass.draw(0..3, 0..1);
         }
 
-        if let (Some((_, blur1_view)), Some((_, blur2_view))) =
-            (&self.blur_textures[0], &self.blur_textures[1])
-        {
-            let blur2_bg = make_blur_bg(blur1_view);
+        if let (Some((_, blur2_view)), Some(blur2_bg)) = (
+            self.blur_textures[1].as_ref(),
+            self.cached_blur_bind_groups[1].as_ref(),
+        ) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Blur2 Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1336,14 +1368,14 @@ impl VisualEffect for MilkDropEffect {
                 ..Default::default()
             });
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &blur2_bg, &[]);
+            pass.set_bind_group(0, blur2_bg, &[]);
             pass.draw(0..3, 0..1);
         }
 
-        if let (Some((_, blur2_view)), Some((_, blur3_view))) =
-            (&self.blur_textures[1], &self.blur_textures[2])
-        {
-            let blur3_bg = make_blur_bg(blur2_view);
+        if let (Some((_, blur3_view)), Some(blur3_bg)) = (
+            self.blur_textures[2].as_ref(),
+            self.cached_blur_bind_groups[2].as_ref(),
+        ) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Blur3 Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1359,7 +1391,7 @@ impl VisualEffect for MilkDropEffect {
                 ..Default::default()
             });
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &blur3_bg, &[]);
+            pass.set_bind_group(0, blur3_bg, &[]);
             pass.draw(0..3, 0..1);
         }
     }

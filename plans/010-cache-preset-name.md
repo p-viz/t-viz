@@ -14,6 +14,7 @@
 - **Depends on**: none
 - **Category**: perf
 - **Planned at**: commit `bde0326`, 2026-04-14
+- **Done at**: 2026-06-14
 
 ## Why this matters
 
@@ -86,11 +87,11 @@ Remove or deprecate the `active_effect_name()` method if no longer needed.
 
 ## Done criteria
 
-- [ ] `cargo check` exits 0
-- [ ] `cargo test` exits 0
-- [ ] `cargo clippy -- -D warnings` exits 0
-- [ ] `grep -n "active_effect_name()" src/engine/frame.rs` — no occurrences
-- [ ] `plans/README.md` status row updated
+- [x] `cargo check` exits 0
+- [x] `cargo test` exits 0
+- [x] `cargo clippy -- -D warnings` exits 0
+- [x] `grep -n "active_effect_name()" src/engine/frame.rs` — no occurrences
+- [x] `plans/README.md` status row updated
 
 ## STOP conditions
 

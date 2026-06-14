@@ -14,6 +14,7 @@
 - **Depends on**: none
 - **Category**: perf
 - **Planned at**: commit `bde0326`, 2026-04-14
+- **Completed at**: 2026-06-14
 
 ## Why this matters
 
@@ -89,11 +90,11 @@ If the vertex layout makes partial writes impractical (stride mismatch), the sim
 
 ## Done criteria
 
-- [ ] `cargo check` exits 0
-- [ ] `cargo test` exits 0
-- [ ] `cargo clippy -- -D warnings` exits 0
+- [x] `cargo check` exits 0
+- [x] `cargo test` exits 0
+- [x] `cargo clippy -- -D warnings` exits 0
 - [ ] Visual: composite hue animation is smooth and correct
-- [ ] `plans/README.md` status row updated
+- [x] `plans/README.md` status row updated
 
 ## STOP conditions
 

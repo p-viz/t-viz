@@ -250,8 +250,9 @@ impl AudioPlayer {
             let fft_prod_cb = self.fft_prod.clone();
             let cb = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 if let Ok(mut g) = rb.lock() {
-                    for sample in data.iter_mut() {
-                        *sample = g.try_pop().unwrap_or(0.0);
+                    let popped = g.pop_slice(data);
+                    for sample in &mut data[popped..] {
+                        *sample = 0.0;
                     }
                 }
                 if let Ok(mut prod) = fft_prod_cb.lock() {
@@ -278,8 +279,9 @@ impl AudioPlayer {
                     let fft_prod_cb2 = self.fft_prod.clone();
                     let cb2 = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                         if let Ok(mut g) = rb2.lock() {
-                            for sample in data.iter_mut() {
-                                *sample = g.try_pop().unwrap_or(0.0);
+                            let popped = g.pop_slice(data);
+                            for sample in &mut data[popped..] {
+                                *sample = 0.0;
                             }
                         }
                         if let Ok(mut prod) = fft_prod_cb2.lock() {
@@ -323,7 +325,10 @@ impl AudioPlayer {
             // (1024 frames / 44100 Hz). Larger chunks reduce sleep granularity
             // error on Windows (1ms timer) and smooth resampler output timing.
             let chunk_frames = 1024usize;
-            let mut accumulated: Vec<f32> = Vec::new();
+            let mut accumulated: Vec<f32> = Vec::with_capacity(4096 * 2);
+            let mut out_buf: Vec<f32> = Vec::with_capacity(4096 * 2);
+            let mut clamped: Vec<f32> = Vec::with_capacity(4096 * 2);
+            let mut stereo_buf: Vec<f32> = Vec::with_capacity(4096 * 2);
             let mut pacing_start = std::time::Instant::now();
 
             let mut resampler = if device_rate != file_rate {
@@ -466,9 +471,11 @@ impl AudioPlayer {
                 // Mono-to-stereo upmix: duplicate each sample so the output is
                 // always stereo interleaved, matching the cpal output config.
                 let samples = if is_mono {
-                    samples.iter().flat_map(|&s| [s, s]).collect::<Vec<_>>()
+                    stereo_buf.clear();
+                    stereo_buf.extend(samples.iter().flat_map(|&s| [s, s]));
+                    &stereo_buf[..]
                 } else {
-                    samples
+                    samples.as_ref()
                 };
 
                 // Resample and push to ring buffer
@@ -480,34 +487,38 @@ impl AudioPlayer {
                     // producing ~23ms audio chunks for smooth real-time pacing.
                     let mut needed = resampler.input_frames_next();
                     while accumulated.len() >= needed * ch {
-                        let chunk: Vec<f32> = accumulated.drain(..(needed * ch)).collect();
-                        let input = InterleavedSlice::new(&chunk, ch, needed).expect(
-                            "InterleavedSlice::new: valid params (ch, needed are hardcoded)",
-                        );
+                        let chunk_len = needed * ch;
                         let max_output = resampler.output_frames_max();
-                        let mut out_buf = vec![0.0f32; max_output * ch];
-                        let mut output =
-                            InterleavedSlice::new_mut(&mut out_buf, ch, max_output).expect("InterleavedSlice::new_mut: valid params (ch, max_output are hardcoded)");
-                        if let Ok((_in_frames, out_frames)) =
+                        out_buf.resize(max_output * ch, 0.0);
+                        let process_result = {
+                            let input = InterleavedSlice::new(
+                                &accumulated[..chunk_len],
+                                ch,
+                                needed,
+                            )
+                            .expect(
+                                "InterleavedSlice::new: valid params (ch, needed are hardcoded)",
+                            );
+                            let mut output =
+                                InterleavedSlice::new_mut(&mut out_buf, ch, max_output).expect("InterleavedSlice::new_mut: valid params (ch, max_output are hardcoded)");
                             resampler.process_into_buffer(&input, &mut output, None)
-                        {
-                            let clamped: Vec<f32> = out_buf[..(out_frames * ch)]
-                                .iter()
-                                .map(|s| s.clamp(-1.0, 1.0))
-                                .collect();
+                        };
+                        accumulated.drain(..chunk_len);
+                        if let Ok((_in_frames, out_frames)) = process_result {
+                            clamped.clear();
+                            clamped.extend(
+                                out_buf[..(out_frames * ch)]
+                                    .iter()
+                                    .map(|s| s.clamp(-1.0, 1.0)),
+                            );
                             // Push samples to ring buffer.
                             // With larger buffer (65536 frames) and pacing at device_rate,
                             // full buffer is rare. Yield and short sleep on backpressure.
                             let mut offset = 0;
                             while offset < clamped.len() {
                                 if let Ok(mut g) = rb.lock() {
-                                    while offset < clamped.len() {
-                                        if g.try_push(clamped[offset]).is_ok() {
-                                            offset += 1;
-                                        } else {
-                                            break;
-                                        }
-                                    }
+                                    let pushed = g.push_slice(&clamped[offset..]);
+                                    offset += pushed;
                                 }
                                 if offset < clamped.len() {
                                     std::thread::sleep(std::time::Duration::from_millis(2));
@@ -520,17 +531,13 @@ impl AudioPlayer {
                     total_output_frames += cycle_output_frames;
                 } else {
                     // Same rate — push decoded samples directly.
-                    let clamped: Vec<f32> = samples.iter().map(|s| s.clamp(-1.0, 1.0)).collect();
+                    clamped.clear();
+                    clamped.extend(samples.iter().map(|s| s.clamp(-1.0, 1.0)));
                     let mut offset = 0;
                     while offset < clamped.len() {
                         if let Ok(mut g) = rb.lock() {
-                            while offset < clamped.len() {
-                                if g.try_push(clamped[offset]).is_ok() {
-                                    offset += 1;
-                                } else {
-                                    break;
-                                }
-                            }
+                            let pushed = g.push_slice(&clamped[offset..]);
+                            offset += pushed;
                         }
                         if offset < clamped.len() {
                             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -576,16 +583,14 @@ impl AudioPlayer {
 
     /// Stop playback and clear ring buffer.
     ///
-    /// Signals the decode thread to exit, joins it, drops the cpal stream,
-    /// and clears the ring buffer.
+    /// Signals the decode thread to exit and drops its handle (thread detaches
+    /// and exits on its own), then drops the cpal stream and clears the ring buffer.
     pub fn stop(&mut self) {
         // Signal decode thread to exit
         self.stop_flag.store(true, Ordering::Release);
 
-        // Wait for decode thread to finish
-        if let Some(handle) = self.decode_handle.take() {
-            let _ = handle.join();
-        }
+        // Drop the handle — thread detaches and exits on its own within ~23ms
+        self.decode_handle.take();
 
         // Pause and drop cpal stream
         if let Some(ref stream) = self.stream {

@@ -71,4 +71,13 @@ Audio File → symphonia decoder → cpal audio output
 
 Presets are loaded from the `presets/` directory when not passed as argument. See the [Compatibility Guide](docs/COMPATIBILITY.md) for supported features and the [Development Guide](docs/DEVELOPMENT.md) for writing custom shaders.
 
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
+Third-party shader presets included in this repository are provided by their original authors and remain unmodified. These presets may be subject to their own license terms (typically Creative Commons). See individual preset files for attribution and license details.
+
+## Warning
+
+**Photosensitive Seizure Warning:** This application renders rapidly flashing and high-contrast visual effects. It may trigger seizures in individuals with photosensitive epilepsy. Use at your own risk. If you have a history of seizures or epilepsy, consult a doctor before use.
 

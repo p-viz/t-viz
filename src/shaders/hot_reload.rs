@@ -351,16 +351,18 @@ impl HotReloadHandler {
 
 /// Watch a preset directory for file changes and hot-reload effects.
 ///
-/// Returns a tuple of (RecommendedWatcher, HotReloadHandler):
+/// Returns a tuple of (RecommendedWatcher, JoinHandle<()>):
 /// - The watcher should be kept alive (e.g., stored in an Option<_>)
-/// - The handler can be used for manual reloads or is used internally by the watcher thread
+/// - The JoinHandle must be joined during shutdown to ensure the watcher
+///   thread has exited and released its Arc<Device> clone before GPU
+///   resources are torn down (critical on Linux/Vulkan).
 ///
 /// The watcher thread tracks discovered files and auto-registers new preset files,
 /// while using the handler's dev_mode gate for modified file updates.
 pub fn watch_shader_directory(
     preset_dir: &Path,
     handler: HotReloadHandler,
-) -> Result<(RecommendedWatcher, HotReloadHandler), String> {
+) -> Result<(RecommendedWatcher, std::thread::JoinHandle<()>), String> {
     let (tx, rx) = mpsc::channel::<Result<Event, notify::Error>>();
     let handler_clone = handler.clone();
 
@@ -373,7 +375,7 @@ pub fn watch_shader_directory(
         .watch(preset_dir, RecursiveMode::Recursive)
         .map_err(|e| format!("Failed to watch directory: {}", e))?;
 
-    std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("preset-watcher".into())
         .stack_size(4 * 1024 * 1024)
         .spawn(move || {
@@ -426,7 +428,7 @@ pub fn watch_shader_directory(
         })
         .map_err(|e| format!("Failed to spawn watcher thread: {}", e))?;
 
-    Ok((watcher, handler))
+    Ok((watcher, handle))
 }
 
 fn is_preset_file(path: &Path) -> bool {

@@ -74,6 +74,24 @@ pub struct VisualizerApp {
     pub(crate) pixel_buffer: Vec<u8>,
     pub(crate) transient_state: Arc<Mutex<TransientState>>,
     _watcher: Option<notify::RecommendedWatcher>,
+    _watcher_thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for VisualizerApp {
+    fn drop(&mut self) {
+        // Drop the file watcher first. This closes the notify event channel,
+        // signaling the watcher thread to exit.
+        drop(self._watcher.take());
+
+        // Join the watcher thread to ensure it has fully exited and released
+        // its Arc<Device> clone before GPU resources are torn down. On
+        // Linux/Vulkan the Device must outlive the Instance — without this
+        // join the watcher thread can still hold the last Device reference
+        // when GpuRenderer drops its Instance, causing use-after-free.
+        if let Some(handle) = self._watcher_thread.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 impl VisualizerApp {
@@ -314,7 +332,7 @@ impl VisualizerApp {
         gpu_renderer.set_transient_state(Arc::clone(&transient_state));
 
         // Start watcher
-        let watcher = if preset_path.is_dir() || preset_path.is_file() {
+        let (watcher, watcher_thread) = if preset_path.is_dir() || preset_path.is_file() {
             let (watch_dir, watch_file) = if preset_path.is_file() {
                 (
                     preset_path
@@ -339,14 +357,14 @@ impl VisualizerApp {
             );
 
             match watch_shader_directory(&watch_dir, handler) {
-                Ok((w, _handler)) => Some(w),
+                Ok((w, handle)) => (Some(w), Some(handle)),
                 Err(e) => {
                     tracing::warn!("Failed to start preset watcher: {}", e);
-                    None
+                    (None, None)
                 }
             }
         } else {
-            None
+            (None, None)
         };
 
         state.preset.total_presets = gpu_renderer.effect_count();
@@ -373,6 +391,7 @@ impl VisualizerApp {
             pixel_buffer,
             transient_state,
             _watcher: watcher,
+            _watcher_thread: watcher_thread,
         })
     }
 

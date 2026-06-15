@@ -4,6 +4,7 @@ use crate::transport::capabilities::Capabilities;
 use crate::transport::glyphs::GlyphRenderer;
 use crate::transport::grid::CharGrid;
 
+#[inline(always)]
 pub fn quantize_color(r: u8, g: u8, b: u8, caps: &Capabilities) -> Color {
     if caps.supports_true_color {
         return Color::Rgb { r, g, b };
@@ -50,51 +51,64 @@ pub fn pixels_to_grid(
         return;
     }
 
-    let gw = grid.width();
-    let gh = grid.height();
+    let gw = grid.width() as usize;
+    let gh = grid.height() as usize;
     let reference_pixels = 2.0;
+    let total_cells = gw * gh;
+    let rw = render_width as usize;
+    let rh = render_height as usize;
 
-    for gy in 0..gh {
-        let py_start = (gy * render_height / gh) as usize;
-        let py_end = ((gy + 1) * render_height / gh) as usize;
+    // Pre-compute region bounds
+    let _py_starts: Vec<usize> = (0..gh).map(|gy| gy * rh / gh).collect();
+    let _py_ends: Vec<usize> = (0..gh).map(|gy| (gy + 1) * rh / gh).collect();
+    let _px_starts: Vec<usize> = (0..gw).map(|gx| gx * rw / gw).collect();
+    let _px_ends: Vec<usize> = (0..gw).map(|gx| (gx + 1) * rw / gw).collect();
 
-        for gx in 0..gw {
-            let px_start = (gx * render_width / gw) as usize;
-            let px_end = ((gx + 1) * render_width / gw) as usize;
+    // Allocate accumulators: each cell needs (r_sum, g_sum, b_sum, count)
+    let mut cell_r = vec![0u32; total_cells];
+    let mut cell_g = vec![0u32; total_cells];
+    let mut cell_b = vec![0u32; total_cells];
+    let mut cell_count = vec![0u32; total_cells];
 
-            let mut r_active_sum: u32 = 0;
-            let mut g_active_sum: u32 = 0;
-            let mut b_active_sum: u32 = 0;
-            let mut active_count: u32 = 0;
+    // Row-major pass: for each render pixel row, find which grid row(s) it maps to
+    // and accumulate into the correct grid columns.
+    for py in 0..rh {
+        let gy = py * gh / rh;
+        let row_offset = py * rw;
 
-            for py in py_start..py_end {
-                for px in px_start..px_end {
-                    let idx = (py * render_width as usize + px) * 4;
-                    let r = pixels[idx] as u32;
-                    let g = pixels[idx + 1] as u32;
-                    let b = pixels[idx + 2] as u32;
-                    let max_val = r.max(g).max(b);
-                    if max_val > 20 {
-                        r_active_sum += r;
-                        g_active_sum += g;
-                        b_active_sum += b;
-                        active_count += 1;
-                    }
-                }
+        for px in 0..rw {
+            let idx = (row_offset + px) * 4;
+            let r = pixels[idx] as u32;
+            let g = pixels[idx + 1] as u32;
+            let b = pixels[idx + 2] as u32;
+            let max_val = r.max(g).max(b);
+            if max_val > 20 {
+                let gx = px * gw / rw;
+                let cell_idx = gy * gw + gx;
+                cell_r[cell_idx] += r;
+                cell_g[cell_idx] += g;
+                cell_b[cell_idx] += b;
+                cell_count[cell_idx] += 1;
             }
+        }
+    }
+
+    // Finalize cells
+    for gy in 0..gh {
+        for gx in 0..gw {
+            let cell_idx = gy * gw + gx;
+            let active_count = cell_count[cell_idx];
 
             let (r, g, b, intensity) =
                 if let Some(divisor) = std::num::NonZeroU32::new(active_count) {
                     let div = divisor.get();
-                    let r_act = (r_active_sum / div) as f32;
-                    let g_act = (g_active_sum / div) as f32;
-                    let b_act = (b_active_sum / div) as f32;
+                    let r_act = (cell_r[cell_idx] / div) as f32;
+                    let g_act = (cell_g[cell_idx] / div) as f32;
+                    let b_act = (cell_b[cell_idx] / div) as f32;
                     let act_intensity = r_act.max(g_act).max(b_act);
                     let luminance = 0.299 * r_act + 0.587 * g_act + 0.114 * b_act;
 
                     let coverage = (active_count as f32 / reference_pixels).min(1.0);
-                    // Use luminance for character density to restore perceptual gradation.
-                    // Apply a floor so dim-luminance colors (e.g. pure blue) remain visible.
                     let effective = if act_intensity > 20.0 && luminance < 96.0_f32 {
                         96.0_f32
                     } else {
@@ -109,7 +123,7 @@ pub fn pixels_to_grid(
 
             let character = glyph_renderer.char_for_luminance(intensity);
 
-            if let Some(cell) = grid.get_mut(gx, gy) {
+            if let Some(cell) = grid.get_mut(gx as u32, gy as u32) {
                 cell.character = character;
                 cell.fg = quantize_color(r, g, b, caps);
                 cell.bg = Color::Rgb { r: 0, g: 0, b: 0 };
@@ -247,6 +261,40 @@ mod tests {
         match color {
             Color::AnsiValue(_) => {}
             _ => panic!("expected AnsiValue for 256-color fallback"),
+        }
+    }
+
+    #[test]
+    fn test_pixels_to_grid_row_major_equivalence() {
+        let caps = Capabilities {
+            supports_true_color: true,
+            supports_unicode: true,
+            supports_braille: false,
+            terminal_kind: crate::transport::capabilities::TerminalKind::Unknown,
+        };
+        let glyph_renderer = GlyphRenderer::new(&caps);
+
+        // Uniform red buffer: 6x4 render, 3x1 grid
+        // Each grid cell gets the same uniform red input -> result must be pure red.
+        let render_width = 6;
+        let render_height = 4;
+        let mut grid = CharGrid::new(3, 1);
+
+        let n = (render_width * render_height) as usize;
+        let mut pixels = vec![0u8; n * 4];
+        for chunk in pixels.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&[255, 0, 0, 255]);
+        }
+
+        pixels_to_grid(&pixels, render_width, render_height, &mut grid, &caps, &glyph_renderer);
+
+        // All cells should be non-space (solid color blocks)
+        for cell in grid.cells() {
+            assert_ne!(cell.character, ' ', "cell should have content");
+        }
+        // Every cell must be pure red
+        for cell in grid.cells() {
+            assert_eq!(cell.fg, Color::Rgb { r: 255, g: 0, b: 0 });
         }
     }
 }

@@ -571,8 +571,6 @@ impl VisualizerApp {
             let mut readback_ok = !rendered_new_frame;
 
             if rendered_new_frame {
-                self.gpu_renderer.map_current_write_buffer();
-
                 match self.gpu_renderer.readback_pixels(&mut self.pixel_buffer) {
                     Ok(()) => {
                         readback_ok = true;
@@ -582,6 +580,7 @@ impl VisualizerApp {
                         tracing::error!("GPU readback error: {:?}", e);
                     }
                 }
+                self.gpu_renderer.advance_readback_cycle();
             }
 
             if readback_ok {

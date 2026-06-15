@@ -145,10 +145,11 @@ pub struct GpuRenderer {
     pub feedback_target: RenderTexture,
     pub intermediate_target: RenderTexture,
     pub secondary_texture: Option<RenderTexture>,
-    pub readback_buffers: [wgpu::Buffer; 2],
-    pub mapped_flags: [Arc<AtomicUsize>; 2],
-    pub mapping_ids: [Arc<AtomicUsize>; 2],
+    pub readback_buffers: [wgpu::Buffer; 3],
+    pub mapped_flags: [Arc<AtomicUsize>; 3],
+    pub mapping_ids: [Arc<AtomicUsize>; 3],
     pub current_write_buffer_idx: usize,
+    pub readback_ready_idx: Option<usize>,
     pub padded_bytes_per_row: u32,
     pub crossfade: Option<CrossfadeState>,
     pub sampler: wgpu::Sampler,
@@ -210,10 +211,14 @@ impl GpuRenderer {
             texture::create_readback_buffer(&device, config.width, config.height);
         let (readback_buffer_1, _) =
             texture::create_readback_buffer(&device, config.width, config.height);
+        let (readback_buffer_2, _) =
+            texture::create_readback_buffer(&device, config.width, config.height);
         let mapped_flag_0 = Arc::new(AtomicUsize::new(BUFFER_STATE_UNMAPPED));
         let mapped_flag_1 = Arc::new(AtomicUsize::new(BUFFER_STATE_UNMAPPED));
+        let mapped_flag_2 = Arc::new(AtomicUsize::new(BUFFER_STATE_UNMAPPED));
         let mapping_id_0 = Arc::new(AtomicUsize::new(0));
         let mapping_id_1 = Arc::new(AtomicUsize::new(0));
+        let mapping_id_2 = Arc::new(AtomicUsize::new(0));
 
         let sampler = pipeline::create_linear_sampler(&device);
         let (crossfade_pipeline, crossfade_bind_group_layout) =
@@ -240,10 +245,11 @@ impl GpuRenderer {
             feedback_target,
             intermediate_target,
             secondary_texture: None,
-            readback_buffers: [readback_buffer_0, readback_buffer_1],
-            mapped_flags: [mapped_flag_0, mapped_flag_1],
-            mapping_ids: [mapping_id_0, mapping_id_1],
+            readback_buffers: [readback_buffer_0, readback_buffer_1, readback_buffer_2],
+            mapped_flags: [mapped_flag_0, mapped_flag_1, mapped_flag_2],
+            mapping_ids: [mapping_id_0, mapping_id_1, mapping_id_2],
             current_write_buffer_idx: 0,
+            readback_ready_idx: None,
             padded_bytes_per_row,
             crossfade: None,
             sampler,
@@ -294,14 +300,19 @@ impl GpuRenderer {
             texture::create_readback_buffer(&self.device, self.config.width, self.config.height);
         let (buffer_1, _) =
             texture::create_readback_buffer(&self.device, self.config.width, self.config.height);
-        self.readback_buffers = [buffer_0, buffer_1];
+        let (buffer_2, _) =
+            texture::create_readback_buffer(&self.device, self.config.width, self.config.height);
+        self.readback_buffers = [buffer_0, buffer_1, buffer_2];
         self.padded_bytes_per_row = padded;
 
         self.mapped_flags[0].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
         self.mapped_flags[1].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+        self.mapped_flags[2].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
         self.mapping_ids[0].fetch_add(1, Ordering::SeqCst);
         self.mapping_ids[1].fetch_add(1, Ordering::SeqCst);
+        self.mapping_ids[2].fetch_add(1, Ordering::SeqCst);
         self.current_write_buffer_idx = 0;
+        self.readback_ready_idx = None;
 
         if let Some(ref mut registry) = *self.effects.lock().unwrap_or_else(|e| e.into_inner()) {
             registry.init_all(&self.device, &self.config);
@@ -878,6 +889,7 @@ impl GpuRenderer {
 
         self.begin_readback(&mut encoder);
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.submit_and_map_readback();
         Ok(())
     }
 
@@ -930,7 +942,6 @@ impl GpuRenderer {
 
     pub fn begin_readback(&self, encoder: &mut wgpu::CommandEncoder) {
         let idx = self.current_write_buffer_idx;
-        // Ensure the buffer is unmapped before recording/submitting copy commands
         if self.mapped_flags[idx].load(Ordering::SeqCst) != BUFFER_STATE_UNMAPPED {
             self.mapping_ids[idx].fetch_add(1, Ordering::SeqCst);
             self.readback_buffers[idx].unmap();
@@ -947,10 +958,9 @@ impl GpuRenderer {
         );
     }
 
-    pub fn map_current_write_buffer(&self) {
+    pub fn submit_and_map_readback(&self) {
         let idx = self.current_write_buffer_idx;
         let mapped = Arc::clone(&self.mapped_flags[idx]);
-
         let mapping_id = self.mapping_ids[idx].fetch_add(1, Ordering::SeqCst) + 1;
         let mapping_ids_clone = Arc::clone(&self.mapping_ids[idx]);
 
@@ -968,54 +978,55 @@ impl GpuRenderer {
             });
     }
 
-    pub fn readback_pixels(&mut self, dest: &mut [u8]) -> Result<(), GpuError> {
-        let read_idx = 1 - self.current_write_buffer_idx;
-
-        // Wait for the GPU to complete the mapping. device.poll(Maintain::Wait) processes
-        // asynchronous mapping callbacks. A single call is sufficient.
-        if self.mapped_flags[read_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING {
-            let _ = self.device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            });
-        }
-
-        if self.mapped_flags[read_idx].load(Ordering::SeqCst) != BUFFER_STATE_MAPPED {
-            self.current_write_buffer_idx = 1 - self.current_write_buffer_idx;
-            return Err(GpuError::NotReady);
-        }
-
-        let buffer_slice = self.readback_buffers[read_idx].slice(..);
-        let data = buffer_slice.get_mapped_range();
-
-        let padded = self.padded_bytes_per_row as usize;
-        let unpadded_row = (self.config.width * 4) as usize;
-
-        let required = (self.config.height as usize) * unpadded_row;
-        if dest.len() < required {
-            drop(data);
-            return Err(GpuError::BufferTooSmall);
-        }
-
-        let mut dest_offset = 0;
-        for row in 0..self.config.height as usize {
-            let start = row * padded;
-            let dest_end = dest_offset + unpadded_row;
-            if dest_end <= dest.len() {
-                dest[dest_offset..dest_end].copy_from_slice(&data[start..start + unpadded_row]);
+    pub fn advance_readback_cycle(&mut self) {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        if self.readback_ready_idx.is_none() {
+            for i in 0..3 {
+                if self.mapped_flags[i].load(Ordering::SeqCst) == BUFFER_STATE_MAPPED {
+                    self.readback_ready_idx = Some(i);
+                    break;
+                }
             }
-            dest_offset += unpadded_row;
+        }
+        self.current_write_buffer_idx = (self.current_write_buffer_idx + 1) % 3;
+    }
+
+    pub fn readback_pixels(&mut self, dest: &mut [u8]) -> Result<(), GpuError> {
+        if let Some(ready_idx) = self.readback_ready_idx {
+            if self.mapped_flags[ready_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPED {
+                let buffer_slice = self.readback_buffers[ready_idx].slice(..);
+                let data = buffer_slice.get_mapped_range();
+
+                let padded = self.padded_bytes_per_row as usize;
+                let unpadded_row = (self.config.width * 4) as usize;
+
+                let required = (self.config.height as usize) * unpadded_row;
+                if dest.len() < required {
+                    drop(data);
+                    return Err(GpuError::BufferTooSmall);
+                }
+
+                let mut dest_offset = 0;
+                for row in 0..self.config.height as usize {
+                    let start = row * padded;
+                    let dest_end = dest_offset + unpadded_row;
+                    if dest_end <= dest.len() {
+                        dest[dest_offset..dest_end].copy_from_slice(&data[start..start + unpadded_row]);
+                    }
+                    dest_offset += unpadded_row;
+                }
+
+                drop(data);
+                self.mapping_ids[ready_idx].fetch_add(1, Ordering::SeqCst);
+                self.readback_buffers[ready_idx].unmap();
+                self.mapped_flags[ready_idx].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+
+                self.readback_ready_idx = None;
+                return Ok(());
+            }
         }
 
-        drop(data);
-        self.mapping_ids[read_idx].fetch_add(1, Ordering::SeqCst);
-        self.readback_buffers[read_idx].unmap();
-        self.mapped_flags[read_idx].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
-
-        // Toggle index for the next frame copy/read
-        self.current_write_buffer_idx = 1 - self.current_write_buffer_idx;
-
-        Ok(())
+        Err(GpuError::NotReady)
     }
 }
 
@@ -1109,32 +1120,44 @@ mod tests {
         let res = renderer.readback_pixels(&mut dest);
         assert!(matches!(res, Err(GpuError::NotReady)));
 
-        // Frame 0: call begin_readback(), submit command, and map current write buffer (index 0)
-        let mut encoder = renderer
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Test Encoder Frame 0"),
-            });
-        renderer.begin_readback(&mut encoder);
-        renderer.queue.submit(std::iter::once(encoder.finish()));
-        renderer.map_current_write_buffer();
+        // Frame 0: begin_readback on buffer 0, submit, submit_and_map_readback
+        {
+            let mut encoder = renderer
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("Test Encoder Frame 0"),
+                });
+            renderer.begin_readback(&mut encoder);
+            renderer.queue.submit(std::iter::once(encoder.finish()));
+            renderer.submit_and_map_readback();
+            renderer.advance_readback_cycle();
+        }
 
-        // At Frame 0, reading from read_idx = 1 (Buffer 1, which has never been mapped) should return NotReady
+        // Buffer 0 just started mapping; readback_ready_idx should be None
         let res = renderer.readback_pixels(&mut dest);
         assert!(matches!(res, Err(GpuError::NotReady)));
 
-        // Frame 1: call begin_readback(), submit command, and map current write buffer (index 1)
-        let mut encoder = renderer
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Test Encoder Frame 1"),
-            });
-        renderer.begin_readback(&mut encoder);
-        renderer.queue.submit(std::iter::once(encoder.finish()));
-        renderer.map_current_write_buffer();
+        // Wait for GPU to finish so map_async callback fires
+        let _ = renderer.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
 
-        // At Frame 1, we read from read_idx = 0 (Buffer 0, which was mapped in Frame 0).
-        // Since we mapped it, wait for it to be ready.
+        // Frame 1: begin_readback on buffer 1, submit, submit_and_map_readback
+        {
+            let mut encoder = renderer
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("Test Encoder Frame 1"),
+                });
+            renderer.begin_readback(&mut encoder);
+            renderer.queue.submit(std::iter::once(encoder.finish()));
+            renderer.submit_and_map_readback();
+            // advance also polls; should discover buffer 0 is now mapped
+            renderer.advance_readback_cycle();
+        }
+
+        // readback_pixels should find buffer 0 ready from advance cycle
         let res = renderer.readback_pixels(&mut dest);
         assert!(res.is_ok());
     }

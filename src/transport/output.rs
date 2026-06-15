@@ -50,24 +50,9 @@ pub fn write_grid(
 
         for x in 0..gw {
             let cell = &grid.cells()[row_offset + x];
-
-            let changed = match previous {
-                Some(prev) => {
-                    let prev_cell = &prev.cells()[row_offset + x];
-                    cell.character != prev_cell.character
-                        || cell.fg != prev_cell.fg
-                        || cell.bg != prev_cell.bg
-                }
-                None => true,
-            };
-
-            if changed {
-                stdout.queue(SetForegroundColor(cell.fg))?;
-                stdout.queue(SetBackgroundColor(cell.bg))?;
-                write!(stdout, "{}", cell.character)?;
-            } else {
-                write!(stdout, "{}", cell.character)?;
-            }
+            stdout.queue(SetForegroundColor(cell.fg))?;
+            stdout.queue(SetBackgroundColor(cell.bg))?;
+            write!(stdout, "{}", cell.character)?;
         }
     }
 

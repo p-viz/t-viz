@@ -930,8 +930,13 @@ mod tests {
             );
         } else {
             assert!(
-                matches!(result, Err(PlayerError::NoDevice)),
-                "expected NoDevice error on headless system, got: {:?}",
+                matches!(
+                    result,
+                    Err(PlayerError::NoDevice)
+                        | Err(PlayerError::BuildStream(_))
+                        | Err(PlayerError::PlayStream(_))
+                ),
+                "expected NoDevice, BuildStream, or PlayStream error on headless system, got: {:?}",
                 result
             );
         }

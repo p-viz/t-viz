@@ -51,10 +51,11 @@ pub fn process_frame(ctx: FrameContext) -> bool {
     if app.state.is_visualizing() {
         let features = app.process_audio_frame(dt);
         let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let mut rendered_new_frame = false;
             if let Some(ref features) = features {
-                app.render_frame(features, dt);
+                rendered_new_frame = app.render_frame(features, dt);
             }
-            app.downsample_and_output(hot_reload_error);
+            app.downsample_and_output(rendered_new_frame, hot_reload_error);
         }));
         if let Err(panic_err) = frame_result {
             tracing::error!("Frame processing panicked: {:?}", panic_err);
@@ -545,128 +546,144 @@ impl VisualizerApp {
         Some(features)
     }
 
-    pub fn render_frame(&mut self, features: &AudioFeatures, dt: f32) {
+    pub fn render_frame(&mut self, features: &AudioFeatures, dt: f32) -> bool {
         let elapsed_secs = self.state.core.elapsed.as_secs_f32();
-        if let Err(e) = self.gpu_renderer.render_frame(
+        match self.gpu_renderer.render_frame(
             features,
             elapsed_secs,
             dt,
             self.audio_analysis.is_milkdrop,
         ) {
-            tracing::error!("GPU render error: {:?}", e);
+            Ok(()) => true,
+            Err(e) => {
+                tracing::error!("GPU render error: {:?}", e);
+                false
+            }
         }
     }
 
-    pub fn downsample_and_output(&mut self, hot_reload_error: Option<String>) {
+    pub fn downsample_and_output(
+        &mut self,
+        rendered_new_frame: bool,
+        hot_reload_error: Option<String>,
+    ) {
         if self.transport.should_render() {
-            self.gpu_renderer.map_current_write_buffer();
+            let mut readback_ok = !rendered_new_frame;
 
-            match self.gpu_renderer.readback_pixels(&mut self.pixel_buffer) {
-                Ok(()) => {
-                    convert::pixels_to_grid(
-                        &self.pixel_buffer,
-                        self.gpu_renderer.config.width,
-                        self.gpu_renderer.config.height,
-                        &mut self.transport.grid,
-                        &self.transport.capabilities,
-                        &self.transport.glyph_renderer,
+            if rendered_new_frame {
+                self.gpu_renderer.map_current_write_buffer();
+
+                match self.gpu_renderer.readback_pixels(&mut self.pixel_buffer) {
+                    Ok(()) => {
+                        readback_ok = true;
+                    }
+                    Err(GpuError::NotReady) => {}
+                    Err(e) => {
+                        tracing::error!("GPU readback error: {:?}", e);
+                    }
+                }
+            }
+
+            if readback_ok {
+                convert::pixels_to_grid(
+                    &self.pixel_buffer,
+                    self.gpu_renderer.config.width,
+                    self.gpu_renderer.config.height,
+                    &mut self.transport.grid,
+                    &self.transport.capabilities,
+                    &self.transport.glyph_renderer,
+                );
+                let filename = if self.state.core.is_loopback {
+                    "Loopback Audio"
+                } else if self.state.core.is_demo {
+                    "Demo Mode"
+                } else {
+                    self.state
+                        .playlist
+                        .current_file
+                        .as_deref()
+                        .unwrap_or("Demo Mode")
+                };
+                let play_state = if self.state.core.is_loopback {
+                    ">"
+                } else {
+                    match self.state.core.app_state {
+                        AppState::Playing => ">",
+                        AppState::Paused => "||",
+                        _ => ">>",
+                    }
+                };
+                let preset_cycling = match self.state.preset.preset_repeat_mode {
+                    PresetRepeatMode::Off => " R",
+                    PresetRepeatMode::Sequential => "",
+                    PresetRepeatMode::Shuffle => "",
+                };
+                let preset_shuffle_str = if self.state.preset.preset_shuffle {
+                    " S"
+                } else {
+                    ""
+                };
+                let active_preset_name = &self.gpu_renderer.cached_effect_name;
+                let preset_section = if preset_cycling.is_empty()
+                    && preset_shuffle_str.is_empty()
+                    && active_preset_name.is_empty()
+                {
+                    String::new()
+                } else {
+                    let total_len = active_preset_name.len()
+                        + preset_shuffle_str.len()
+                        + preset_cycling.len()
+                        + 2;
+                    let mut s = String::with_capacity(total_len);
+                    use std::fmt::Write;
+                    let _ = write!(
+                        &mut s,
+                        "{}{} {}",
+                        active_preset_name, preset_shuffle_str, preset_cycling
                     );
-                    let filename = if self.state.core.is_loopback {
-                        "Loopback Audio"
-                    } else if self.state.core.is_demo {
-                        "Demo Mode"
-                    } else {
-                        self.state
-                            .playlist
-                            .current_file
-                            .as_deref()
-                            .unwrap_or("Demo Mode")
-                    };
-                    let play_state = if self.state.core.is_loopback {
-                        ">"
-                    } else {
-                        match self.state.core.app_state {
-                            AppState::Playing => ">",
-                            AppState::Paused => "||",
-                            _ => ">>",
-                        }
-                    };
-                    let preset_cycling = match self.state.preset.preset_repeat_mode {
-                        PresetRepeatMode::Off => " R",
-                        PresetRepeatMode::Sequential => "",
-                        PresetRepeatMode::Shuffle => "",
-                    };
-                    let preset_shuffle_str = if self.state.preset.preset_shuffle {
-                        " S"
-                    } else {
-                        ""
-                    };
-                    let active_preset_name = &self.gpu_renderer.cached_effect_name;
-                    let preset_section = if preset_cycling.is_empty()
-                        && preset_shuffle_str.is_empty()
-                        && active_preset_name.is_empty()
-                    {
-                        String::new()
-                    } else {
-                        let total_len = active_preset_name.len()
-                            + preset_shuffle_str.len()
-                            + preset_cycling.len()
-                            + 2;
-                        let mut s = String::with_capacity(total_len);
-                        use std::fmt::Write;
-                        let _ = write!(
-                            &mut s,
-                            "{}{} {}",
-                            active_preset_name, preset_shuffle_str, preset_cycling
-                        );
-                        s
-                    };
-                    let preset_skipped_reason = if self.cli.dev_mode {
-                        let effects = self.gpu_renderer.get_effects_clone();
-                        let mut guard = effects.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(ref mut registry) = *guard {
-                            registry.take_preset_skipped_reason()
-                        } else {
-                            None
-                        }
+                    s
+                };
+                let preset_skipped_reason = if self.cli.dev_mode {
+                    let effects = self.gpu_renderer.get_effects_clone();
+                    let mut guard = effects.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(ref mut registry) = *guard {
+                        registry.take_preset_skipped_reason()
                     } else {
                         None
-                    };
-                    render_info_bar(
-                        &mut self.transport.grid,
-                        filename,
-                        play_state,
-                        self.state.core.elapsed,
-                        self.state.playlist.track_duration,
-                        self.state.ui.info_mode,
-                        self.state.playlist.track_format.as_ref(),
-                        self.state.playlist.track_meta.as_ref(),
-                        self.state.playlist.shuffle,
-                        self.state.playlist.repeat_mode,
-                        self.state.preset.preset_repeat_mode,
-                        self.state.preset.preset_shuffle,
-                        active_preset_name,
-                        self.state.ui.info_scroll,
-                        &preset_section,
-                        self.state.preset.skipped_presets_count,
-                        self.state.preset.skipped_message_frames_remaining,
-                        hot_reload_error.as_deref(),
-                        preset_skipped_reason.as_deref(),
-                        self.state.core.is_loopback,
-                        self.state.core.is_demo,
-                        self.state.ui.demo_message_frames_remaining,
-                    );
-                    let _ = output::write_grid(
-                        &self.transport.grid,
-                        Some(&self.transport.previous_grid),
-                        &mut self.transport.stdout,
-                    );
-                    std::mem::swap(&mut self.transport.grid, &mut self.transport.previous_grid);
-                }
-                Err(GpuError::NotReady) => {}
-                Err(e) => {
-                    tracing::error!("GPU readback error: {:?}", e);
-                }
+                    }
+                } else {
+                    None
+                };
+                render_info_bar(
+                    &mut self.transport.grid,
+                    filename,
+                    play_state,
+                    self.state.core.elapsed,
+                    self.state.playlist.track_duration,
+                    self.state.ui.info_mode,
+                    self.state.playlist.track_format.as_ref(),
+                    self.state.playlist.track_meta.as_ref(),
+                    self.state.playlist.shuffle,
+                    self.state.playlist.repeat_mode,
+                    self.state.preset.preset_repeat_mode,
+                    self.state.preset.preset_shuffle,
+                    active_preset_name,
+                    self.state.ui.info_scroll,
+                    &preset_section,
+                    self.state.preset.skipped_presets_count,
+                    self.state.preset.skipped_message_frames_remaining,
+                    hot_reload_error.as_deref(),
+                    preset_skipped_reason.as_deref(),
+                    self.state.core.is_loopback,
+                    self.state.core.is_demo,
+                    self.state.ui.demo_message_frames_remaining,
+                );
+                let _ = output::write_grid(
+                    &self.transport.grid,
+                    Some(&self.transport.previous_grid),
+                    &mut self.transport.stdout,
+                );
+                std::mem::swap(&mut self.transport.grid, &mut self.transport.previous_grid);
             }
         }
     }

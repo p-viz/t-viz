@@ -28,6 +28,9 @@ pub fn write_grid(
     stdout.queue(BeginSynchronizedUpdate)?;
     stdout.queue(MoveTo(0, 0))?;
 
+    let mut active_fg = None;
+    let mut active_bg = None;
+
     for y in 0..gh {
         let row_offset = y * gw;
 
@@ -50,8 +53,14 @@ pub fn write_grid(
 
         for x in 0..gw {
             let cell = &grid.cells()[row_offset + x];
-            stdout.queue(SetForegroundColor(cell.fg))?;
-            stdout.queue(SetBackgroundColor(cell.bg))?;
+            if Some(cell.fg) != active_fg {
+                stdout.queue(SetForegroundColor(cell.fg))?;
+                active_fg = Some(cell.fg);
+            }
+            if Some(cell.bg) != active_bg {
+                stdout.queue(SetBackgroundColor(cell.bg))?;
+                active_bg = Some(cell.bg);
+            }
             write!(stdout, "{}", cell.character)?;
         }
     }

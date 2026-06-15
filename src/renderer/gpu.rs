@@ -182,6 +182,14 @@ impl GpuRenderer {
             .await
             .map_err(|_| GpuError::NoAdapter)?;
 
+        let info = adapter.get_info();
+        tracing::info!(
+            "Using GPU adapter: {} ({:?}) on backend {:?}",
+            info.name,
+            info.device_type,
+            info.backend
+        );
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Visualizer Device"),

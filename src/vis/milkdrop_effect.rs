@@ -166,8 +166,6 @@ impl MilkDropEffect {
         &self.name
     }
 
-
-
     fn write_spectrum_noise_2d(
         queue: &wgpu::Queue,
         tex: &wgpu::Texture,
@@ -1208,9 +1206,6 @@ impl VisualEffect for MilkDropEffect {
         _feedback_view: &wgpu::TextureView,
         _intermediate_view: &wgpu::TextureView,
     ) {
-        if !self.bind_groups_dirty {
-            return;
-        }
         crate::vis::dynamic_effect::recreate_milkdrop_bind_groups(self, device, audio_view);
         self.bind_groups_dirty = false;
     }

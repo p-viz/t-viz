@@ -375,6 +375,7 @@ pub fn watch_shader_directory(
 
     std::thread::Builder::new()
         .name("preset-watcher".into())
+        .stack_size(4 * 1024 * 1024)
         .spawn(move || {
             let debounce_duration = Duration::from_millis(DEBOUNCE_MS);
             let mut pending: Option<PathBuf> = None;

@@ -259,6 +259,7 @@ impl EffectRegistry {
         let self_arc_clone = Arc::clone(&self_arc);
         std::thread::Builder::new()
             .name(format!("prefetch-{}", name))
+            .stack_size(4 * 1024 * 1024)
             .spawn(move || {
                 let effect_res: Result<(Box<dyn VisualEffect>, Option<ShaderSource>), String> =
                     match &source {

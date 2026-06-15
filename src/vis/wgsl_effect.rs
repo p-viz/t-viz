@@ -291,9 +291,6 @@ impl VisualEffect for WgslEffect {
         feedback_view: &wgpu::TextureView,
         _intermediate_view: &wgpu::TextureView,
     ) {
-        if !self.bind_groups_dirty {
-            return;
-        }
         let bg = bind_group::recreate_bind_group(
             device,
             self.bind_group_layout

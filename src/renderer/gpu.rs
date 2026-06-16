@@ -1308,6 +1308,7 @@ mod tests {
         });
 
         if !has_gpu {
+            eprintln!("test_gpu_renderer_auto_scale_resize: SKIPPED (no GPU adapter available)");
             return;
         }
 
@@ -1354,6 +1355,7 @@ mod tests {
         });
 
         if !has_gpu {
+            eprintln!("test_gpu_renderer_async_readback: SKIPPED (no GPU adapter available)");
             return;
         }
 

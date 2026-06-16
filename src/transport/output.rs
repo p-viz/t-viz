@@ -1,9 +1,10 @@
+use std::fmt::Write as FmtWrite;
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use crossterm::QueueableCommand;
 use crossterm::cursor::MoveTo;
-use crossterm::style::{SetBackgroundColor, SetForegroundColor};
+use crossterm::style::Color;
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 
 use crate::transport::grid::CharGrid;
@@ -17,6 +18,54 @@ pub fn should_render(last_render: &mut Instant, min_interval: Duration) -> bool 
     true
 }
 
+fn write_term_fg(buf: &mut String, color: Color) {
+    match color {
+        Color::Rgb { r, g, b } => write!(buf, "\x1b[38;2;{};{};{}m", r, g, b).unwrap(),
+        Color::AnsiValue(v) => write!(buf, "\x1b[38;5;{}m", v).unwrap(),
+        Color::Reset => buf.push_str("\x1b[39m"),
+        Color::Black => buf.push_str("\x1b[30m"),
+        Color::DarkGrey | Color::Grey => buf.push_str("\x1b[90m"),
+        Color::Red => buf.push_str("\x1b[31m"),
+        Color::DarkRed => buf.push_str("\x1b[91m"),
+        Color::Green => buf.push_str("\x1b[32m"),
+        Color::DarkGreen => buf.push_str("\x1b[92m"),
+        Color::Yellow => buf.push_str("\x1b[33m"),
+        Color::DarkYellow => buf.push_str("\x1b[93m"),
+        Color::Blue => buf.push_str("\x1b[34m"),
+        Color::DarkBlue => buf.push_str("\x1b[94m"),
+        Color::Magenta => buf.push_str("\x1b[35m"),
+        Color::DarkMagenta => buf.push_str("\x1b[95m"),
+        Color::Cyan => buf.push_str("\x1b[36m"),
+        Color::DarkCyan => buf.push_str("\x1b[96m"),
+        Color::White => buf.push_str("\x1b[37m"),
+        _ => write!(buf, "\x1b[38;2;{};{};{}m", 255, 255, 255).unwrap(),
+    }
+}
+
+fn write_term_bg(buf: &mut String, color: Color) {
+    match color {
+        Color::Rgb { r, g, b } => write!(buf, "\x1b[48;2;{};{};{}m", r, g, b).unwrap(),
+        Color::AnsiValue(v) => write!(buf, "\x1b[48;5;{}m", v).unwrap(),
+        Color::Reset => buf.push_str("\x1b[49m"),
+        Color::Black => buf.push_str("\x1b[40m"),
+        Color::DarkGrey | Color::Grey => buf.push_str("\x1b[100m"),
+        Color::Red => buf.push_str("\x1b[41m"),
+        Color::DarkRed => buf.push_str("\x1b[101m"),
+        Color::Green => buf.push_str("\x1b[42m"),
+        Color::DarkGreen => buf.push_str("\x1b[102m"),
+        Color::Yellow => buf.push_str("\x1b[43m"),
+        Color::DarkYellow => buf.push_str("\x1b[103m"),
+        Color::Blue => buf.push_str("\x1b[44m"),
+        Color::DarkBlue => buf.push_str("\x1b[104m"),
+        Color::Magenta => buf.push_str("\x1b[45m"),
+        Color::DarkMagenta => buf.push_str("\x1b[105m"),
+        Color::Cyan => buf.push_str("\x1b[46m"),
+        Color::DarkCyan => buf.push_str("\x1b[106m"),
+        Color::White => buf.push_str("\x1b[47m"),
+        _ => buf.push_str("\x1b[40m"),
+    }
+}
+
 pub fn write_grid(
     grid: &CharGrid,
     previous: Option<&CharGrid>,
@@ -24,12 +73,18 @@ pub fn write_grid(
 ) -> io::Result<()> {
     let gw = grid.width() as usize;
     let gh = grid.height() as usize;
+    let mut row_buf = String::with_capacity(gw * 16);
 
-    stdout.queue(BeginSynchronizedUpdate)?;
-    stdout.queue(MoveTo(0, 0))?;
+    #[cfg(target_os = "linux")]
+    {
+        stdout.queue(MoveTo(0, 0))?;
+    }
 
-    let mut active_fg = None;
-    let mut active_bg = None;
+    #[cfg(not(target_os = "linux"))]
+    {
+        stdout.queue(BeginSynchronizedUpdate)?;
+        stdout.queue(MoveTo(0, 0))?;
+    }
 
     for y in 0..gh {
         let row_offset = y * gw;
@@ -49,24 +104,36 @@ pub fn write_grid(
             }
         }
 
-        stdout.queue(MoveTo(0, y as u16))?;
+        row_buf.clear();
+        write!(&mut row_buf, "\x1b[{}H\x1b[0m", y + 1).unwrap();
+
+        let mut active_fg = None;
+        let mut active_bg = None;
 
         for x in 0..gw {
             let cell = &grid.cells()[row_offset + x];
+
             if Some(cell.fg) != active_fg {
-                stdout.queue(SetForegroundColor(cell.fg))?;
+                write_term_fg(&mut row_buf, cell.fg);
                 active_fg = Some(cell.fg);
             }
             if Some(cell.bg) != active_bg {
-                stdout.queue(SetBackgroundColor(cell.bg))?;
+                write_term_bg(&mut row_buf, cell.bg);
                 active_bg = Some(cell.bg);
             }
-            write!(stdout, "{}", cell.character)?;
+            row_buf.push(cell.character);
         }
+
+        stdout.write_all(row_buf.as_bytes())?;
     }
 
     stdout.queue(MoveTo(0, 0))?;
-    stdout.queue(EndSynchronizedUpdate)?;
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        stdout.queue(EndSynchronizedUpdate)?;
+    }
+
     stdout.flush()?;
 
     Ok(())

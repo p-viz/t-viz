@@ -172,9 +172,14 @@ pub struct GpuRenderer {
 
 impl GpuRenderer {
     pub async fn new(config: &RenderConfig) -> Result<Self, GpuError> {
+        #[cfg(target_os = "linux")]
+        let flags = wgpu::InstanceFlags::default() | wgpu::InstanceFlags::DISCARD_HAL_LABELS;
+        #[cfg(not(target_os = "linux"))]
+        let flags = wgpu::InstanceFlags::default();
+
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            flags: wgpu::InstanceFlags::default(),
+            backends: wgpu::Backends::all(),
+            flags,
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
             backend_options: wgpu::BackendOptions::default(),
             display: None,

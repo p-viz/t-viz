@@ -622,6 +622,8 @@ impl VisualizerApp {
                 );
                 let filename = if self.state.core.is_loopback {
                     "Loopback Audio"
+                } else if self.state.core.is_mic {
+                    "Mic Input"
                 } else if self.state.core.is_demo {
                     "Demo Mode"
                 } else {
@@ -631,7 +633,7 @@ impl VisualizerApp {
                         .as_deref()
                         .unwrap_or("Demo Mode")
                 };
-                let play_state = if self.state.core.is_loopback {
+                let play_state = if self.state.core.is_loopback || self.state.core.is_mic {
                     ">"
                 } else {
                     match self.state.core.app_state {

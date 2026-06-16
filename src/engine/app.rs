@@ -229,6 +229,8 @@ impl VisualizerApp {
             registry.register_builtin("Equaliser Bars", PresetSource::BuiltInEqualiser);
             registry.register_builtin("Spectrogram", PresetSource::BuiltInSpectrogram);
         }
+        // Glitch is infrastructure for beat cuts, always registered
+        registry.register_builtin("Glitch Cut", PresetSource::BuiltInGlitch);
         registry.set_dev_mode(cli.dev_mode);
         gpu_renderer.set_effect_registry(registry);
 

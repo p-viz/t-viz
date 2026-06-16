@@ -16,6 +16,7 @@ fn lock_safe<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub enum PresetSource {
     BuiltInEqualiser,
     BuiltInSpectrogram,
+    BuiltInGlitch,
     File(PathBuf, ShaderFormat),
 }
 
@@ -87,6 +88,8 @@ impl EffectRegistry {
             PresetSource::BuiltInEqualiser
         } else if name == "Spectrogram" {
             PresetSource::BuiltInSpectrogram
+        } else if name == "Glitch Cut" {
+            PresetSource::BuiltInGlitch
         } else {
             PresetSource::BuiltInEqualiser // fallback
         };
@@ -168,6 +171,11 @@ impl EffectRegistry {
                 let mut spec = crate::vis::spectrogram::SpectrogramEffect::new();
                 spec.init(device, config);
                 Box::new(spec)
+            }
+            PresetSource::BuiltInGlitch => {
+                let mut glitch = crate::vis::glitch::GlitchCutEffect::new();
+                glitch.init(device, config);
+                Box::new(glitch)
             }
             PresetSource::File(path, _format) => {
                 // Ensure shader_source is loaded and update name from it
@@ -272,6 +280,11 @@ impl EffectRegistry {
                             let mut spec = crate::vis::spectrogram::SpectrogramEffect::new();
                             spec.init(&device, &config);
                             Ok((Box::new(spec), None))
+                        }
+                        PresetSource::BuiltInGlitch => {
+                            let mut glitch = crate::vis::glitch::GlitchCutEffect::new();
+                            glitch.init(&device, &config);
+                            Ok((Box::new(glitch), None))
                         }
                         PresetSource::File(path, _format) => {
                             let read_res = match shader_source {

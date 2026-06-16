@@ -286,7 +286,14 @@ mod tests {
             chunk.copy_from_slice(&[255, 0, 0, 255]);
         }
 
-        pixels_to_grid(&pixels, render_width, render_height, &mut grid, &caps, &glyph_renderer);
+        pixels_to_grid(
+            &pixels,
+            render_width,
+            render_height,
+            &mut grid,
+            &caps,
+            &glyph_renderer,
+        );
 
         // All cells should be non-space (solid color blocks)
         for cell in grid.cells() {

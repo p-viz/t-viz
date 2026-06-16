@@ -205,12 +205,16 @@ impl GpuRenderer {
         let profiling_enabled = config.enable_profiling;
         let required_features = if profiling_enabled
             && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY)
-            && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+            && adapter
+                .features()
+                .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
         {
             wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
         } else {
             if profiling_enabled {
-                tracing::warn!("GPU profiling requested but adapter does not support TIMESTAMP_QUERY or TIMESTAMP_QUERY_INSIDE_ENCODERS — disabling profiling");
+                tracing::warn!(
+                    "GPU profiling requested but adapter does not support TIMESTAMP_QUERY or TIMESTAMP_QUERY_INSIDE_ENCODERS — disabling profiling"
+                );
             }
             wgpu::Features::empty()
         };
@@ -1072,38 +1076,38 @@ impl GpuRenderer {
     }
 
     pub fn readback_pixels(&mut self, dest: &mut [u8]) -> Result<(), GpuError> {
-        if let Some(ready_idx) = self.readback_ready_idx {
-            if self.mapped_flags[ready_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPED {
-                let buffer_slice = self.readback_buffers[ready_idx].slice(..);
-                let data = buffer_slice.get_mapped_range();
+        if let Some(ready_idx) = self.readback_ready_idx
+            && self.mapped_flags[ready_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPED
+        {
+            let buffer_slice = self.readback_buffers[ready_idx].slice(..);
+            let data = buffer_slice.get_mapped_range();
 
-                let padded = self.padded_bytes_per_row as usize;
-                let unpadded_row = (self.config.width * 4) as usize;
+            let padded = self.padded_bytes_per_row as usize;
+            let unpadded_row = (self.config.width * 4) as usize;
 
-                let required = (self.config.height as usize) * unpadded_row;
-                if dest.len() < required {
-                    drop(data);
-                    return Err(GpuError::BufferTooSmall);
-                }
-
-                let mut dest_offset = 0;
-                for row in 0..self.config.height as usize {
-                    let start = row * padded;
-                    let dest_end = dest_offset + unpadded_row;
-                    if dest_end <= dest.len() {
-                        dest[dest_offset..dest_end].copy_from_slice(&data[start..start + unpadded_row]);
-                    }
-                    dest_offset += unpadded_row;
-                }
-
+            let required = (self.config.height as usize) * unpadded_row;
+            if dest.len() < required {
                 drop(data);
-                self.mapping_ids[ready_idx].fetch_add(1, Ordering::SeqCst);
-                self.readback_buffers[ready_idx].unmap();
-                self.mapped_flags[ready_idx].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
-
-                self.readback_ready_idx = None;
-                return Ok(());
+                return Err(GpuError::BufferTooSmall);
             }
+
+            let mut dest_offset = 0;
+            for row in 0..self.config.height as usize {
+                let start = row * padded;
+                let dest_end = dest_offset + unpadded_row;
+                if dest_end <= dest.len() {
+                    dest[dest_offset..dest_end].copy_from_slice(&data[start..start + unpadded_row]);
+                }
+                dest_offset += unpadded_row;
+            }
+
+            drop(data);
+            self.mapping_ids[ready_idx].fetch_add(1, Ordering::SeqCst);
+            self.readback_buffers[ready_idx].unmap();
+            self.mapped_flags[ready_idx].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+
+            self.readback_ready_idx = None;
+            return Ok(());
         }
 
         Err(GpuError::NotReady)
@@ -1127,9 +1131,11 @@ impl GpuRenderer {
             })
         });
 
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Timestamp Resolve Encoder"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Timestamp Resolve Encoder"),
+            });
         encoder.copy_buffer_to_buffer(resolve_buffer, 0, mapped_buffer, 0, 10 * 8);
         self.queue.submit(std::iter::once(encoder.finish()));
 
@@ -1148,7 +1154,8 @@ impl GpuRenderer {
 
         let mut results = Vec::new();
         for i in 1..timestamps.len() {
-            let delta = (timestamps[i] - timestamps[i - 1]) as f32 * self.timestamp_period / 1_000_000.0;
+            let delta =
+                (timestamps[i] - timestamps[i - 1]) as f32 * self.timestamp_period / 1_000_000.0;
             results.push(delta);
         }
 
@@ -1250,11 +1257,12 @@ mod tests {
 
         // Frame 0: begin_readback on buffer 0, submit, submit_and_map_readback
         {
-            let mut encoder = renderer
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Test Encoder Frame 0"),
-                });
+            let mut encoder =
+                renderer
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Test Encoder Frame 0"),
+                    });
             renderer.begin_readback(&mut encoder);
             renderer.queue.submit(std::iter::once(encoder.finish()));
             renderer.submit_and_map_readback();
@@ -1273,11 +1281,12 @@ mod tests {
 
         // Frame 1: begin_readback on buffer 1, submit, submit_and_map_readback
         {
-            let mut encoder = renderer
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Test Encoder Frame 1"),
-                });
+            let mut encoder =
+                renderer
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Test Encoder Frame 1"),
+                    });
             renderer.begin_readback(&mut encoder);
             renderer.queue.submit(std::iter::once(encoder.finish()));
             renderer.submit_and_map_readback();

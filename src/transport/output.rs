@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use crossterm::QueueableCommand;
 use crossterm::cursor::MoveTo;
 use crossterm::style::Color;
+#[cfg(not(target_os = "linux"))]
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 
 use crate::transport::grid::CharGrid;
@@ -38,7 +39,6 @@ fn write_term_fg(buf: &mut String, color: Color) {
         Color::Cyan => buf.push_str("\x1b[36m"),
         Color::DarkCyan => buf.push_str("\x1b[96m"),
         Color::White => buf.push_str("\x1b[37m"),
-        _ => write!(buf, "\x1b[38;2;{};{};{}m", 255, 255, 255).unwrap(),
     }
 }
 
@@ -62,7 +62,6 @@ fn write_term_bg(buf: &mut String, color: Color) {
         Color::Cyan => buf.push_str("\x1b[46m"),
         Color::DarkCyan => buf.push_str("\x1b[106m"),
         Color::White => buf.push_str("\x1b[47m"),
-        _ => buf.push_str("\x1b[40m"),
     }
 }
 

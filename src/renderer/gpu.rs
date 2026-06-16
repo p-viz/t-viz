@@ -12,7 +12,7 @@ const BUFFER_STATE_UNMAPPED: usize = 0;
 const BUFFER_STATE_MAPPING: usize = 1;
 const BUFFER_STATE_MAPPED: usize = 2;
 
-pub struct CrossfadeState {
+pub struct TransitionState {
     pub active: bool,
     pub elapsed: f32,
     pub duration: f32,
@@ -21,30 +21,30 @@ pub struct CrossfadeState {
     pub new_texture: wgpu::Texture,
     pub old_effect_index: usize,
     pub new_effect_index: usize,
-    pub crossfade_pipeline: wgpu::RenderPipeline,
-    pub crossfade_bind_group: wgpu::BindGroup,
-    pub crossfade_uniform_buffer: wgpu::Buffer,
+    pub transition_pipeline: wgpu::RenderPipeline,
+    pub transition_bind_group: wgpu::BindGroup,
+    pub transition_uniform_buffer: wgpu::Buffer,
     pub old_is_multi_pass: bool,
     pub new_is_multi_pass: bool,
     pub transition_mode: u32,
     pub resolution: (u32, u32),
 }
 
-impl CrossfadeState {
+impl TransitionState {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         config: &RenderConfig,
         sampler: &wgpu::Sampler,
-        crossfade_pipeline: &wgpu::RenderPipeline,
-        crossfade_bind_group_layout: &wgpu::BindGroupLayout,
+        transition_pipeline: &wgpu::RenderPipeline,
+        transition_bind_group_layout: &wgpu::BindGroupLayout,
         old_effect_index: usize,
         new_effect_index: usize,
         duration: f32,
         transition_mode: u32,
     ) -> Self {
         let old_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Crossfade Old Texture"),
+            label: Some("Transition Old Texture"),
             size: wgpu::Extent3d {
                 width: config.width,
                 height: config.height,
@@ -59,7 +59,7 @@ impl CrossfadeState {
         });
 
         let new_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Crossfade New Texture"),
+            label: Some("Transition New Texture"),
             size: wgpu::Extent3d {
                 width: config.width,
                 height: config.height,
@@ -76,16 +76,16 @@ impl CrossfadeState {
         let old_view = old_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let new_view = new_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let crossfade_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Crossfade Uniform Buffer"),
+        let transition_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Transition Uniform Buffer"),
             size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
-        let crossfade_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Crossfade Bind Group"),
-            layout: crossfade_bind_group_layout,
+        let transition_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Transition Bind Group"),
+            layout: transition_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -102,7 +102,7 @@ impl CrossfadeState {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &crossfade_uniform_buffer,
+                        buffer: &transition_uniform_buffer,
                         offset: 0,
                         size: None,
                     }),
@@ -119,9 +119,9 @@ impl CrossfadeState {
             new_texture,
             old_effect_index,
             new_effect_index,
-            crossfade_pipeline: crossfade_pipeline.clone(),
-            crossfade_bind_group,
-            crossfade_uniform_buffer,
+            transition_pipeline: transition_pipeline.clone(),
+            transition_bind_group,
+            transition_uniform_buffer,
             old_is_multi_pass: false,
             new_is_multi_pass: false,
             transition_mode,
@@ -156,7 +156,7 @@ pub struct GpuRenderer {
     pub current_write_buffer_idx: usize,
     pub readback_ready_idx: Option<usize>,
     pub padded_bytes_per_row: u32,
-    pub crossfade: Option<CrossfadeState>,
+    pub transition: Option<TransitionState>,
     pub sampler: wgpu::Sampler,
     pub effects: Arc<Mutex<Option<EffectRegistry>>>,
     pub last_successful_index: Option<usize>,
@@ -166,8 +166,8 @@ pub struct GpuRenderer {
     pub audio_texture_isf_wave: Option<crate::renderer::AudioTexture>,
     pub glitch_cut_effect: Option<Box<dyn crate::vis::VisualEffect>>,
     pub pending_glitch_render: bool,
-    pub crossfade_pipeline: wgpu::RenderPipeline,
-    pub crossfade_bind_group_layout: wgpu::BindGroupLayout,
+    pub transition_pipeline: wgpu::RenderPipeline,
+    pub transition_bind_group_layout: wgpu::BindGroupLayout,
     pub cached_effect_name: String,
     pub query_set: Option<wgpu::QuerySet>,
     pub resolve_buffer: Option<wgpu::Buffer>,
@@ -275,8 +275,8 @@ impl GpuRenderer {
         let mapping_id_2 = Arc::new(AtomicUsize::new(0));
 
         let sampler = pipeline::create_linear_sampler(&device);
-        let (crossfade_pipeline, crossfade_bind_group_layout) =
-            pipeline::create_crossfade_pipeline(&device, config.texture_format);
+        let (transition_pipeline, transition_bind_group_layout) =
+            pipeline::create_transition_pipeline(&device, config.texture_format);
         let audio_texture = texture::create_audio_texture(&device);
         let audio_texture_isf_fft = texture::create_audio_texture(&device);
         let audio_texture_isf_wave = texture::create_audio_texture(&device);
@@ -306,7 +306,7 @@ impl GpuRenderer {
             current_write_buffer_idx: 0,
             readback_ready_idx: None,
             padded_bytes_per_row,
-            crossfade: None,
+            transition: None,
             sampler,
             effects: Arc::new(Mutex::new(None)),
             last_successful_index: None,
@@ -316,8 +316,8 @@ impl GpuRenderer {
             audio_texture_isf_wave: Some(audio_texture_isf_wave),
             glitch_cut_effect: None,
             pending_glitch_render: false,
-            crossfade_pipeline,
-            crossfade_bind_group_layout,
+            transition_pipeline,
+            transition_bind_group_layout,
             cached_effect_name: String::new(),
             query_set,
             resolve_buffer,
@@ -430,7 +430,7 @@ impl GpuRenderer {
         self.audio_texture_isf_fft = Some(texture::create_audio_texture(&self.device));
         self.audio_texture_isf_wave = Some(texture::create_audio_texture(&self.device));
 
-        self.crossfade = None;
+        self.transition = None;
 
         Ok(())
     }
@@ -509,8 +509,8 @@ impl GpuRenderer {
             .ok_or_else(|| GpuError::Other("No effects registered".to_string()))?;
 
         // Determine if we should use the multi-pass rendering pipeline for this frame.
-        let use_multi_pass = if let Some(ref crossfade) = self.crossfade {
-            crossfade.new_is_multi_pass
+        let use_multi_pass = if let Some(ref transition) = self.transition {
+            transition.new_is_multi_pass
         } else {
             if let Ok(active_effect) =
                 registry.get_or_compile_effect(registry.active, &self.device, &self.config)
@@ -531,23 +531,23 @@ impl GpuRenderer {
             self.frame_query_index += 1;
         }
 
-        let mut clear_crossfade = false;
+        let mut clear_transition = false;
         let mut target_active_idx = None;
 
-        if let Some(ref mut crossfade) = self.crossfade {
-            let done = crossfade.tick(dt_secs);
+        if let Some(ref mut transition) = self.transition {
+            let done = transition.tick(dt_secs);
 
-            let old_view = crossfade
+            let old_view = transition
                 .old_texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            let new_view = crossfade
+            let new_view = transition
                 .new_texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
 
             // Compile on-demand old_effect
             let mut old_compiled = false;
             let old_res = registry.get_or_compile_effect(
-                crossfade.old_effect_index,
+                transition.old_effect_index,
                 &self.device,
                 &self.config,
             );
@@ -593,7 +593,7 @@ impl GpuRenderer {
                 }
                 Err(e) => {
                     let name = registry.presets
-                        [crossfade.old_effect_index % registry.presets.len()]
+                        [transition.old_effect_index % registry.presets.len()]
                     .name
                     .clone();
                     crate::shaders::log_shader_error(&name, &e);
@@ -608,7 +608,7 @@ impl GpuRenderer {
 
             // Compile on-demand new_effect
             let new_res = registry.get_or_compile_effect(
-                crossfade.new_effect_index,
+                transition.new_effect_index,
                 &self.device,
                 &self.config,
             );
@@ -651,21 +651,21 @@ impl GpuRenderer {
                         );
                     }
                     if old_compiled {
-                        // Write crossfade uniforms and render pass
-                        let crossfade_uniforms = crate::renderer::CrossfadeUniforms::new(
-                            crossfade.transition_progress(),
-                            crossfade.transition_mode,
-                            crossfade.resolution,
+                        // Write transition uniforms and render pass
+                        let transition_uniforms = crate::renderer::TransitionUniforms::new(
+                            transition.transition_progress(),
+                            transition.transition_mode,
+                            transition.resolution,
                         );
                         self.queue.write_buffer(
-                            &crossfade.crossfade_uniform_buffer,
+                            &transition.transition_uniform_buffer,
                             0,
-                            bytemuck::cast_slice(&[crossfade_uniforms]),
+                            bytemuck::cast_slice(&[transition_uniforms]),
                         );
 
                         {
                             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                                label: Some("Crossfade Pass"),
+                                label: Some("Transition Pass"),
                                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                                     view: &self.render_target.view,
                                     resolve_target: None,
@@ -678,21 +678,21 @@ impl GpuRenderer {
                                 depth_stencil_attachment: None,
                                 ..Default::default()
                             });
-                            pass.set_pipeline(&crossfade.crossfade_pipeline);
-                            pass.set_bind_group(0, &crossfade.crossfade_bind_group, &[]);
+                            pass.set_pipeline(&transition.transition_pipeline);
+                            pass.set_bind_group(0, &transition.transition_bind_group, &[]);
                             pass.draw(0..3, 0..1);
                         }
 
                         if done {
-                            self.last_successful_index = Some(crossfade.new_effect_index);
-                            clear_crossfade = true;
+                            self.last_successful_index = Some(transition.new_effect_index);
+                            clear_transition = true;
                         }
                     } else {
                         // Old effect failed to compile, but new effect succeeded.
-                        // Abort crossfade and just render new effect directly on render_target.view
-                        self.last_successful_index = Some(crossfade.new_effect_index);
-                        target_active_idx = Some(crossfade.new_effect_index);
-                        clear_crossfade = true;
+                        // Abort transition and just render new effect directly on render_target.view
+                        self.last_successful_index = Some(transition.new_effect_index);
+                        target_active_idx = Some(transition.new_effect_index);
+                        clear_transition = true;
                         if let Some(graph) = new_effect.render_graph() {
                             let external_textures = [("audio".to_string(), at_view)];
                             graph.execute_with_callback(
@@ -719,12 +719,12 @@ impl GpuRenderer {
                 Err(e) => {
                     // New effect failed to compile!
                     let name = registry.presets
-                        [crossfade.new_effect_index % registry.presets.len()]
+                        [transition.new_effect_index % registry.presets.len()]
                     .name
                     .clone();
                     crate::shaders::log_shader_error(&name, &e);
                     tracing::warn!(
-                        "New preset '{}' failed to compile: {}. Aborting crossfade.",
+                        "New preset '{}' failed to compile: {}. Aborting transition.",
                         name,
                         e
                     );
@@ -735,9 +735,9 @@ impl GpuRenderer {
                         s.hot_reload_error_frames_remaining = 120;
                     }
 
-                    // Abort crossfade, revert active to old_effect_index
-                    let old_idx = crossfade.old_effect_index;
-                    clear_crossfade = true;
+                    // Abort transition, revert active to old_effect_index
+                    let old_idx = transition.old_effect_index;
+                    clear_transition = true;
                     target_active_idx = Some(old_idx);
 
                     // Try to compile and render old effect on render_target.view
@@ -973,8 +973,8 @@ impl GpuRenderer {
             }
         }
 
-        if clear_crossfade {
-            self.crossfade = None;
+        if clear_transition {
+            self.transition = None;
         }
         if let Some(idx) = target_active_idx {
             registry.active = idx;
@@ -1068,41 +1068,41 @@ impl GpuRenderer {
         transition_mode: u32,
     ) {
         if transition_duration <= 0.0 {
-            self.crossfade = None;
+            self.transition = None;
         } else {
-            let crossfade = CrossfadeState::new(
+            let transition = TransitionState::new(
                 &self.device,
                 &self.config,
                 &self.sampler,
-                &self.crossfade_pipeline,
-                &self.crossfade_bind_group_layout,
+                &self.transition_pipeline,
+                &self.transition_bind_group_layout,
                 old_effect_index,
                 new_effect_index,
                 transition_duration,
                 transition_mode,
             );
-            self.crossfade = Some(crossfade);
+            self.transition = Some(transition);
             if let Ok(mut registry_opt) = self.effects.lock()
                 && let Some(ref mut registry) = *registry_opt
             {
                 if let Ok(e) =
                     registry.get_or_compile_effect(new_effect_index, &self.device, &self.config)
                 {
-                    self.crossfade.as_mut().unwrap().new_is_multi_pass = e.is_multi_pass();
+                    self.transition.as_mut().unwrap().new_is_multi_pass = e.is_multi_pass();
                 }
                 if let Ok(e) =
                     registry.get_or_compile_effect(old_effect_index, &self.device, &self.config)
                 {
-                    self.crossfade.as_mut().unwrap().old_is_multi_pass = e.is_multi_pass();
+                    self.transition.as_mut().unwrap().old_is_multi_pass = e.is_multi_pass();
                 }
             }
         }
     }
 
-    /// Clear any in-progress crossfade (used when the effect registry changes).
-    pub fn clear_crossfade(&mut self) -> bool {
-        if self.crossfade.is_some() {
-            self.crossfade = None;
+    /// Clear any in-progress transition (used when the effect registry changes).
+    pub fn clear_transition(&mut self) -> bool {
+        if self.transition.is_some() {
+            self.transition = None;
             true
         } else {
             false

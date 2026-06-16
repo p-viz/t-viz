@@ -231,7 +231,7 @@ impl VisualizerApp {
             registry.register_builtin("Equaliser Bars", PresetSource::BuiltInEqualiser);
             registry.register_builtin("Spectrogram", PresetSource::BuiltInSpectrogram);
         }
-        // Glitch Cut is NOT registered as a preset — it's infrastructure for beat cuts only
+        // decrunching is NOT registered as a preset — it's infrastructure for beat cuts only
         registry.set_dev_mode(cli.dev_mode);
         gpu_renderer.set_effect_registry(registry);
 

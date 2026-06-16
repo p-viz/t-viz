@@ -279,7 +279,7 @@ impl HotReloadHandler {
     }
 
     /// Signal that the effect registry has changed (add/remove) so the
-    /// main loop can clear crossfade state and re-index presets.
+    /// main loop can clear transition state and re-index presets.
     fn signal_effects_changed(&self) {
         if let Ok(mut s) = self.state.lock() {
             s.effects_dirty = true;

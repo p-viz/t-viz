@@ -12,7 +12,7 @@ pub use render_graph::{
 };
 pub use texture::AudioTexture;
 pub use texture::RenderTexture;
-pub use uniform::CrossfadeUniforms;
+pub use uniform::TransitionUniforms;
 pub use uniform::ShaderUniforms;
 
 #[derive(Clone)]

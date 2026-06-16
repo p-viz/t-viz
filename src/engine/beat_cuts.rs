@@ -29,7 +29,7 @@ pub struct BeatCutController {
 }
 
 const COOLDOWN_DURATION: Duration = Duration::from_secs(30);
-const GLITCH_DURATION: Duration = Duration::from_millis(250);
+const GLITCH_DURATION: Duration = Duration::from_millis(400);
 
 impl BeatCutController {
     pub fn new(mode: BeatCutMode) -> Self {

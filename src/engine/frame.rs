@@ -191,7 +191,7 @@ impl VisualizerApp {
                         .shuffle(&mut rand::thread_rng());
                 }
 
-                let _ = self.gpu_renderer.clear_crossfade();
+                let _ = self.gpu_renderer.clear_transition();
                 Self::trigger_prefetch_for_current(
                     &self.gpu_renderer,
                     &self.state,
@@ -638,7 +638,11 @@ impl VisualizerApp {
                 } else {
                     ""
                 };
-                let active_preset_name = &self.gpu_renderer.cached_effect_name;
+                let active_preset_name = if self.state.beat_cuts.glitch_timer.is_some() {
+                    "decrunching"
+                } else {
+                    &self.gpu_renderer.cached_effect_name
+                };
                 let preset_section = if preset_cycling.is_empty()
                     && preset_shuffle_str.is_empty()
                     && active_preset_name.is_empty()

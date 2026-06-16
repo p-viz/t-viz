@@ -88,7 +88,7 @@ impl EffectRegistry {
             PresetSource::BuiltInEqualiser
         } else if name == "Spectrogram" {
             PresetSource::BuiltInSpectrogram
-        } else if name == "Glitch Cut" {
+        } else if name == "decrunching" {
             PresetSource::BuiltInGlitch
         } else {
             PresetSource::BuiltInEqualiser // fallback

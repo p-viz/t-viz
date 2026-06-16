@@ -106,17 +106,17 @@ impl ShaderUniforms {
 
 const _: () = assert!(std::mem::size_of::<ShaderUniforms>().is_multiple_of(16));
 
-/// Uniform data for the crossfade shader.
-/// Separate from ShaderUniforms because the crossfade shader has its own bind group.
+/// Uniform data for the transition shader.
+/// Separate from ShaderUniforms because the transition shader has its own bind group.
 #[repr(C)]
 #[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct CrossfadeUniforms {
+pub struct TransitionUniforms {
     pub transition: f32,
     pub mode: u32,
     pub resolution: [f32; 2],
 }
 
-impl CrossfadeUniforms {
+impl TransitionUniforms {
     pub fn new(transition: f32, mode: u32, resolution: (u32, u32)) -> Self {
         Self {
             transition,
@@ -126,7 +126,7 @@ impl CrossfadeUniforms {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<CrossfadeUniforms>() == 16);
+const _: () = assert!(std::mem::size_of::<TransitionUniforms>() == 16);
 
 #[cfg(test)]
 mod tests {

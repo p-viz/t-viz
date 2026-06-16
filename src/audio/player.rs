@@ -66,6 +66,27 @@ pub struct AudioPlayer {
     loopback_handle: Option<thread::JoinHandle<()>>,
 }
 
+fn preprocess_samples(samples: &mut [f32]) {
+    if samples.is_empty() {
+        return;
+    }
+    // 1. Remove DC offset (subtract mean)
+    let sum: f32 = samples.iter().sum();
+    let mean = sum / samples.len() as f32;
+    for x in samples.iter_mut() {
+        *x -= mean;
+    }
+
+    // 2. Noise gate: if RMS is below threshold (~ -76.5 dB), zero out
+    let sq_sum: f32 = samples.iter().map(|&x| x * x).sum();
+    let rms = (sq_sum / samples.len() as f32).sqrt();
+    if rms < 0.00015 {
+        for x in samples.iter_mut() {
+            *x = 0.0;
+        }
+    }
+}
+
 impl AudioPlayer {
     /// Create a new AudioPlayer for loopback capture (no loaded audio needed).
     pub fn new_for_loopback(
@@ -145,6 +166,22 @@ impl AudioPlayer {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    fn is_wsl() -> bool {
+        if std::env::var_os("WSL_DISTRO_NAME").is_some()
+            || std::env::var_os("WSL_INTEROP").is_some()
+        {
+            return true;
+        }
+        if let Ok(contents) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
+            let lower = contents.to_lowercase();
+            if lower.contains("microsoft") || lower.contains("wsl") {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Start loopback capture from the default output device.
     ///
     /// On Linux (PulseAudio/PipeWire) this uses `pactl` to find the monitor source
@@ -165,19 +202,26 @@ impl AudioPlayer {
         );
 
         // Linux: use PulseAudio/PipeWire monitor source via parec.
-        // cpal's ALSA backend doesn't see monitor sources, so build_input_stream
-        // on the output device captures the mic instead of loopback.
+        // On WSL2, loopback is unsupported due to virtualization limitations.
         #[cfg(target_os = "linux")]
         {
-            let config = output_device
-                .default_output_config()
-                .map(|c| {
-                    let cfg: cpal::StreamConfig = c.into();
-                    cfg
-                })
-                .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+            if Self::is_wsl() {
+                Err(PlayerError::Config(
+                    "Loopback capture is not supported on WSL2 due to virtualization limitations. \
+                     Please run t-viz natively on Windows or native Linux, or use microphone input (--mic)."
+                        .to_string(),
+                ))
+            } else {
+                let config = output_device
+                    .default_output_config()
+                    .map(|c| {
+                        let cfg: cpal::StreamConfig = c.into();
+                        cfg
+                    })
+                    .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
 
-            self.start_linux_loopback(config.sample_rate, config.channels)
+                self.start_linux_loopback(config.sample_rate, config.channels)
+            }
         }
 
         // Windows/macOS: build input stream directly on output device.
@@ -205,17 +249,22 @@ impl AudioPlayer {
         );
 
         // Linux: use PulseAudio default source via parec.
+        // On WSL2, bypass parec/pactl and use cpal directly.
         #[cfg(target_os = "linux")]
         {
-            let config = input_device
-                .default_input_config()
-                .map(|c| {
-                    let cfg: cpal::StreamConfig = c.into();
-                    cfg
-                })
-                .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+            if Self::is_wsl() {
+                self.try_mic_input_on_device(&input_device)
+            } else {
+                let config = input_device
+                    .default_input_config()
+                    .map(|c| {
+                        let cfg: cpal::StreamConfig = c.into();
+                        cfg
+                    })
+                    .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
 
-            self.start_linux_mic_input(config.sample_rate, config.channels)
+                self.start_linux_mic_input(config.sample_rate, config.channels)
+            }
         }
 
         // Windows/macOS: build input stream directly on input device.
@@ -334,7 +383,7 @@ impl AudioPlayer {
                         let num_bytes = data.len();
                         let exact_len = num_bytes - (num_bytes % 4);
 
-                        let samples: Vec<f32> = data[..exact_len]
+                        let mut samples: Vec<f32> = data[..exact_len]
                             .chunks_exact(4)
                             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                             .collect();
@@ -342,6 +391,8 @@ impl AudioPlayer {
                         if exact_len < num_bytes {
                             leftover.extend_from_slice(&data[exact_len..]);
                         }
+
+                        preprocess_samples(&mut samples);
 
                         if let Ok(mut prod) = fft_prod.lock() {
                             let _ = prod.push_slice(&samples);
@@ -437,7 +488,7 @@ impl AudioPlayer {
                         let num_bytes = data.len();
                         let exact_len = num_bytes - (num_bytes % 4);
 
-                        let samples: Vec<f32> = data[..exact_len]
+                        let mut samples: Vec<f32> = data[..exact_len]
                             .chunks_exact(4)
                             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                             .collect();
@@ -445,6 +496,8 @@ impl AudioPlayer {
                         if exact_len < num_bytes {
                             leftover.extend_from_slice(&data[exact_len..]);
                         }
+
+                        preprocess_samples(&mut samples);
 
                         if let Ok(mut prod) = fft_prod.lock() {
                             let _ = prod.push_slice(&samples);
@@ -507,8 +560,10 @@ impl AudioPlayer {
             .build_input_stream::<f32, _, _>(
                 &config,
                 move |input: &[f32], _: &cpal::InputCallbackInfo| {
+                    let mut samples = input.to_vec();
+                    preprocess_samples(&mut samples);
                     if let Ok(mut prod) = fft_prod_cb.lock() {
-                        let _ = prod.push_slice(input);
+                        let _ = prod.push_slice(&samples);
                     }
                 },
                 on_error,
@@ -560,8 +615,10 @@ impl AudioPlayer {
             .build_input_stream::<f32, _, _>(
                 &config,
                 move |input: &[f32], _: &cpal::InputCallbackInfo| {
+                    let mut samples = input.to_vec();
+                    preprocess_samples(&mut samples);
                     if let Ok(mut prod) = fft_prod_cb.lock() {
-                        let _ = prod.push_slice(input);
+                        let _ = prod.push_slice(&samples);
                     }
                 },
                 on_error,

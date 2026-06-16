@@ -366,7 +366,11 @@ impl AudioPlayer {
     /// Runs `pactl get-default-source` to find the default source,
     /// then spawns `parec` to capture raw float32 audio from it.
     #[cfg(target_os = "linux")]
-    fn start_linux_mic_input(&mut self, sample_rate: u32, channels: u16) -> Result<(), PlayerError> {
+    fn start_linux_mic_input(
+        &mut self,
+        sample_rate: u32,
+        channels: u16,
+    ) -> Result<(), PlayerError> {
         use std::io::Read;
 
         // Get the default PulseAudio source name.

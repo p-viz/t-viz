@@ -44,7 +44,7 @@ pub fn process_frame(ctx: FrameContext) -> bool {
 
     let hot_reload_error = app.process_transient_state();
 
-    if !app.handle_inputs() {
+    if !app.handle_inputs(dt) {
         return false;
     }
 
@@ -54,6 +54,15 @@ pub fn process_frame(ctx: FrameContext) -> bool {
             let mut rendered_new_frame = false;
             if let Some(ref features) = features {
                 rendered_new_frame = app.render_frame(features, dt);
+            }
+            if app.state.beat_cuts.glitch_timer.is_some() {
+                if let Err(e) = app.gpu_renderer.render_glitch_cut(
+                    &AudioFeatures::default(),
+                    app.state.core.elapsed.as_secs_f32(),
+                    dt,
+                ) {
+                    tracing::error!("Glitch cut render failed: {}", e);
+                }
             }
             app.downsample_and_output(rendered_new_frame, hot_reload_error);
 
@@ -551,6 +560,7 @@ impl VisualizerApp {
 
         let is_beat = self.audio_analysis.beat_detector.detect(&features);
         features.set_beat(is_beat);
+        self.audio_analysis.last_beat = is_beat;
 
         if is_beat {
             tracing::debug!("Beat detected!");

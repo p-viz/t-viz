@@ -18,6 +18,8 @@ use crate::shaders::loader::discover_shaders_with_check;
 use crate::shaders::{clear_error_log, log_shader_error};
 use crate::transport::Transport;
 use crate::vis::{EffectRegistry, PresetSource};
+use crate::vis::effect_trait::VisualEffect;
+use crate::engine::beat_cuts::{BeatCutController, BeatCutMode};
 
 /// Convert seconds since the Unix epoch (1970-01-01 00:00:00 UTC) to a UTC
 /// (year, month, day) triple. Uses Howard Hinnant's `days_from_civil` algorithm
@@ -376,6 +378,23 @@ impl VisualizerApp {
 
         state.preset.total_presets = gpu_renderer.effect_count();
 
+        // Initialize beat cut controller
+        let beat_cut_mode = if cli.glitch_cuts {
+            BeatCutMode::GlitchCut
+        } else if cli.hard_cuts {
+            BeatCutMode::HardCut
+        } else {
+            BeatCutMode::Off
+        };
+        state.beat_cuts = BeatCutController::new(beat_cut_mode);
+
+        // Initialize glitch effect if needed
+        if beat_cut_mode == BeatCutMode::GlitchCut {
+            let mut glitch_effect = crate::vis::glitch::GlitchCutEffect::new();
+            glitch_effect.init(&gpu_renderer.device, &gpu_renderer.config);
+            gpu_renderer.set_glitch_cut_effect(Box::new(glitch_effect));
+        }
+
         if preset_interval.as_secs() > 0 {
             tracing::info!(
                 "Preset auto-advance interval: {}s",
@@ -446,7 +465,7 @@ impl VisualizerApp {
         }
     }
 
-    pub fn handle_inputs(&mut self) -> bool {
+    pub fn handle_inputs(&mut self, dt: f32) -> bool {
         let key_event = self.keyboard.poll();
 
         if let Some((cols, rows)) = self.keyboard.last_resize.take() {
@@ -692,6 +711,32 @@ impl VisualizerApp {
                 &self.state,
                 &self.transient_state,
             );
+        }
+
+        // Beat-detection cuts
+        if self.state.beat_cuts.mode != BeatCutMode::Off {
+            let is_beat = self.audio_analysis.last_beat;
+            if let Some((preset, mode)) = self.state.beat_cuts.tick(
+                Duration::from_secs_f32(dt),
+                is_beat,
+                self.state.preset.total_presets,
+            ) {
+                let old_index = self.gpu_renderer.active_effect_index();
+                self.state.preset.current_preset = preset;
+                self.activate_and_cache_effect(preset);
+                tracing::info!("{:?} to preset {}", mode, preset);
+                self.gpu_renderer.handle_preset_switch(
+                    old_index,
+                    preset,
+                    0.0,
+                    0,
+                );
+                Self::trigger_prefetch_for_current(
+                    &self.gpu_renderer,
+                    &self.state,
+                    &self.transient_state,
+                );
+            }
         }
 
         // Auto-advance track

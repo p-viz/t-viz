@@ -53,4 +53,8 @@ pub struct Cli {
     /// Enable glitch cuts: beat-triggered glitch effect display followed by instant preset switch (mutually exclusive with --hard-cuts).
     #[arg(long)]
     pub glitch_cuts: bool,
+
+    /// Enable microphone input capture instead of loopback.
+    #[arg(long)]
+    pub mic: bool,
 }

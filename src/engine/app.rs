@@ -77,6 +77,7 @@ pub struct VisualizerApp {
     pub(crate) transient_state: Arc<Mutex<TransientState>>,
     _watcher: Option<notify::RecommendedWatcher>,
     _watcher_thread: Option<std::thread::JoinHandle<()>>,
+    pub(crate) shader_time: f32,
 }
 
 impl Drop for VisualizerApp {
@@ -417,6 +418,7 @@ impl VisualizerApp {
             transient_state,
             _watcher: watcher,
             _watcher_thread: watcher_thread,
+            shader_time: 0.0,
         })
     }
 

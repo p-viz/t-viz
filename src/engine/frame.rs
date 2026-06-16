@@ -28,6 +28,7 @@ pub fn process_frame(ctx: FrameContext) -> bool {
     if app.state.core.app_state == AppState::Playing {
         app.state.advance_time(ctx.delta);
     }
+    app.shader_time += dt;
 
     if app.state.preset.skipped_message_frames_remaining > 0 {
         app.state.preset.skipped_message_frames_remaining = app
@@ -54,7 +55,7 @@ pub fn process_frame(ctx: FrameContext) -> bool {
         let show_glitch_paused = is_paused && is_glitch_cut_enabled;
 
         let mut features = app.process_audio_frame(dt);
-        if features.is_none() && show_glitch_paused {
+        if features.is_none() && app.state.is_visualizing() {
             features = Some(crate::fft::features::AudioFeatures::default());
         }
 
@@ -571,7 +572,7 @@ impl VisualizerApp {
     }
 
     pub fn render_frame(&mut self, features: &AudioFeatures, dt: f32) -> bool {
-        let elapsed_secs = self.state.core.elapsed.as_secs_f32();
+        let elapsed_secs = self.shader_time;
         match self.gpu_renderer.render_frame(
             features,
             elapsed_secs,

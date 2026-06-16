@@ -18,17 +18,14 @@ pub mod vertex_types;
 pub mod warp_mesh;
 
 pub use isf::{IsfField, IsfMetadata, IsfParam, transpile_isf};
-pub use math_context::*;
 pub use milkdrop_rewriter::strip_sampler_worms_declarations;
-pub use milkdrop_rewriter::*;
 pub use vertex_context::VertexContext;
-pub use vertex_types::*;
 
 use std::path::PathBuf;
 
 pub use error_log::{clear_error_log, log_shader_error, write_error_entry};
 pub use hot_reload::{HotReloadHandler, watch_shader_directory};
-pub use loader::*;
+pub use loader::{load_shader_as_effect, read_shader_source};
 pub use milkdrop::{
     MILKDROP_WGSL_MAPPING, MilkDropPreset, generate_milkdrop_functions,
     generate_milkdrop_injection, generate_milkdrop_preamble, is_milk_content, parse_milk_file,

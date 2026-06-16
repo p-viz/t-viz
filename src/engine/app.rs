@@ -8,8 +8,9 @@ use crate::config::Cli;
 use crate::controls::TerminalGuard;
 use crate::controls::input::{KeyEvent, KeyboardInput};
 use crate::engine::audio_analysis::AudioAnalysisState;
+use crate::engine::beat_cuts::{BeatCutController, BeatCutMode};
 use crate::engine::frame::{FrameContext, process_frame};
-use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
+use crate::engine::state::{AppState, EngineState, PresetRepeatMode, TransientState};
 use crate::renderer::{GpuRenderer, RenderConfig, TransitionSpeed};
 use crate::shaders::HotReloadHandler;
 use crate::shaders::ShaderFormat;
@@ -17,6 +18,7 @@ use crate::shaders::hot_reload::watch_shader_directory;
 use crate::shaders::loader::discover_shaders_with_check;
 use crate::shaders::{clear_error_log, log_shader_error};
 use crate::transport::Transport;
+use crate::vis::effect_trait::VisualEffect;
 use crate::vis::{EffectRegistry, PresetSource};
 
 /// Convert seconds since the Unix epoch (1970-01-01 00:00:00 UTC) to a UTC
@@ -38,6 +40,29 @@ pub(crate) fn unix_epoch_to_utc_date(secs: i64) -> (i64, u32, u32) {
     (y, m as u32, d as u32)
 }
 
+/// Load and play a track, updating playlist state and audio engine.
+/// Returns Ok(()) on success, Err on load failure.
+fn load_and_play_track(
+    state: &mut EngineState,
+    audio: &mut AudioEngine,
+    path: &str,
+    reset_scroll: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    state.playlist.current_file = Some(path.to_string());
+    let format = audio.load(path)?;
+    state.playlist.track_duration = duration_from_format(&format);
+    state.playlist.track_format = Some(format);
+    state.playlist.track_meta = audio.get_track_meta();
+    if reset_scroll {
+        state.ui.info_scroll = 0;
+    }
+    state.transition(AppState::Playing);
+    if let Err(e) = audio.play() {
+        tracing::error!("Failed to play: {}", e);
+    }
+    Ok(())
+}
+
 pub struct VisualizerApp {
     pub(crate) cli: Cli,
     pub(crate) keyboard: KeyboardInput,
@@ -49,11 +74,34 @@ pub struct VisualizerApp {
     pub(crate) gpu_renderer: GpuRenderer,
     pub(crate) transport: Transport,
     pub(crate) pixel_buffer: Vec<u8>,
-    pub(crate) shared_state: Arc<Mutex<EngineState>>,
+    pub(crate) transient_state: Arc<Mutex<TransientState>>,
     _watcher: Option<notify::RecommendedWatcher>,
+    _watcher_thread: Option<std::thread::JoinHandle<()>>,
+    pub(crate) shader_time: f32,
+}
+
+impl Drop for VisualizerApp {
+    fn drop(&mut self) {
+        // Drop the file watcher first. This closes the notify event channel,
+        // signaling the watcher thread to exit.
+        drop(self._watcher.take());
+
+        // Join the watcher thread to ensure it has fully exited and released
+        // its Arc<Device> clone before GPU resources are torn down. On
+        // Linux/Vulkan the Device must outlive the Instance — without this
+        // join the watcher thread can still hold the last Device reference
+        // when GpuRenderer drops its Instance, causing use-after-free.
+        if let Some(handle) = self._watcher_thread.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 impl VisualizerApp {
+    fn random_transition_mode() -> u32 {
+        rand::random::<u32>() % 8
+    }
+
     pub fn new(cli: Cli) -> Result<Self, Box<dyn std::error::Error>> {
         // Setup terminal with RAII guard — cleanup always runs on Drop
         let keyboard = KeyboardInput::new();
@@ -67,8 +115,13 @@ impl VisualizerApp {
         let preset_interval = Duration::from_secs(cli.preset_interval);
         state.preset.preset_interval = preset_interval;
 
-        // Load from --media flag, start loopback by default, or fall back to demo mode
+        // Load from --media flag, start mic input, start loopback by default, or fall back to demo mode
         if let Some(ref path) = cli.media {
+            if cli.mic {
+                tracing::warn!(
+                    "--mic ignored: --media takes precedence"
+                );
+            }
             let path = std::fs::canonicalize(path)
                 .map_err(|e| format!("Failed to resolve path '{}': {}", path.display(), e))?;
 
@@ -87,13 +140,7 @@ impl VisualizerApp {
                 }
                 state.set_playlist(files);
                 let first = state.playlist.playlist[0].clone();
-                state.playlist.current_file = Some(first.clone());
-                let format = audio.load(&first)?;
-                state.playlist.track_duration = duration_from_format(&format);
-                state.playlist.track_format = Some(format);
-                state.playlist.track_meta = audio.get_track_meta();
-                state.transition(AppState::Playing);
-                audio.play()?;
+                load_and_play_track(&mut state, &mut audio, &first, false)?;
             } else {
                 let ext = path
                     .extension()
@@ -112,24 +159,26 @@ impl VisualizerApp {
                     }
                     state.set_playlist(files);
                     let first = state.playlist.playlist[0].clone();
-                    state.playlist.current_file = Some(first.clone());
-                    let format = audio.load(&first)?;
-                    state.playlist.track_duration = duration_from_format(&format);
-                    state.playlist.track_format = Some(format);
-                    state.playlist.track_meta = audio.get_track_meta();
-                    state.transition(AppState::Playing);
-                    audio.play()?;
+                    load_and_play_track(&mut state, &mut audio, &first, false)?;
                 } else {
                     let file_path = path.to_string_lossy().to_string();
                     state.set_playlist(vec![file_path.clone()]);
-                    state.playlist.current_file = Some(file_path.clone());
-                    let format = audio.load(&file_path)?;
-                    state.playlist.track_duration = duration_from_format(&format);
-                    state.playlist.track_format = Some(format);
-                    state.playlist.track_meta = audio.get_track_meta();
-                    state.transition(AppState::Playing);
-                    audio.play()?;
+                    load_and_play_track(&mut state, &mut audio, &file_path, false)?;
                 }
+            }
+        } else if cli.mic {
+            // Mic input capture
+            if let Err(e) = audio.start_mic_input() {
+                tracing::error!("Failed to start mic input: {}", e);
+                state.transition(AppState::Playing);
+                state.core.is_mic = false;
+                state.core.is_demo = true;
+                state.ui.demo_message_frames_remaining = 180;
+                tracing::info!("No mic device available — running in demo mode");
+            } else {
+                state.transition(AppState::Playing);
+                state.core.is_mic = true;
+                tracing::info!("Mic input started");
             }
         } else {
             // Default: loopback capture
@@ -176,6 +225,7 @@ impl VisualizerApp {
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             transition_speed,
             grid_refresh_rate: refresh_rate,
+            enable_profiling: cli.dev_mode,
         }));
 
         // Initialize GPU renderer (headless wgpu)
@@ -201,6 +251,7 @@ impl VisualizerApp {
             registry.register_builtin("Equaliser Bars", PresetSource::BuiltInEqualiser);
             registry.register_builtin("Spectrogram", PresetSource::BuiltInSpectrogram);
         }
+        // decrunching is NOT registered as a preset — it's infrastructure for beat cuts only
         registry.set_dev_mode(cli.dev_mode);
         gpu_renderer.set_effect_registry(registry);
 
@@ -305,11 +356,11 @@ impl VisualizerApp {
             );
         }
 
-        let shared_state = Arc::new(Mutex::new(EngineState::new()));
-        gpu_renderer.set_engine_state(Arc::clone(&shared_state));
+        let transient_state = Arc::new(Mutex::new(TransientState::default()));
+        gpu_renderer.set_transient_state(Arc::clone(&transient_state));
 
         // Start watcher
-        let watcher = if preset_path.is_dir() || preset_path.is_file() {
+        let (watcher, watcher_thread) = if preset_path.is_dir() || preset_path.is_file() {
             let (watch_dir, watch_file) = if preset_path.is_file() {
                 (
                     preset_path
@@ -326,7 +377,7 @@ impl VisualizerApp {
                 Arc::clone(&gpu_renderer.device),
                 Arc::clone(&render_config),
                 gpu_renderer.get_effects_clone(),
-                Arc::clone(&shared_state),
+                Arc::clone(&transient_state),
                 |name, reason| {
                     log_shader_error(name, reason);
                 },
@@ -334,17 +385,34 @@ impl VisualizerApp {
             );
 
             match watch_shader_directory(&watch_dir, handler) {
-                Ok((w, _handler)) => Some(w),
+                Ok((w, handle)) => (Some(w), Some(handle)),
                 Err(e) => {
                     tracing::warn!("Failed to start preset watcher: {}", e);
-                    None
+                    (None, None)
                 }
             }
         } else {
-            None
+            (None, None)
         };
 
         state.preset.total_presets = gpu_renderer.effect_count();
+
+        // Initialize beat cut controller
+        let beat_cut_mode = if cli.glitch_cuts {
+            BeatCutMode::GlitchCut
+        } else if cli.hard_cuts {
+            BeatCutMode::HardCut
+        } else {
+            BeatCutMode::Off
+        };
+        state.beat_cuts = BeatCutController::new(beat_cut_mode);
+
+        // Initialize glitch effect if needed
+        if beat_cut_mode == BeatCutMode::GlitchCut {
+            let mut glitch_effect = crate::vis::glitch::GlitchCutEffect::new();
+            glitch_effect.init(&gpu_renderer.device, &gpu_renderer.config);
+            gpu_renderer.set_glitch_cut_effect(Box::new(glitch_effect));
+        }
 
         if preset_interval.as_secs() > 0 {
             tracing::info!(
@@ -366,16 +434,37 @@ impl VisualizerApp {
             gpu_renderer,
             transport,
             pixel_buffer,
-            shared_state,
+            transient_state,
             _watcher: watcher,
+            _watcher_thread: watcher_thread,
+            shader_time: 0.0,
         })
+    }
+
+    /// Activate an effect and cache its metadata to avoid per-frame Mutex locks.
+    fn activate_and_cache_effect(&mut self, index: usize) {
+        self.gpu_renderer.activate_effect(index);
+        if let Ok(mut registry_opt) = self.gpu_renderer.effects.lock()
+            && let Some(ref mut registry) = *registry_opt
+            && let Ok(effect) = registry.get_or_compile_effect(
+                registry.active,
+                &self.gpu_renderer.device,
+                &self.gpu_renderer.config,
+            )
+        {
+            self.audio_analysis.is_milkdrop = effect.is_milkdrop();
+            let (a, d) = effect.get_fft_attack_decay();
+            self.audio_analysis.fft_attack = a;
+            self.audio_analysis.fft_decay = d;
+            self.gpu_renderer.cached_effect_name = registry.active_name().to_string();
+        }
     }
 
     fn run_loop(&mut self) {
         VisualizerApp::trigger_prefetch_for_current(
             &self.gpu_renderer,
             &self.state,
-            &self.shared_state,
+            &self.transient_state,
         );
         let mut last_frame = Instant::now();
 
@@ -396,7 +485,7 @@ impl VisualizerApp {
         }
     }
 
-    pub fn handle_inputs(&mut self) -> bool {
+    pub fn handle_inputs(&mut self, dt: f32) -> bool {
         let key_event = self.keyboard.poll();
 
         if let Some((cols, rows)) = self.keyboard.last_resize.take() {
@@ -437,7 +526,7 @@ impl VisualizerApp {
         if let Some(key_event) = key_event {
             match key_event {
                 KeyEvent::PlayPause => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else if self.state.core.app_state == AppState::Playing {
                         self.audio.pause();
@@ -456,12 +545,16 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::Stop => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         self.audio.stop();
-                        self.state.core.is_loopback = false;
+                        if self.state.core.is_loopback {
+                            self.state.core.is_loopback = false;
+                        } else {
+                            self.state.core.is_mic = false;
+                        }
                         self.state.core.is_demo = true;
                         self.state.ui.demo_message_frames_remaining = 60;
-                        tracing::info!("Loopback stopped — switching to demo mode");
+                        tracing::info!("Live input stopped — switching to demo mode");
                     } else {
                         self.audio.stop();
                         self.state.transition(AppState::Loading);
@@ -472,7 +565,7 @@ impl VisualizerApp {
                     return false;
                 }
                 KeyEvent::SeekForward => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else {
                         let seek_delta = Duration::from_secs(5);
@@ -493,7 +586,7 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::SeekBackward => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else {
                         let seek_delta = Duration::from_secs(5);
@@ -514,56 +607,34 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::NextTrack => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else if self.state.has_playlist()
                         && let Some(next_path) = self.state.next_track()
                     {
                         tracing::info!("Next track: {}", next_path);
                         self.audio.stop();
-                        self.state.playlist.current_file = Some(next_path.clone());
-                        match self.audio.load(&next_path) {
-                            Ok(format) => {
-                                self.state.playlist.track_duration = duration_from_format(&format);
-                                self.state.playlist.track_format = Some(format);
-                                self.state.playlist.track_meta = self.audio.get_track_meta();
-                                self.state.ui.info_scroll = 0;
-                                self.state.transition(AppState::Playing);
-                                if let Err(e) = self.audio.play() {
-                                    tracing::error!("Failed to play next track: {}", e);
-                                }
-                            }
-                            Err(e) => {
-                                tracing::error!("Failed to load next track: {}", e);
-                                self.state.transition(AppState::Paused);
-                            }
+                        if let Err(e) =
+                            load_and_play_track(&mut self.state, &mut self.audio, &next_path, true)
+                        {
+                            tracing::error!("Failed to load next track: {}", e);
+                            self.state.transition(AppState::Paused);
                         }
                     }
                 }
                 KeyEvent::PreviousTrack => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else if self.state.has_playlist()
                         && let Some(track_path) = self.state.previous_track()
                     {
                         tracing::info!("Previous track: {}", track_path);
                         self.audio.stop();
-                        self.state.playlist.current_file = Some(track_path.clone());
-                        match self.audio.load(&track_path) {
-                            Ok(format) => {
-                                self.state.playlist.track_duration = duration_from_format(&format);
-                                self.state.playlist.track_format = Some(format);
-                                self.state.playlist.track_meta = self.audio.get_track_meta();
-                                self.state.ui.info_scroll = 0;
-                                self.state.transition(AppState::Playing);
-                                if let Err(e) = self.audio.play() {
-                                    tracing::error!("Failed to play previous track: {}", e);
-                                }
-                            }
-                            Err(e) => {
-                                tracing::error!("Failed to load previous track: {}", e);
-                                self.state.transition(AppState::Paused);
-                            }
+                        if let Err(e) =
+                            load_and_play_track(&mut self.state, &mut self.audio, &track_path, true)
+                        {
+                            tracing::error!("Failed to load previous track: {}", e);
+                            self.state.transition(AppState::Paused);
                         }
                     }
                 }
@@ -591,8 +662,7 @@ impl VisualizerApp {
                 KeyEvent::PresetPrev => {
                     let old_index = self.gpu_renderer.active_effect_index();
                     self.state.cycle_preset_prev_with_shuffle();
-                    self.gpu_renderer
-                        .activate_effect(self.state.preset.current_preset);
+                    self.activate_and_cache_effect(self.state.preset.current_preset);
                     let transition_ms = self
                         .gpu_renderer
                         .config
@@ -602,18 +672,18 @@ impl VisualizerApp {
                         old_index,
                         self.state.preset.current_preset,
                         transition_ms / 1000.0,
+                        Self::random_transition_mode(),
                     );
                     Self::trigger_prefetch_for_current(
                         &self.gpu_renderer,
                         &self.state,
-                        &self.shared_state,
+                        &self.transient_state,
                     );
                 }
                 KeyEvent::PresetNext => {
                     let old_index = self.gpu_renderer.active_effect_index();
                     self.state.cycle_preset_with_shuffle();
-                    self.gpu_renderer
-                        .activate_effect(self.state.preset.current_preset);
+                    self.activate_and_cache_effect(self.state.preset.current_preset);
                     let transition_ms = self
                         .gpu_renderer
                         .config
@@ -623,11 +693,12 @@ impl VisualizerApp {
                         old_index,
                         self.state.preset.current_preset,
                         transition_ms / 1000.0,
+                        Self::random_transition_mode(),
                     );
                     Self::trigger_prefetch_for_current(
                         &self.gpu_renderer,
                         &self.state,
-                        &self.shared_state,
+                        &self.transient_state,
                     );
                 }
             }
@@ -642,8 +713,7 @@ impl VisualizerApp {
         {
             let old_index = self.gpu_renderer.active_effect_index();
             self.state.cycle_preset_with_shuffle();
-            self.gpu_renderer
-                .activate_effect(self.state.preset.current_preset);
+            self.activate_and_cache_effect(self.state.preset.current_preset);
             let transition_ms = self
                 .gpu_renderer
                 .config
@@ -653,13 +723,40 @@ impl VisualizerApp {
                 old_index,
                 self.state.preset.current_preset,
                 transition_ms / 1000.0,
+                Self::random_transition_mode(),
             );
             tracing::info!(
                 "Auto-advanced to preset {} ({})",
                 self.state.preset.current_preset,
-                self.gpu_renderer.active_effect_name()
+                self.gpu_renderer.cached_effect_name.as_str()
             );
-            Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.shared_state);
+            Self::trigger_prefetch_for_current(
+                &self.gpu_renderer,
+                &self.state,
+                &self.transient_state,
+            );
+        }
+
+        // Beat-detection cuts
+        if self.state.beat_cuts.mode != BeatCutMode::Off {
+            let is_beat = self.audio_analysis.last_beat;
+            if let Some((preset, mode)) = self.state.beat_cuts.tick(
+                Duration::from_secs_f32(dt),
+                is_beat,
+                self.state.preset.total_presets,
+            ) {
+                let old_index = self.gpu_renderer.active_effect_index();
+                self.state.preset.current_preset = preset;
+                self.activate_and_cache_effect(preset);
+                tracing::info!("{:?} to preset {}", mode, preset);
+                self.gpu_renderer
+                    .handle_preset_switch(old_index, preset, 0.0, 0);
+                Self::trigger_prefetch_for_current(
+                    &self.gpu_renderer,
+                    &self.state,
+                    &self.transient_state,
+                );
+            }
         }
 
         // Auto-advance track
@@ -667,22 +764,11 @@ impl VisualizerApp {
             tracing::info!("Track ended — advancing to next track");
             if let Some(next_path) = self.state.next_track() {
                 self.audio.stop();
-                self.state.playlist.current_file = Some(next_path.clone());
-                match self.audio.load(&next_path) {
-                    Ok(format) => {
-                        self.state.playlist.track_duration = duration_from_format(&format);
-                        self.state.playlist.track_format = Some(format);
-                        self.state.playlist.track_meta = self.audio.get_track_meta();
-                        self.state.ui.info_scroll = 0;
-                        self.state.transition(AppState::Playing);
-                        if let Err(e) = self.audio.play() {
-                            tracing::error!("Failed to play next track: {}", e);
-                        }
-                    }
-                    Err(e) => {
-                        tracing::error!("Failed to load next track: {}", e);
-                        self.state.transition(AppState::Paused);
-                    }
+                if let Err(e) =
+                    load_and_play_track(&mut self.state, &mut self.audio, &next_path, true)
+                {
+                    tracing::error!("Failed to load next track: {}", e);
+                    self.state.transition(AppState::Paused);
                 }
             } else {
                 tracing::info!("No more tracks in playlist — pausing playback");

@@ -20,19 +20,6 @@ fn main() {
 
     let cli = Cli::parse();
 
-    // Check for deprecated --shader-dir/--shader flags
-    let args: Vec<String> = std::env::args().collect();
-    let has_deprecated = args.iter().any(|a| {
-        let lower = a.to_lowercase();
-        lower == "--shader-dir"
-            || lower == "--shader"
-            || lower.starts_with("--shader-dir=")
-            || lower.starts_with("--shader=")
-    });
-    if has_deprecated {
-        tracing::warn!("[warning] --shader-dir/--shader is deprecated, use --preset instead");
-    }
-
     // 4 MB stack: the MilkDrop math engine and GLSL transpiler use deep
     // recursion that overflows the default 2 MB thread stack during
     // shader compilation. Do not remove or reduce without testing with

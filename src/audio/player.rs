@@ -62,6 +62,8 @@ pub struct AudioPlayer {
     decode_handle: Option<thread::JoinHandle<()>>,
     track_meta: Option<TrackMeta>,
     pub track_ended: Arc<AtomicBool>,
+    parec_child: Option<std::process::Child>,
+    loopback_handle: Option<thread::JoinHandle<()>>,
 }
 
 impl AudioPlayer {
@@ -91,6 +93,8 @@ impl AudioPlayer {
             decode_handle: None,
             track_meta: None,
             track_ended: Arc::new(AtomicBool::new(false)),
+            parec_child: None,
+            loopback_handle: None,
         }
     }
 
@@ -136,22 +140,330 @@ impl AudioPlayer {
             decode_handle: None,
             track_meta,
             track_ended: Arc::new(AtomicBool::new(false)),
+            parec_child: None,
+            loopback_handle: None,
         })
     }
 
     /// Start loopback capture from the default output device.
     ///
-    /// On Windows this uses WASAPI loopback (cpal input stream on the output device)
-    /// to capture what the user is hearing. No decode thread or ring buffer needed —
-    /// the input stream callback writes directly to the FFT snapshot buffer.
+    /// On Linux (PulseAudio/PipeWire) this uses `pactl` to find the monitor source
+    /// for the default output sink and `parec` to capture from it. On Windows, WASAPI
+    /// loopback is used by building a cpal input stream directly on the output device.
     pub fn start_loopback(&mut self) -> Result<(), PlayerError> {
         let host = cpal::default_host();
-        let device = host.default_output_device().ok_or(PlayerError::NoDevice)?;
+        let output_device = host.default_output_device().ok_or(PlayerError::NoDevice)?;
 
-        tracing::info!("Starting loopback capture from default output device");
+        let output_name = output_device
+            .name()
+            .unwrap_or_else(|_| "<unknown>".to_string());
 
+        tracing::info!(
+            "Starting loopback capture from default output device: {}",
+            output_name
+        );
+
+        // Linux: use PulseAudio/PipeWire monitor source via parec.
+        // cpal's ALSA backend doesn't see monitor sources, so build_input_stream
+        // on the output device captures the mic instead of loopback.
+        #[cfg(target_os = "linux")]
+        {
+            let config = output_device
+                .default_output_config()
+                .map(|c| {
+                    let cfg: cpal::StreamConfig = c.into();
+                    cfg
+                })
+                .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+            self.start_linux_loopback(config.sample_rate.0, config.channels)
+        }
+
+        // Windows/macOS: build input stream directly on output device.
+        #[cfg(not(target_os = "linux"))]
+        self.try_loopback_on_device(&output_device)
+    }
+
+    /// Start microphone input capture from the default input device.
+    ///
+    /// On Linux (PulseAudio/PipeWire) this uses `pactl` to find the default
+    /// source and `parec` to capture from it. On Windows/macOS, uses cpal
+    /// input stream on the default input device.
+    pub fn start_mic_input(&mut self) -> Result<(), PlayerError> {
+        let host = cpal::default_host();
+        let input_device = host.default_input_device().ok_or(PlayerError::NoDevice)?;
+
+        let input_name = input_device
+            .name()
+            .unwrap_or_else(|_| "<unknown>".to_string());
+
+        tracing::info!(
+            "Starting mic input capture from default input device: {}",
+            input_name
+        );
+
+        // Linux: use PulseAudio default source via parec.
+        #[cfg(target_os = "linux")]
+        {
+            let config = input_device
+                .default_input_config()
+                .map(|c| {
+                    let cfg: cpal::StreamConfig = c.into();
+                    cfg
+                })
+                .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+            self.start_linux_mic_input(config.sample_rate.0, config.channels)
+        }
+
+        // Windows/macOS: build input stream directly on input device.
+        #[cfg(not(target_os = "linux"))]
+        self.try_mic_input_on_device(&input_device)
+    }
+
+    /// Linux loopback via PulseAudio/PipeWire monitor source.
+    ///
+    /// Runs `pactl list sources short` to find the monitor source for the default
+    /// sink, then spawns `parec` to capture raw float32 audio from it.
+    #[cfg(target_os = "linux")]
+    fn start_linux_loopback(&mut self, sample_rate: u32, channels: u16) -> Result<(), PlayerError> {
+        use std::io::Read;
+
+        // Get the default PulseAudio sink name.
+        let sink_output = std::process::Command::new("pactl")
+            .args(["get-default-sink"])
+            .output()
+            .map_err(|e| PlayerError::BuildStream(format!("pactl not found: {}", e)))?;
+
+        if !sink_output.status.success() {
+            return Err(PlayerError::BuildStream(
+                "pactl get-default-sink failed".to_string(),
+            ));
+        }
+
+        let sink_name = String::from_utf8_lossy(&sink_output.stdout)
+            .trim()
+            .to_string();
+
+        tracing::info!("Default PulseAudio sink: {}", sink_name);
+
+        // List sources and find the monitor for this sink.
+        let sources_output = std::process::Command::new("pactl")
+            .args(["list", "sources", "short"])
+            .output()
+            .map_err(|e| PlayerError::BuildStream(format!("pactl list sources: {}", e)))?;
+
+        let sources_stdout = String::from_utf8_lossy(&sources_output.stdout);
+
+        // pactl list sources short format:
+        //   index   name    driver   sample_spec   channels   state   description
+        // The source name is the second whitespace-delimited field.
+        let monitor_source = sources_stdout
+            .lines()
+            .find(|line| {
+                let lower = line.to_lowercase();
+                lower.contains(&sink_name.to_lowercase()) && lower.contains("monitor")
+            })
+            .and_then(|line| line.split_whitespace().nth(1))
+            .map(|s| s.to_string());
+
+        let monitor_source = match monitor_source {
+            Some(s) => s,
+            None => {
+                tracing::warn!(
+                    "No monitor source found for sink '{}' — falling back to cpal",
+                    sink_name
+                );
+                // Fall back to cpal direct (may capture mic, but better than nothing).
+                let device = cpal::default_host()
+                    .default_output_device()
+                    .ok_or(PlayerError::NoDevice)?;
+                return self.try_loopback_on_device(&device);
+            }
+        };
+
+        tracing::info!("Using PulseAudio monitor source: {}", monitor_source);
+
+        // Spawn parec to capture raw float32 audio from the monitor source.
+        // We specify --latency-msec=20 to prevent high default buffer latency which
+        // would cause audio data to be passed in large bursts/pulses.
+        let mut child = std::process::Command::new("parec")
+            .args([
+                "--device",
+                &monitor_source,
+                "--format",
+                "float32le",
+                "--rate",
+                &sample_rate.to_string(),
+                "--channels",
+                &channels.to_string(),
+                "--raw",
+                "--latency-msec=20",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| PlayerError::BuildStream(format!("parec spawn failed: {}", e)))?;
+
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| PlayerError::BuildStream("parec: no stdout".to_string()))?;
+
+        let fft_prod = self.fft_prod.clone();
+
+        // Spawn a reader thread that converts parec's raw float32 output
+        // and pushes samples into the FFT ring buffer.
+        let handle = thread::spawn(move || {
+            let mut reader = stdout;
+            let mut buf = [0u8; 8192];
+            let mut leftover = Vec::new();
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut data = &buf[..n];
+                        let temp;
+                        if !leftover.is_empty() {
+                            leftover.extend_from_slice(data);
+                            temp = std::mem::take(&mut leftover);
+                            data = &temp;
+                        }
+
+                        let num_bytes = data.len();
+                        let exact_len = num_bytes - (num_bytes % 4);
+
+                        let samples: Vec<f32> = data[..exact_len]
+                            .chunks_exact(4)
+                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                            .collect();
+
+                        if exact_len < num_bytes {
+                            leftover.extend_from_slice(&data[exact_len..]);
+                        }
+
+                        if let Ok(mut prod) = fft_prod.lock() {
+                            let _ = prod.push_slice(&samples);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        self.parec_child = Some(child);
+        self.loopback_handle = Some(handle);
+        self.sample_rate = sample_rate;
+        self.channels = channels;
+        self.is_playing = true;
+
+        Ok(())
+    }
+
+    /// Linux mic input via PulseAudio default source.
+    ///
+    /// Runs `pactl get-default-source` to find the default source,
+    /// then spawns `parec` to capture raw float32 audio from it.
+    #[cfg(target_os = "linux")]
+    fn start_linux_mic_input(&mut self, sample_rate: u32, channels: u16) -> Result<(), PlayerError> {
+        use std::io::Read;
+
+        // Get the default PulseAudio source name.
+        let source_output = std::process::Command::new("pactl")
+            .args(["get-default-source"])
+            .output()
+            .map_err(|e| PlayerError::BuildStream(format!("pactl not found: {}", e)))?;
+
+        if !source_output.status.success() {
+            return Err(PlayerError::BuildStream(
+                "pactl get-default-source failed".to_string(),
+            ));
+        }
+
+        let source_name = String::from_utf8_lossy(&source_output.stdout)
+            .trim()
+            .to_string();
+
+        tracing::info!("Default PulseAudio source: {}", source_name);
+
+        // Spawn parec to capture raw float32 audio from the default source.
+        let mut child = std::process::Command::new("parec")
+            .args([
+                "--device",
+                &source_name,
+                "--format",
+                "float32le",
+                "--rate",
+                &sample_rate.to_string(),
+                "--channels",
+                &channels.to_string(),
+                "--raw",
+                "--latency-msec=20",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| PlayerError::BuildStream(format!("parec spawn failed: {}", e)))?;
+
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| PlayerError::BuildStream("parec: no stdout".to_string()))?;
+
+        let fft_prod = self.fft_prod.clone();
+
+        // Spawn a reader thread that converts parec's raw float32 output
+        // and pushes samples into the FFT ring buffer.
+        let handle = thread::spawn(move || {
+            let mut reader = stdout;
+            let mut buf = [0u8; 8192];
+            let mut leftover = Vec::new();
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut data = &buf[..n];
+                        let temp;
+                        if !leftover.is_empty() {
+                            leftover.extend_from_slice(data);
+                            temp = std::mem::take(&mut leftover);
+                            data = &temp;
+                        }
+
+                        let num_bytes = data.len();
+                        let exact_len = num_bytes - (num_bytes % 4);
+
+                        let samples: Vec<f32> = data[..exact_len]
+                            .chunks_exact(4)
+                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                            .collect();
+
+                        if exact_len < num_bytes {
+                            leftover.extend_from_slice(&data[exact_len..]);
+                        }
+
+                        if let Ok(mut prod) = fft_prod.lock() {
+                            let _ = prod.push_slice(&samples);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        self.parec_child = Some(child);
+        self.loopback_handle = Some(handle);
+        self.sample_rate = sample_rate;
+        self.channels = channels;
+        self.is_playing = true;
+
+        Ok(())
+    }
+
+    /// Build an input stream on the given device for loopback capture.
+    ///
+    /// Used for the direct output-device path (Windows WASAPI loopback).
+    fn try_loopback_on_device(&mut self, device: &cpal::Device) -> Result<(), PlayerError> {
         let config = device
-            .default_output_config()
+            .default_input_config()
             .map(|c| {
                 let cfg: cpal::StreamConfig = c.into();
                 cfg
@@ -166,6 +478,59 @@ impl AudioPlayer {
 
         fn on_error(err: cpal::StreamError) {
             tracing::error!("cpal loopback stream error: {}", err);
+        }
+
+        let sample_rate = config.sample_rate.0;
+        let channels = config.channels;
+        let fft_prod_cb = self.fft_prod.clone();
+
+        let stream = device
+            .build_input_stream::<f32, _, _>(
+                &config,
+                move |input: &[f32], _: &cpal::InputCallbackInfo| {
+                    if let Ok(mut prod) = fft_prod_cb.lock() {
+                        let _ = prod.push_slice(input);
+                    }
+                },
+                on_error,
+                None,
+            )
+            .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+        stream
+            .play()
+            .map_err(|e| PlayerError::PlayStream(e.to_string()))?;
+
+        self.stream = Some(stream);
+        self.is_playing = true;
+        self.is_paused = false;
+        self.sample_rate = sample_rate;
+        self.channels = channels;
+
+        Ok(())
+    }
+
+    /// Build an input stream on the given device for mic capture.
+    ///
+    /// Used for Windows/macOS direct input-device path.
+    #[allow(dead_code)]
+    fn try_mic_input_on_device(&mut self, device: &cpal::Device) -> Result<(), PlayerError> {
+        let config = device
+            .default_input_config()
+            .map(|c| {
+                let cfg: cpal::StreamConfig = c.into();
+                cfg
+            })
+            .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+        tracing::info!(
+            "Mic input config: {}ch, {}Hz",
+            config.channels,
+            config.sample_rate.0
+        );
+
+        fn on_error(err: cpal::StreamError) {
+            tracing::error!("cpal mic input stream error: {}", err);
         }
 
         let sample_rate = config.sample_rate.0;
@@ -250,8 +615,9 @@ impl AudioPlayer {
             let fft_prod_cb = self.fft_prod.clone();
             let cb = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 if let Ok(mut g) = rb.lock() {
-                    for sample in data.iter_mut() {
-                        *sample = g.try_pop().unwrap_or(0.0);
+                    let popped = g.pop_slice(data);
+                    for sample in &mut data[popped..] {
+                        *sample = 0.0;
                     }
                 }
                 if let Ok(mut prod) = fft_prod_cb.lock() {
@@ -278,8 +644,9 @@ impl AudioPlayer {
                     let fft_prod_cb2 = self.fft_prod.clone();
                     let cb2 = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                         if let Ok(mut g) = rb2.lock() {
-                            for sample in data.iter_mut() {
-                                *sample = g.try_pop().unwrap_or(0.0);
+                            let popped = g.pop_slice(data);
+                            for sample in &mut data[popped..] {
+                                *sample = 0.0;
                             }
                         }
                         if let Ok(mut prod) = fft_prod_cb2.lock() {
@@ -323,7 +690,10 @@ impl AudioPlayer {
             // (1024 frames / 44100 Hz). Larger chunks reduce sleep granularity
             // error on Windows (1ms timer) and smooth resampler output timing.
             let chunk_frames = 1024usize;
-            let mut accumulated: Vec<f32> = Vec::new();
+            let mut accumulated: Vec<f32> = Vec::with_capacity(4096 * 2);
+            let mut out_buf: Vec<f32> = Vec::with_capacity(4096 * 2);
+            let mut clamped: Vec<f32> = Vec::with_capacity(4096 * 2);
+            let mut stereo_buf: Vec<f32> = Vec::with_capacity(4096 * 2);
             let mut pacing_start = std::time::Instant::now();
 
             let mut resampler = if device_rate != file_rate {
@@ -466,9 +836,11 @@ impl AudioPlayer {
                 // Mono-to-stereo upmix: duplicate each sample so the output is
                 // always stereo interleaved, matching the cpal output config.
                 let samples = if is_mono {
-                    samples.iter().flat_map(|&s| [s, s]).collect::<Vec<_>>()
+                    stereo_buf.clear();
+                    stereo_buf.extend(samples.iter().flat_map(|&s| [s, s]));
+                    &stereo_buf[..]
                 } else {
-                    samples
+                    samples.as_ref()
                 };
 
                 // Resample and push to ring buffer
@@ -480,34 +852,38 @@ impl AudioPlayer {
                     // producing ~23ms audio chunks for smooth real-time pacing.
                     let mut needed = resampler.input_frames_next();
                     while accumulated.len() >= needed * ch {
-                        let chunk: Vec<f32> = accumulated.drain(..(needed * ch)).collect();
-                        let input = InterleavedSlice::new(&chunk, ch, needed).expect(
-                            "InterleavedSlice::new: valid params (ch, needed are hardcoded)",
-                        );
+                        let chunk_len = needed * ch;
                         let max_output = resampler.output_frames_max();
-                        let mut out_buf = vec![0.0f32; max_output * ch];
-                        let mut output =
-                            InterleavedSlice::new_mut(&mut out_buf, ch, max_output).expect("InterleavedSlice::new_mut: valid params (ch, max_output are hardcoded)");
-                        if let Ok((_in_frames, out_frames)) =
+                        out_buf.resize(max_output * ch, 0.0);
+                        let process_result = {
+                            let input = InterleavedSlice::new(
+                                &accumulated[..chunk_len],
+                                ch,
+                                needed,
+                            )
+                            .expect(
+                                "InterleavedSlice::new: valid params (ch, needed are hardcoded)",
+                            );
+                            let mut output =
+                                InterleavedSlice::new_mut(&mut out_buf, ch, max_output).expect("InterleavedSlice::new_mut: valid params (ch, max_output are hardcoded)");
                             resampler.process_into_buffer(&input, &mut output, None)
-                        {
-                            let clamped: Vec<f32> = out_buf[..(out_frames * ch)]
-                                .iter()
-                                .map(|s| s.clamp(-1.0, 1.0))
-                                .collect();
+                        };
+                        accumulated.drain(..chunk_len);
+                        if let Ok((_in_frames, out_frames)) = process_result {
+                            clamped.clear();
+                            clamped.extend(
+                                out_buf[..(out_frames * ch)]
+                                    .iter()
+                                    .map(|s| s.clamp(-1.0, 1.0)),
+                            );
                             // Push samples to ring buffer.
                             // With larger buffer (65536 frames) and pacing at device_rate,
                             // full buffer is rare. Yield and short sleep on backpressure.
                             let mut offset = 0;
                             while offset < clamped.len() {
                                 if let Ok(mut g) = rb.lock() {
-                                    while offset < clamped.len() {
-                                        if g.try_push(clamped[offset]).is_ok() {
-                                            offset += 1;
-                                        } else {
-                                            break;
-                                        }
-                                    }
+                                    let pushed = g.push_slice(&clamped[offset..]);
+                                    offset += pushed;
                                 }
                                 if offset < clamped.len() {
                                     std::thread::sleep(std::time::Duration::from_millis(2));
@@ -520,17 +896,13 @@ impl AudioPlayer {
                     total_output_frames += cycle_output_frames;
                 } else {
                     // Same rate — push decoded samples directly.
-                    let clamped: Vec<f32> = samples.iter().map(|s| s.clamp(-1.0, 1.0)).collect();
+                    clamped.clear();
+                    clamped.extend(samples.iter().map(|s| s.clamp(-1.0, 1.0)));
                     let mut offset = 0;
                     while offset < clamped.len() {
                         if let Ok(mut g) = rb.lock() {
-                            while offset < clamped.len() {
-                                if g.try_push(clamped[offset]).is_ok() {
-                                    offset += 1;
-                                } else {
-                                    break;
-                                }
-                            }
+                            let pushed = g.push_slice(&clamped[offset..]);
+                            offset += pushed;
                         }
                         if offset < clamped.len() {
                             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -540,13 +912,9 @@ impl AudioPlayer {
                 }
 
                 // Real-time pacing: sleep so the decode thread runs at audio rate.
-                // total_output_frames tracks frames AFTER resampling (device_rate).
-                // Sleep based on device_rate, not file_rate, because output audio
-                // duration = output_frames / (device_rate * channels).
-                // When upsampling (44100->48000), output takes longer to play than
-                // the input audio duration. Using file_rate would under-sleep,
-                // causing ring buffer underruns (clicking).
-                let output_audio_secs = total_output_frames as f64 / (device_rate as f64 * 2.0);
+                // total_output_frames tracks per-channel frames at device_rate.
+                // Sleep based on device_rate so output audio duration = frames / device_rate.
+                let output_audio_secs = total_output_frames as f64 / device_rate as f64;
                 let wall_secs = pacing_start.elapsed().as_secs_f64();
                 if wall_secs < output_audio_secs {
                     thread::sleep(Duration::from_secs_f64(output_audio_secs - wall_secs));
@@ -580,22 +948,27 @@ impl AudioPlayer {
 
     /// Stop playback and clear ring buffer.
     ///
-    /// Signals the decode thread to exit, joins it, drops the cpal stream,
-    /// and clears the ring buffer.
+    /// Signals the decode thread to exit and drops its handle (thread detaches
+    /// and exits on its own), then drops the cpal stream and clears the ring buffer.
     pub fn stop(&mut self) {
         // Signal decode thread to exit
         self.stop_flag.store(true, Ordering::Release);
 
-        // Wait for decode thread to finish
-        if let Some(handle) = self.decode_handle.take() {
-            let _ = handle.join();
-        }
+        // Drop the handle — thread detaches and exits on its own within ~23ms
+        self.decode_handle.take();
 
         // Pause and drop cpal stream
         if let Some(ref stream) = self.stream {
             let _ = stream.pause();
         }
         self.stream = None;
+
+        // Kill parec process (Linux loopback) and join reader thread
+        if let Some(mut child) = self.parec_child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.loopback_handle.take();
 
         // Clear ring buffer
         if let Ok(mut rb) = self.ring_buffer.lock() {
@@ -929,8 +1302,13 @@ mod tests {
             );
         } else {
             assert!(
-                matches!(result, Err(PlayerError::NoDevice)),
-                "expected NoDevice error on headless system, got: {:?}",
+                matches!(
+                    result,
+                    Err(PlayerError::NoDevice)
+                        | Err(PlayerError::BuildStream(_))
+                        | Err(PlayerError::PlayStream(_))
+                ),
+                "expected NoDevice, BuildStream, or PlayStream error on headless system, got: {:?}",
                 result
             );
         }

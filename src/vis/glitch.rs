@@ -24,7 +24,7 @@ impl Default for GlitchCutEffect {
 impl GlitchCutEffect {
     pub fn new() -> Self {
         Self {
-            name: "Glitch Cut".to_string(),
+            name: "decrunching".to_string(),
             render_graph: RenderGraph::new(),
             uniform_buffer: None,
             uniforms: ShaderUniforms::zeroed(),

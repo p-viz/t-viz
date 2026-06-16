@@ -125,6 +125,30 @@ impl AudioEngine {
         self.player.as_mut().unwrap().start_loopback()
     }
 
+    /// Start microphone input capture from the default input device.
+    ///
+    /// Creates an input stream on the default input device to capture
+    /// microphone audio. No audio file needs to be loaded.
+    pub fn start_mic_input(&mut self) -> Result<(), PlayerError> {
+        // Clear any existing player
+        self.player = None;
+
+        // Create a minimal AudioPlayer for mic input
+        let sample_rate = 48000;
+        let channels = 2;
+        let capacity = 65536;
+        let ring_buffer = Arc::new(Mutex::new(HeapRb::<f32>::new(capacity)));
+        let fft_rb = HeapRb::<f32>::new(crate::fft::eq_bins::FFT_SIZE * 2);
+        let (fft_prod, fft_cons) = fft_rb.split();
+        let fft_prod = Arc::new(Mutex::new(fft_prod));
+
+        let mic_player =
+            AudioPlayer::new_for_loopback(sample_rate, channels, ring_buffer, fft_prod, fft_cons);
+
+        self.player = Some(mic_player);
+        self.player.as_mut().unwrap().start_mic_input()
+    }
+
     /// Seek the active player to the specified playback position.
     ///
     /// Returns the resulting playback position after seeking on success, or a `SeekError` if no

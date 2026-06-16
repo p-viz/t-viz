@@ -1,5 +1,6 @@
 pub mod app;
 pub mod audio_analysis;
+pub mod beat_cuts;
 pub mod frame;
 pub mod state;
 

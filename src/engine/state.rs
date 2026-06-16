@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use rand::seq::SliceRandom;
 
 use crate::audio::AudioFormat;
+use crate::engine::beat_cuts::{BeatCutController, BeatCutMode};
 
 /// Application state machine states.
 ///
@@ -301,6 +302,7 @@ pub struct AppStateInner {
     pub elapsed: Duration,
     pub last_frame_time: Instant,
     pub is_loopback: bool,
+    pub is_mic: bool,
     pub is_demo: bool,
 }
 
@@ -311,6 +313,7 @@ impl Default for AppStateInner {
             elapsed: Duration::ZERO,
             last_frame_time: Instant::now(),
             is_loopback: false,
+            is_mic: false,
             is_demo: false,
         }
     }
@@ -327,6 +330,7 @@ pub struct EngineState {
     pub ui: UIState,
     pub transient: TransientState,
     pub core: AppStateInner,
+    pub beat_cuts: BeatCutController,
 }
 
 impl EngineState {
@@ -338,6 +342,7 @@ impl EngineState {
             ui: UIState::default(),
             transient: TransientState::default(),
             core: AppStateInner::default(),
+            beat_cuts: BeatCutController::new(BeatCutMode::Off),
         }
     }
 

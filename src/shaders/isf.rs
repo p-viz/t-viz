@@ -453,11 +453,11 @@ pub fn transpile_isf_pass(
     let wgsl = match glsl_to_wgsl(&preprocessed) {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("--- PREPROCESSED GLSL ---");
+            tracing::trace!("--- PREPROCESSED GLSL ---");
             for (i, line) in preprocessed.lines().enumerate() {
-                eprintln!("{:4}: {}", i + 1, line);
+                tracing::trace!("{:4}: {}", i + 1, line);
             }
-            eprintln!("-------------------------");
+            tracing::trace!("-------------------------");
             return Err(e);
         }
     };
@@ -714,6 +714,7 @@ void main() {}"#;
                         texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
                         transition_speed: crate::renderer::TransitionSpeed::Standard,
                         grid_refresh_rate: 60,
+                        enable_profiling: false,
                     };
                     let mut shader_source = match crate::shaders::loader::read_shader_source(&path)
                     {

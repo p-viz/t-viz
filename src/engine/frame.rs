@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::engine::app::VisualizerApp;
-use crate::engine::state::{AppState, EngineState, PresetRepeatMode};
+use crate::engine::state::{AppState, EngineState, PresetRepeatMode, TransientState};
 use crate::fft::bands;
 use crate::fft::eq_bins::{FFT_SIZE, LinearBinCenters};
 use crate::fft::features::AudioFeatures;
@@ -28,6 +28,7 @@ pub fn process_frame(ctx: FrameContext) -> bool {
     if app.state.core.app_state == AppState::Playing {
         app.state.advance_time(ctx.delta);
     }
+    app.shader_time += dt;
 
     if app.state.preset.skipped_message_frames_remaining > 0 {
         app.state.preset.skipped_message_frames_remaining = app
@@ -42,20 +43,45 @@ pub fn process_frame(ctx: FrameContext) -> bool {
             app.state.ui.demo_message_frames_remaining.saturating_sub(1);
     }
 
-    let hot_reload_error = app.decrement_hot_reload_timer();
+    let hot_reload_error = app.process_transient_state();
 
-    app.sync_effects_state();
-
-    if !app.handle_inputs() {
+    if !app.handle_inputs(dt) {
         return false;
     }
 
-    if app.state.is_visualizing()
-        && let Some(features) = app.process_audio_frame(dt)
-    {
+    if app.state.is_visualizing() {
+        let is_paused = app.state.core.app_state == crate::engine::state::AppState::Paused;
+        let is_glitch_cut_enabled =
+            app.state.beat_cuts.mode == crate::engine::beat_cuts::BeatCutMode::GlitchCut;
+        let show_glitch_paused = is_paused && is_glitch_cut_enabled;
+
+        let mut features = app.process_audio_frame(dt);
+        if features.is_none() && app.state.is_visualizing() {
+            features = Some(crate::fft::features::AudioFeatures::default());
+        }
+
         let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            app.render_frame(&features, dt);
-            app.downsample_and_output(&features, hot_reload_error);
+            let mut rendered_new_frame = false;
+            if let Some(ref features) = features {
+                // Set glitch render flag before render_frame so it's included in the same encoder
+                app.gpu_renderer.pending_glitch_render =
+                    app.state.beat_cuts.glitch_timer.is_some() || show_glitch_paused;
+                rendered_new_frame = app.render_frame(features, dt);
+            }
+            app.downsample_and_output(rendered_new_frame, hot_reload_error);
+
+            if app.gpu_renderer.profiling_enabled
+                && let Some(timings) = app.gpu_renderer.resolve_timestamps()
+                && timings.len() >= 4
+            {
+                tracing::info!(
+                    "GPU Timing: total={:.2}ms render={:.2}ms copy={:.2}ms overhead={:.2}ms",
+                    timings.iter().sum::<f32>(),
+                    timings.get(1).copied().unwrap_or(0.0),
+                    timings.get(3).copied().unwrap_or(0.0),
+                    timings.get(4).copied().unwrap_or(0.0),
+                );
+            }
         }));
         if let Err(panic_err) = frame_result {
             tracing::error!("Frame processing panicked: {:?}", panic_err);
@@ -69,7 +95,7 @@ impl VisualizerApp {
     pub fn trigger_prefetch_for_current(
         gpu_renderer: &GpuRenderer,
         state: &EngineState,
-        shared_state: &Arc<Mutex<EngineState>>,
+        transient_state: &Arc<Mutex<TransientState>>,
     ) {
         if state.preset.total_presets <= 1 {
             return;
@@ -111,77 +137,82 @@ impl VisualizerApp {
             next_index,
             Arc::clone(&device_clone),
             config_clone.clone(),
-            Some(Arc::clone(shared_state)),
+            Some(Arc::clone(transient_state)),
         );
         EffectRegistry::trigger_prefetch(
             effects_clone,
             prev_index,
             device_clone,
             config_clone,
-            Some(Arc::clone(shared_state)),
+            Some(Arc::clone(transient_state)),
         );
     }
 
-    fn sync_effects_state(&mut self) {
-        if let Ok(mut s) = self.shared_state.lock()
-            && s.transient.effects_dirty
-        {
-            s.transient.effects_dirty = false;
-            self.state.preset.total_presets = self.gpu_renderer.effect_count();
-            if self.state.preset.current_preset >= self.state.preset.total_presets {
-                self.state.preset.current_preset = 0;
-            }
-            self.gpu_renderer
-                .activate_effect(self.state.preset.current_preset);
-
-            if self.state.preset.preset_shuffle {
-                self.state.preset.preset_shuffle_order =
-                    (0..self.state.preset.total_presets).collect();
-                use rand::seq::SliceRandom;
-                self.state
-                    .preset
-                    .preset_shuffle_order
-                    .shuffle(&mut rand::thread_rng());
+    fn process_transient_state(&mut self) -> Option<String> {
+        if let Ok(mut s) = self.transient_state.lock() {
+            if s.hot_reload_error_frames_remaining > 0 {
+                s.hot_reload_error_frames_remaining =
+                    s.hot_reload_error_frames_remaining.saturating_sub(1);
             }
 
-            let _ = self.gpu_renderer.clear_crossfade();
-            Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.shared_state);
-        }
-    }
-
-    pub fn decrement_hot_reload_timer(&mut self) -> Option<String> {
-        if self.cli.dev_mode {
-            if let Ok(mut s) = self.shared_state.lock() {
-                if s.transient.hot_reload_error_frames_remaining > 0 {
-                    s.transient.hot_reload_error_frames_remaining = s
-                        .transient
-                        .hot_reload_error_frames_remaining
-                        .saturating_sub(1);
-                    s.transient.last_hot_reload_error.clone()
+            let hot_reload_error = if self.cli.dev_mode {
+                if s.hot_reload_error_frames_remaining > 0 {
+                    s.last_hot_reload_error.clone()
                 } else {
-                    s.transient.last_hot_reload_error.take()
+                    s.last_hot_reload_error.take()
                 }
             } else {
+                if s.hot_reload_error_frames_remaining == 0 {
+                    s.last_hot_reload_error.take();
+                }
                 None
+            };
+
+            if s.effects_dirty {
+                s.effects_dirty = false;
+                self.state.preset.total_presets = self.gpu_renderer.effect_count();
+                if self.state.preset.current_preset >= self.state.preset.total_presets {
+                    self.state.preset.current_preset = 0;
+                }
+                self.gpu_renderer
+                    .activate_effect(self.state.preset.current_preset);
+
+                if let Ok(mut registry_opt) = self.gpu_renderer.effects.lock()
+                    && let Some(ref mut registry) = *registry_opt
+                    && let Ok(effect) = registry.get_or_compile_effect(
+                        registry.active,
+                        &self.gpu_renderer.device,
+                        &self.gpu_renderer.config,
+                    )
+                {
+                    self.audio_analysis.is_milkdrop = effect.is_milkdrop();
+                    let (a, d) = effect.get_fft_attack_decay();
+                    self.audio_analysis.fft_attack = a;
+                    self.audio_analysis.fft_decay = d;
+                    self.gpu_renderer.cached_effect_name = registry.active_name().to_string();
+                }
+
+                if self.state.preset.preset_shuffle {
+                    self.state.preset.preset_shuffle_order =
+                        (0..self.state.preset.total_presets).collect();
+                    use rand::seq::SliceRandom;
+                    self.state
+                        .preset
+                        .preset_shuffle_order
+                        .shuffle(&mut rand::thread_rng());
+                }
+
+                let _ = self.gpu_renderer.clear_transition();
+                Self::trigger_prefetch_for_current(
+                    &self.gpu_renderer,
+                    &self.state,
+                    &self.transient_state,
+                );
             }
+
+            hot_reload_error
         } else {
-            if let Ok(mut s) = self.shared_state.lock() {
-                if s.transient.hot_reload_error_frames_remaining > 0 {
-                    s.transient.hot_reload_error_frames_remaining = s
-                        .transient
-                        .hot_reload_error_frames_remaining
-                        .saturating_sub(1);
-                    if s.transient.hot_reload_error_frames_remaining == 0 {
-                        s.transient.last_hot_reload_error.take();
-                    }
-                    None
-                } else {
-                    s.transient.last_hot_reload_error.take();
-                    None
-                }
-            } else {
-                None
-            }
+            None
         }
     }
 
@@ -197,75 +228,80 @@ impl VisualizerApp {
         // Drain the FFT ring buffer if the decode thread requested a clear (EOF/error)
         if self.audio.take_fft_clear_flag() {
             self.audio.fft_consumer_drain();
+            self.audio_analysis.left_history.fill(0.0);
+            self.audio_analysis.right_history.fill(0.0);
         }
 
         let available = self.audio.fft_consumer_len();
-        if available == 0 {
+        if available == 0 && !self.audio.is_playing() {
             return None;
         }
 
         let (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r) = {
-            let mut read_buf = vec![0.0f32; available.min(FFT_SIZE * 2)];
-            let n = self.audio.fft_consumer_pop(&mut read_buf);
             let channels = self.audio.channels() as usize;
+
+            if available > 0 {
+                let read_len = available.min(FFT_SIZE * 2);
+                self.audio_analysis.read_buf[..read_len].fill(0.0);
+                let n = self
+                    .audio
+                    .fft_consumer_pop(&mut self.audio_analysis.read_buf[..read_len]);
+                let read_buf = &self.audio_analysis.read_buf[..n];
+
+                if channels == 2 {
+                    let pairs = n / 2;
+                    if pairs > 0 {
+                        let to_slide = pairs.min(FFT_SIZE);
+                        self.audio_analysis.left_history.rotate_left(to_slide);
+                        self.audio_analysis.right_history.rotate_left(to_slide);
+
+                        let start_idx = pairs - to_slide;
+                        for i in 0..to_slide {
+                            self.audio_analysis.left_history[FFT_SIZE - to_slide + i] =
+                                read_buf[(start_idx + i) * 2];
+                            self.audio_analysis.right_history[FFT_SIZE - to_slide + i] =
+                                read_buf[(start_idx + i) * 2 + 1];
+                        }
+                    }
+                } else {
+                    let to_slide = n.min(FFT_SIZE);
+                    if to_slide > 0 {
+                        self.audio_analysis.left_history.rotate_left(to_slide);
+                        self.audio_analysis.right_history.rotate_left(to_slide);
+
+                        let start_idx = n - to_slide;
+                        self.audio_analysis.left_history[FFT_SIZE - to_slide..]
+                            .copy_from_slice(&read_buf[start_idx..]);
+                        self.audio_analysis.right_history[FFT_SIZE - to_slide..]
+                            .copy_from_slice(&read_buf[start_idx..]);
+                    }
+                }
+            }
 
             let mut left_samples = [0.0f32; FFT_SIZE];
             let mut right_samples = [0.0f32; FFT_SIZE];
+            left_samples.copy_from_slice(&self.audio_analysis.left_history);
+            right_samples.copy_from_slice(&self.audio_analysis.right_history);
 
-            if channels == 2 {
-                let to_copy = n.min(FFT_SIZE * 2);
-                let start_idx = n.saturating_sub(to_copy);
-                let pairs = (to_copy / 2).min(FFT_SIZE);
-                for i in 0..pairs {
-                    left_samples[i] = read_buf[start_idx + i * 2];
-                    right_samples[i] = read_buf[start_idx + i * 2 + 1];
-                }
-            } else {
-                let to_copy = n.min(FFT_SIZE);
-                let start_idx = n.saturating_sub(to_copy);
-                left_samples[..to_copy]
-                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-                right_samples[..to_copy]
-                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-            }
-
-            let mut waveform = [0.0f32; 512];
             let mut left_waveform = [0.0f32; 512];
             let mut right_waveform = [0.0f32; 512];
+            let mut waveform = [0.0f32; 512];
 
-            if channels == 2 {
-                let to_copy = n.min(1024);
-                let start_idx = n.saturating_sub(to_copy);
-                let pairs = (to_copy / 2).min(512);
-                for i in 0..pairs {
-                    left_waveform[i] = read_buf[start_idx + i * 2];
-                    right_waveform[i] = read_buf[start_idx + i * 2 + 1];
-                    waveform[i] = (left_waveform[i] + right_waveform[i]) * 0.5;
-                }
-            } else {
-                let to_copy = n.min(512);
-                let start_idx = n.saturating_sub(to_copy);
-                left_waveform[..to_copy]
-                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-                right_waveform[..to_copy]
-                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-                waveform[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
+            left_waveform.copy_from_slice(&self.audio_analysis.left_history[FFT_SIZE - 512..]);
+            right_waveform.copy_from_slice(&self.audio_analysis.right_history[FFT_SIZE - 512..]);
+            for i in 0..512 {
+                waveform[i] = (left_waveform[i] + right_waveform[i]) * 0.5;
             }
 
-            let (rms_l, rms_r) = if n >= 2 {
-                let count = n / 2;
-                let mut sum_l = 0.0f32;
-                let mut sum_r = 0.0f32;
-                for i in 0..count {
-                    sum_l += read_buf[i * 2] * read_buf[i * 2];
-                    sum_r += read_buf[i * 2 + 1] * read_buf[i * 2 + 1];
-                }
-                ((sum_l / count as f32).sqrt(), (sum_r / count as f32).sqrt())
-            } else {
-                let sum: f32 = read_buf.iter().map(|s| s * s).sum();
-                let rms = if n > 0 { (sum / n as f32).sqrt() } else { 0.0 };
-                (rms, rms)
-            };
+            let mut sum_l = 0.0f32;
+            let mut sum_r = 0.0f32;
+            for i in (FFT_SIZE - 512)..FFT_SIZE {
+                sum_l += self.audio_analysis.left_history[i] * self.audio_analysis.left_history[i];
+                sum_r +=
+                    self.audio_analysis.right_history[i] * self.audio_analysis.right_history[i];
+            }
+            let rms_l = (sum_l / 512.0).sqrt();
+            let rms_r = (sum_r / 512.0).sqrt();
 
             (
                 left_samples,
@@ -309,25 +345,9 @@ impl VisualizerApp {
             self.audio_analysis.fft_processor.band_history_mut(),
         );
 
-        let (fft_attack, fft_decay, is_milkdrop) =
-            if let Ok(ref mut registry_opt) = self.gpu_renderer.effects.lock() {
-                if let Some(ref mut registry) = **registry_opt {
-                    if let Ok(effect) = registry.get_or_compile_effect(
-                        registry.active,
-                        &self.gpu_renderer.device,
-                        &self.gpu_renderer.config,
-                    ) {
-                        let (a, d) = effect.get_fft_attack_decay();
-                        (a, d, effect.is_milkdrop())
-                    } else {
-                        (0.15, 0.15, false)
-                    }
-                } else {
-                    (0.15, 0.15, false)
-                }
-            } else {
-                (0.15, 0.15, false)
-            };
+        let fft_attack = self.audio_analysis.fft_attack;
+        let fft_decay = self.audio_analysis.fft_decay;
+        let is_milkdrop = self.audio_analysis.is_milkdrop;
 
         let attack_coeff = if fft_attack > 0.0 {
             1.0 - (-dt / fft_attack).exp()
@@ -353,9 +373,17 @@ impl VisualizerApp {
             1.0,
         );
 
-        let left_linear_bins = self.audio_analysis.linear_centers.process(
-            &self.audio_analysis.left_spectrum,
-            sample_rate,
+        let left_raw = self
+            .audio_analysis
+            .linear_centers
+            .compute_raw_magnitudes(&self.audio_analysis.left_spectrum, sample_rate);
+        let right_raw = self
+            .audio_analysis
+            .linear_centers
+            .compute_raw_magnitudes(&self.audio_analysis.right_spectrum, sample_rate);
+
+        let left_linear_bins = LinearBinCenters::smooth_and_process(
+            &left_raw,
             &mut self.audio_analysis.prev_linear_bins_l,
             0.35,
             0.35,
@@ -367,9 +395,8 @@ impl VisualizerApp {
             false,
             true,
         );
-        let right_linear_bins = self.audio_analysis.linear_centers.process(
-            &self.audio_analysis.right_spectrum,
-            sample_rate,
+        let right_linear_bins = LinearBinCenters::smooth_and_process(
+            &right_raw,
             &mut self.audio_analysis.prev_linear_bins_r,
             0.35,
             0.35,
@@ -382,9 +409,8 @@ impl VisualizerApp {
             true,
         );
 
-        let left_milkdrop_bins = self.audio_analysis.linear_centers.process(
-            &self.audio_analysis.left_spectrum,
-            sample_rate,
+        let left_milkdrop_bins = LinearBinCenters::smooth_and_process(
+            &left_raw,
             &mut self.audio_analysis.prev_milkdrop_bins_l,
             attack_coeff,
             decay_coeff,
@@ -396,9 +422,8 @@ impl VisualizerApp {
             true,
             false,
         );
-        let right_milkdrop_bins = self.audio_analysis.linear_centers.process(
-            &self.audio_analysis.right_spectrum,
-            sample_rate,
+        let right_milkdrop_bins = LinearBinCenters::smooth_and_process(
+            &right_raw,
             &mut self.audio_analysis.prev_milkdrop_bins_r,
             attack_coeff,
             decay_coeff,
@@ -540,6 +565,7 @@ impl VisualizerApp {
 
         let is_beat = self.audio_analysis.beat_detector.detect(&features);
         features.set_beat(is_beat);
+        self.audio_analysis.last_beat = is_beat;
 
         if is_beat {
             tracing::debug!("Beat detected!");
@@ -548,143 +574,154 @@ impl VisualizerApp {
         Some(features)
     }
 
-    pub fn render_frame(&mut self, features: &AudioFeatures, dt: f32) {
-        let elapsed_secs = self.state.core.elapsed.as_secs_f32();
-        if let Err(e) = self.gpu_renderer.render_frame(
+    pub fn render_frame(&mut self, features: &AudioFeatures, dt: f32) -> bool {
+        let elapsed_secs = self.shader_time;
+        match self.gpu_renderer.render_frame(
             features,
             elapsed_secs,
             dt,
             self.audio_analysis.is_milkdrop,
         ) {
-            tracing::error!("GPU render error: {:?}", e);
+            Ok(()) => true,
+            Err(e) => {
+                tracing::error!("GPU render error: {:?}", e);
+                false
+            }
         }
     }
 
     pub fn downsample_and_output(
         &mut self,
-        _features: &AudioFeatures,
+        rendered_new_frame: bool,
         hot_reload_error: Option<String>,
     ) {
         if self.transport.should_render() {
-            let mut readback_encoder =
-                self.gpu_renderer
-                    .device
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("Readback Encoder"),
-                    });
+            let mut readback_ok = !rendered_new_frame;
 
-            self.gpu_renderer.begin_readback(&mut readback_encoder);
-            self.gpu_renderer
-                .queue
-                .submit(std::iter::once(readback_encoder.finish()));
-            self.gpu_renderer.map_current_write_buffer();
+            if rendered_new_frame {
+                match self.gpu_renderer.readback_pixels(&mut self.pixel_buffer) {
+                    Ok(()) => {
+                        readback_ok = true;
+                    }
+                    Err(GpuError::NotReady) => {}
+                    Err(e) => {
+                        tracing::error!("GPU readback error: {:?}", e);
+                    }
+                }
+                self.gpu_renderer.advance_readback_cycle();
+            }
 
-            match self.gpu_renderer.readback_pixels(&mut self.pixel_buffer) {
-                Ok(()) => {
-                    convert::pixels_to_grid(
-                        &self.pixel_buffer,
-                        self.gpu_renderer.config.width,
-                        self.gpu_renderer.config.height,
-                        &mut self.transport.grid,
-                        &self.transport.capabilities,
-                        &self.transport.glyph_renderer,
+            if readback_ok {
+                convert::pixels_to_grid(
+                    &self.pixel_buffer,
+                    self.gpu_renderer.config.width,
+                    self.gpu_renderer.config.height,
+                    &mut self.transport.grid,
+                    &self.transport.capabilities,
+                    &self.transport.glyph_renderer,
+                );
+                let filename = if self.state.core.is_loopback {
+                    "Loopback Audio"
+                } else if self.state.core.is_mic {
+                    "Mic Input"
+                } else if self.state.core.is_demo {
+                    "Demo Mode"
+                } else {
+                    self.state
+                        .playlist
+                        .current_file
+                        .as_deref()
+                        .unwrap_or("Demo Mode")
+                };
+                let play_state = if self.state.core.is_loopback || self.state.core.is_mic {
+                    ">"
+                } else {
+                    match self.state.core.app_state {
+                        AppState::Playing => ">",
+                        AppState::Paused => "||",
+                        _ => ">>",
+                    }
+                };
+                let preset_cycling = match self.state.preset.preset_repeat_mode {
+                    PresetRepeatMode::Off => " R",
+                    PresetRepeatMode::Sequential => "",
+                    PresetRepeatMode::Shuffle => "",
+                };
+                let preset_shuffle_str = if self.state.preset.preset_shuffle {
+                    " S"
+                } else {
+                    ""
+                };
+                let active_preset_name = if self.state.beat_cuts.glitch_timer.is_some()
+                    || (self.state.core.app_state == crate::engine::state::AppState::Paused
+                        && self.state.beat_cuts.mode
+                            == crate::engine::beat_cuts::BeatCutMode::GlitchCut)
+                {
+                    "decrunching"
+                } else {
+                    &self.gpu_renderer.cached_effect_name
+                };
+                let preset_section = if preset_cycling.is_empty()
+                    && preset_shuffle_str.is_empty()
+                    && active_preset_name.is_empty()
+                {
+                    String::new()
+                } else {
+                    let total_len = active_preset_name.len()
+                        + preset_shuffle_str.len()
+                        + preset_cycling.len()
+                        + 2;
+                    let mut s = String::with_capacity(total_len);
+                    use std::fmt::Write;
+                    let _ = write!(
+                        &mut s,
+                        "{}{} {}",
+                        active_preset_name, preset_shuffle_str, preset_cycling
                     );
-                    let filename = if self.state.core.is_loopback {
-                        "Loopback Audio"
-                    } else if self.state.core.is_demo {
-                        "Demo Mode"
-                    } else {
-                        self.state
-                            .playlist
-                            .current_file
-                            .as_deref()
-                            .unwrap_or("Demo Mode")
-                    };
-                    let play_state = if self.state.core.is_loopback {
-                        ">"
-                    } else {
-                        match self.state.core.app_state {
-                            AppState::Playing => ">",
-                            AppState::Paused => "||",
-                            _ => ">>",
-                        }
-                    };
-                    let preset_cycling = match self.state.preset.preset_repeat_mode {
-                        PresetRepeatMode::Off => " R".to_string(),
-                        PresetRepeatMode::Sequential => String::new(),
-                        PresetRepeatMode::Shuffle => String::new(),
-                    };
-                    let preset_shuffle_str = if self.state.preset.preset_shuffle {
-                        " S"
-                    } else {
-                        ""
-                    };
-                    let active_preset_name = self.gpu_renderer.active_effect_name();
-                    let preset_section = if preset_cycling.is_empty()
-                        && preset_shuffle_str.is_empty()
-                        && active_preset_name.is_empty()
-                    {
-                        String::new()
-                    } else {
-                        let total_len = active_preset_name.len()
-                            + preset_shuffle_str.len()
-                            + preset_cycling.len()
-                            + 2;
-                        let mut s = String::with_capacity(total_len);
-                        use std::fmt::Write;
-                        let _ = write!(
-                            &mut s,
-                            "{}{} {}",
-                            active_preset_name, preset_shuffle_str, preset_cycling
-                        );
-                        s
-                    };
-                    let preset_skipped_reason = if self.cli.dev_mode {
-                        let effects = self.gpu_renderer.get_effects_clone();
-                        let mut guard = effects.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(ref mut registry) = *guard {
-                            registry.take_preset_skipped_reason()
-                        } else {
-                            None
-                        }
+                    s
+                };
+                let preset_skipped_reason = if self.cli.dev_mode {
+                    let effects = self.gpu_renderer.get_effects_clone();
+                    let mut guard = effects.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(ref mut registry) = *guard {
+                        registry.take_preset_skipped_reason()
                     } else {
                         None
-                    };
-                    render_info_bar(
-                        &mut self.transport.grid,
-                        filename,
-                        play_state,
-                        self.state.core.elapsed,
-                        self.state.playlist.track_duration,
-                        self.state.ui.info_mode,
-                        self.state.playlist.track_format.as_ref(),
-                        self.state.playlist.track_meta.as_ref(),
-                        self.state.playlist.shuffle,
-                        self.state.playlist.repeat_mode,
-                        self.state.preset.preset_repeat_mode,
-                        self.state.preset.preset_shuffle,
-                        &active_preset_name,
-                        self.state.ui.info_scroll,
-                        &preset_section,
-                        self.state.preset.skipped_presets_count,
-                        self.state.preset.skipped_message_frames_remaining,
-                        hot_reload_error.as_deref(),
-                        preset_skipped_reason.as_deref(),
-                        self.state.core.is_loopback,
-                        self.state.core.is_demo,
-                        self.state.ui.demo_message_frames_remaining,
-                    );
-                    let _ = output::write_grid(
-                        &self.transport.grid,
-                        Some(&self.transport.previous_grid),
-                        &mut self.transport.stdout,
-                    );
-                    std::mem::swap(&mut self.transport.grid, &mut self.transport.previous_grid);
-                }
-                Err(GpuError::NotReady) => {}
-                Err(e) => {
-                    tracing::error!("GPU readback error: {:?}", e);
-                }
+                    }
+                } else {
+                    None
+                };
+                render_info_bar(
+                    &mut self.transport.grid,
+                    filename,
+                    play_state,
+                    self.state.core.elapsed,
+                    self.state.playlist.track_duration,
+                    self.state.ui.info_mode,
+                    self.state.playlist.track_format.as_ref(),
+                    self.state.playlist.track_meta.as_ref(),
+                    self.state.playlist.shuffle,
+                    self.state.playlist.repeat_mode,
+                    self.state.preset.preset_repeat_mode,
+                    self.state.preset.preset_shuffle,
+                    active_preset_name,
+                    self.state.ui.info_scroll,
+                    &preset_section,
+                    self.state.preset.skipped_presets_count,
+                    self.state.preset.skipped_message_frames_remaining,
+                    hot_reload_error.as_deref(),
+                    preset_skipped_reason.as_deref(),
+                    self.state.core.is_loopback,
+                    self.state.core.is_mic,
+                    self.state.core.is_demo,
+                    self.state.ui.demo_message_frames_remaining,
+                );
+                let _ = output::write_grid(
+                    &self.transport.grid,
+                    Some(&self.transport.previous_grid),
+                    &mut self.transport.stdout,
+                );
+                std::mem::swap(&mut self.transport.grid, &mut self.transport.previous_grid);
             }
         }
     }

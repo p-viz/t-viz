@@ -25,6 +25,7 @@ pub struct IsfEffect {
     isf_uniform_buffer: Option<wgpu::Buffer>,
     isf_uniform_data: Vec<u8>,
     render_graph: RenderGraph,
+    bind_groups_dirty: bool,
 }
 
 impl IsfEffect {
@@ -42,6 +43,7 @@ impl IsfEffect {
             isf_uniform_buffer: None,
             isf_uniform_data: Vec::new(),
             render_graph: RenderGraph::new(),
+            bind_groups_dirty: true,
         }
     }
 
@@ -359,6 +361,7 @@ impl VisualEffect for IsfEffect {
         }
         let _ = graph.compile(device, config);
         self.render_graph = graph;
+        self.bind_groups_dirty = true;
     }
 
     fn update(
@@ -416,6 +419,7 @@ impl VisualEffect for IsfEffect {
         audio_view_isf_fft: &wgpu::TextureView,
         audio_view_isf_wave: &wgpu::TextureView,
     ) {
+        self.bind_groups_dirty = true;
         crate::vis::dynamic_effect::recreate_isf_bind_groups(
             self,
             device,
@@ -443,6 +447,7 @@ impl VisualEffect for IsfEffect {
             audio_view_isf_wave,
             Some(feedback_view),
         );
+        self.bind_groups_dirty = false;
     }
 
     fn is_multi_pass(&self) -> bool {

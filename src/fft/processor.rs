@@ -112,11 +112,6 @@ impl FFTProcessor {
         self.fft_size
     }
 
-    /// Returns mutable reference to FFT size for reconfiguration.
-    pub fn fft_size_mut(&mut self) -> &mut usize {
-        &mut self.fft_size
-    }
-
     /// Returns mutable reference to the band history state.
     pub fn band_history_mut(&mut self) -> &mut crate::fft::bands::BandHistory {
         &mut self.band_history

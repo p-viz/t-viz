@@ -121,9 +121,14 @@ pub fn create_base_layout_entries(
     has_isf: bool,
     has_milkdrop: bool,
 ) -> Vec<wgpu::BindGroupLayoutEntry> {
+    use crate::renderer::bindings::{
+        BINDING_FEEDBACK, BINDING_HUE, BINDING_ISF_UNIFORM, BINDING_MILKDROP_Q, BINDING_SAMPLER,
+        BINDING_STORAGE, BINDING_UNIFORM, ichannel_sampler, ichannel_texture,
+    };
+
     let mut entries = vec![
         wgpu::BindGroupLayoutEntry {
-            binding: 0,
+            binding: BINDING_UNIFORM,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
@@ -133,7 +138,7 @@ pub fn create_base_layout_entries(
             count: None,
         },
         wgpu::BindGroupLayoutEntry {
-            binding: 1,
+            binding: BINDING_STORAGE,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: false },
@@ -146,7 +151,7 @@ pub fn create_base_layout_entries(
 
     if has_isf {
         entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 2,
+            binding: BINDING_ISF_UNIFORM,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
@@ -158,7 +163,7 @@ pub fn create_base_layout_entries(
     }
 
     entries.push(wgpu::BindGroupLayoutEntry {
-        binding: 3,
+        binding: BINDING_FEEDBACK,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -168,7 +173,7 @@ pub fn create_base_layout_entries(
         count: None,
     });
     entries.push(wgpu::BindGroupLayoutEntry {
-        binding: 24,
+        binding: BINDING_SAMPLER,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
@@ -176,7 +181,7 @@ pub fn create_base_layout_entries(
 
     if has_milkdrop {
         entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 25,
+            binding: BINDING_MILKDROP_Q,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: false },
@@ -185,14 +190,22 @@ pub fn create_base_layout_entries(
             },
             count: None,
         });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: BINDING_HUE,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(16),
+            },
+            count: None,
+        });
     }
 
     if include_milkdrop_ichannels {
         for n in 0..10 {
-            let tex_binding = 4 + n * 2;
-            let samp_binding = 4 + n * 2 + 1;
             entries.push(wgpu::BindGroupLayoutEntry {
-                binding: tex_binding,
+                binding: ichannel_texture(n),
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -202,7 +215,7 @@ pub fn create_base_layout_entries(
                 count: None,
             });
             entries.push(wgpu::BindGroupLayoutEntry {
-                binding: samp_binding,
+                binding: ichannel_sampler(n),
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
@@ -705,6 +718,13 @@ pub fn recreate_milkdrop_bind_groups(
                 });
             }
 
+            if let Some(hue_buf) = effect.hue_buffer() {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 26,
+                    resource: hue_buf.as_entire_binding(),
+                });
+            }
+
             entries.push(wgpu::BindGroupEntry {
                 binding: 4,
                 resource: wgpu::BindingResource::TextureView(audio_view),
@@ -800,23 +820,24 @@ impl DynamicEffect {
     }
 }
 
+macro_rules! delegate_visual_effect {
+    ($self:ident, $method:ident $(, $arg:expr )*) => {
+        match $self {
+            DynamicEffect::Wgsl(e) => e.$method($($arg),*),
+            DynamicEffect::ShaderToy(e) => e.$method($($arg),*),
+            DynamicEffect::Isf(e) => e.$method($($arg),*),
+            DynamicEffect::MilkDrop(e) => e.$method($($arg),*),
+        }
+    };
+}
+
 impl VisualEffect for DynamicEffect {
     fn name(&self) -> &str {
-        match self {
-            DynamicEffect::Wgsl(e) => e.name(),
-            DynamicEffect::ShaderToy(e) => e.name(),
-            DynamicEffect::Isf(e) => e.name(),
-            DynamicEffect::MilkDrop(e) => e.name(),
-        }
+        delegate_visual_effect!(self, name)
     }
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
-        match self {
-            DynamicEffect::Wgsl(e) => e.init(device, config),
-            DynamicEffect::ShaderToy(e) => e.init(device, config),
-            DynamicEffect::Isf(e) => e.init(device, config),
-            DynamicEffect::MilkDrop(e) => e.init(device, config),
-        }
+        delegate_visual_effect!(self, init, device, config)
     }
 
     fn update(
@@ -827,12 +848,7 @@ impl VisualEffect for DynamicEffect {
         dt: f32,
         resolution: (u32, u32),
     ) {
-        match self {
-            DynamicEffect::Wgsl(e) => e.update(queue, features, time, dt, resolution),
-            DynamicEffect::ShaderToy(e) => e.update(queue, features, time, dt, resolution),
-            DynamicEffect::Isf(e) => e.update(queue, features, time, dt, resolution),
-            DynamicEffect::MilkDrop(e) => e.update(queue, features, time, dt, resolution),
-        }
+        delegate_visual_effect!(self, update, queue, features, time, dt, resolution)
     }
 
     fn render(
@@ -842,20 +858,14 @@ impl VisualEffect for DynamicEffect {
         intermediate_view: Option<&wgpu::TextureView>,
         feedback_view: Option<&wgpu::TextureView>,
     ) {
-        match self {
-            DynamicEffect::Wgsl(e) => {
-                e.render(encoder, target_view, intermediate_view, feedback_view)
-            }
-            DynamicEffect::ShaderToy(e) => {
-                e.render(encoder, target_view, intermediate_view, feedback_view)
-            }
-            DynamicEffect::Isf(e) => {
-                e.render(encoder, target_view, intermediate_view, feedback_view)
-            }
-            DynamicEffect::MilkDrop(e) => {
-                e.render(encoder, target_view, intermediate_view, feedback_view)
-            }
-        }
+        delegate_visual_effect!(
+            self,
+            render,
+            encoder,
+            target_view,
+            intermediate_view,
+            feedback_view
+        )
     }
 
     fn bind_audio_texture(
@@ -865,20 +875,14 @@ impl VisualEffect for DynamicEffect {
         audio_view_isf_fft: &wgpu::TextureView,
         audio_view_isf_wave: &wgpu::TextureView,
     ) {
-        match self {
-            DynamicEffect::Wgsl(e) => {
-                e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave)
-            }
-            DynamicEffect::ShaderToy(e) => {
-                e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave)
-            }
-            DynamicEffect::Isf(e) => {
-                e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave)
-            }
-            DynamicEffect::MilkDrop(e) => {
-                e.bind_audio_texture(device, audio_view, audio_view_isf_fft, audio_view_isf_wave)
-            }
-        }
+        delegate_visual_effect!(
+            self,
+            bind_audio_texture,
+            device,
+            audio_view,
+            audio_view_isf_fft,
+            audio_view_isf_wave
+        )
     }
 
     fn bind_feedback_texture(&mut self, _device: &wgpu::Device, _view: &wgpu::TextureView) {}
@@ -892,67 +896,28 @@ impl VisualEffect for DynamicEffect {
         feedback_view: &wgpu::TextureView,
         intermediate_view: &wgpu::TextureView,
     ) {
-        match self {
-            DynamicEffect::Wgsl(e) => e.bind_textures(
-                device,
-                audio_view,
-                audio_view_isf_fft,
-                audio_view_isf_wave,
-                feedback_view,
-                intermediate_view,
-            ),
-            DynamicEffect::ShaderToy(e) => e.bind_textures(
-                device,
-                audio_view,
-                audio_view_isf_fft,
-                audio_view_isf_wave,
-                feedback_view,
-                intermediate_view,
-            ),
-            DynamicEffect::Isf(e) => e.bind_textures(
-                device,
-                audio_view,
-                audio_view_isf_fft,
-                audio_view_isf_wave,
-                feedback_view,
-                intermediate_view,
-            ),
-            DynamicEffect::MilkDrop(e) => e.bind_textures(
-                device,
-                audio_view,
-                audio_view_isf_fft,
-                audio_view_isf_wave,
-                feedback_view,
-                intermediate_view,
-            ),
-        }
+        delegate_visual_effect!(
+            self,
+            bind_textures,
+            device,
+            audio_view,
+            audio_view_isf_fft,
+            audio_view_isf_wave,
+            feedback_view,
+            intermediate_view
+        )
     }
 
     fn is_multi_pass(&self) -> bool {
-        match self {
-            DynamicEffect::Wgsl(e) => e.is_multi_pass(),
-            DynamicEffect::ShaderToy(e) => e.is_multi_pass(),
-            DynamicEffect::Isf(e) => e.is_multi_pass(),
-            DynamicEffect::MilkDrop(e) => e.is_multi_pass(),
-        }
+        delegate_visual_effect!(self, is_multi_pass)
     }
 
     fn is_milkdrop(&self) -> bool {
-        match self {
-            DynamicEffect::Wgsl(_) => false,
-            DynamicEffect::ShaderToy(_) => false,
-            DynamicEffect::Isf(_) => false,
-            DynamicEffect::MilkDrop(_) => true,
-        }
+        matches!(self, DynamicEffect::MilkDrop(_))
     }
 
     fn get_fft_attack_decay(&self) -> (f32, f32) {
-        match self {
-            DynamicEffect::Wgsl(e) => e.get_fft_attack_decay(),
-            DynamicEffect::ShaderToy(e) => e.get_fft_attack_decay(),
-            DynamicEffect::Isf(e) => e.get_fft_attack_decay(),
-            DynamicEffect::MilkDrop(e) => e.get_fft_attack_decay(),
-        }
+        delegate_visual_effect!(self, get_fft_attack_decay)
     }
 
     fn render_graph(&self) -> Option<&RenderGraph> {

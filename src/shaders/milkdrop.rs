@@ -978,11 +978,11 @@ pub fn transpile_milkdrop(
     let wgsl = match glsl_to_wgsl(&injected) {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("--- PREPROCESSED GLSL (MilkDrop) ---");
+            tracing::trace!("--- PREPROCESSED GLSL (MilkDrop) ---");
             for (i, line) in injected.lines().enumerate() {
-                eprintln!("{:4}: {}", i + 1, line);
+                tracing::trace!("{:4}: {}", i + 1, line);
             }
-            eprintln!("-------------------------------------");
+            tracing::trace!("-------------------------------------");
             return Err(e);
         }
     };
@@ -1734,6 +1734,7 @@ void main() {
                     texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
                     transition_speed: crate::renderer::TransitionSpeed::Standard,
                     grid_refresh_rate: 60,
+                    enable_profiling: false,
                 };
                 let mut effect = match crate::shaders::loader::load_shader_as_effect(
                     &mut shader_source,

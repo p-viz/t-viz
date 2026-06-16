@@ -44,12 +44,12 @@ pub fn create_fullscreen_pipeline(
     })
 }
 
-pub fn create_crossfade_pipeline(
+pub fn create_transition_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
 ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
     let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Crossfade Bind Group Layout"),
+        label: Some("Transition Bind Group Layout"),
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -91,18 +91,18 @@ pub fn create_crossfade_pipeline(
     });
 
     let fs_module =
-        device.create_shader_module(wgpu::include_wgsl!("../vis/shaders/crossfade.wgsl"));
+        device.create_shader_module(wgpu::include_wgsl!("../vis/shaders/transition.wgsl"));
     let vs_module =
         device.create_shader_module(wgpu::include_wgsl!("../vis/shaders/fullscreen_quad.wgsl"));
 
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("Crossfade Pipeline Layout"),
+        label: Some("Transition Pipeline Layout"),
         bind_group_layouts: &[Some(&bind_group_layout)],
         immediate_size: 0,
     });
 
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Crossfade Pipeline"),
+        label: Some("Transition Pipeline"),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {
             module: &vs_module,

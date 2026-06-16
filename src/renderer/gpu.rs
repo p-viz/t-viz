@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::engine::state::EngineState;
+use crate::engine::state::TransientState;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::pipeline;
 use crate::renderer::texture;
@@ -12,7 +12,7 @@ const BUFFER_STATE_UNMAPPED: usize = 0;
 const BUFFER_STATE_MAPPING: usize = 1;
 const BUFFER_STATE_MAPPED: usize = 2;
 
-pub struct CrossfadeState {
+pub struct TransitionState {
     pub active: bool,
     pub elapsed: f32,
     pub duration: f32,
@@ -21,22 +21,30 @@ pub struct CrossfadeState {
     pub new_texture: wgpu::Texture,
     pub old_effect_index: usize,
     pub new_effect_index: usize,
-    pub crossfade_pipeline: wgpu::RenderPipeline,
-    pub crossfade_bind_group: wgpu::BindGroup,
-    pub crossfade_uniform_buffer: wgpu::Buffer,
+    pub transition_pipeline: wgpu::RenderPipeline,
+    pub transition_bind_group: wgpu::BindGroup,
+    pub transition_uniform_buffer: wgpu::Buffer,
+    pub old_is_multi_pass: bool,
+    pub new_is_multi_pass: bool,
+    pub transition_mode: u32,
+    pub resolution: (u32, u32),
 }
 
-impl CrossfadeState {
+impl TransitionState {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         config: &RenderConfig,
         sampler: &wgpu::Sampler,
+        transition_pipeline: &wgpu::RenderPipeline,
+        transition_bind_group_layout: &wgpu::BindGroupLayout,
         old_effect_index: usize,
         new_effect_index: usize,
         duration: f32,
+        transition_mode: u32,
     ) -> Self {
         let old_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Crossfade Old Texture"),
+            label: Some("Transition Old Texture"),
             size: wgpu::Extent3d {
                 width: config.width,
                 height: config.height,
@@ -51,7 +59,7 @@ impl CrossfadeState {
         });
 
         let new_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Crossfade New Texture"),
+            label: Some("Transition New Texture"),
             size: wgpu::Extent3d {
                 width: config.width,
                 height: config.height,
@@ -65,22 +73,19 @@ impl CrossfadeState {
             view_formats: &[],
         });
 
-        let (crossfade_pipeline, bind_group_layout) =
-            pipeline::create_crossfade_pipeline(device, config.texture_format);
-
         let old_view = old_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let new_view = new_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let crossfade_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Crossfade Uniform Buffer"),
+        let transition_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Transition Uniform Buffer"),
             size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
-        let crossfade_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Crossfade Bind Group"),
-            layout: &bind_group_layout,
+        let transition_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Transition Bind Group"),
+            layout: transition_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -97,7 +102,7 @@ impl CrossfadeState {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &crossfade_uniform_buffer,
+                        buffer: &transition_uniform_buffer,
                         offset: 0,
                         size: None,
                     }),
@@ -114,9 +119,13 @@ impl CrossfadeState {
             new_texture,
             old_effect_index,
             new_effect_index,
-            crossfade_pipeline,
-            crossfade_bind_group,
-            crossfade_uniform_buffer,
+            transition_pipeline: transition_pipeline.clone(),
+            transition_bind_group,
+            transition_uniform_buffer,
+            old_is_multi_pass: false,
+            new_is_multi_pass: false,
+            transition_mode,
+            resolution: (config.width, config.height),
         }
     }
 
@@ -141,26 +150,43 @@ pub struct GpuRenderer {
     pub feedback_target: RenderTexture,
     pub intermediate_target: RenderTexture,
     pub secondary_texture: Option<RenderTexture>,
-    pub readback_buffers: [wgpu::Buffer; 2],
-    pub mapped_flags: [Arc<AtomicUsize>; 2],
-    pub mapping_ids: [Arc<AtomicUsize>; 2],
+    pub readback_buffers: [wgpu::Buffer; 3],
+    pub mapped_flags: [Arc<AtomicUsize>; 3],
+    pub mapping_ids: [Arc<AtomicUsize>; 3],
     pub current_write_buffer_idx: usize,
+    pub readback_ready_idx: Option<usize>,
     pub padded_bytes_per_row: u32,
-    pub crossfade: Option<CrossfadeState>,
+    pub transition: Option<TransitionState>,
     pub sampler: wgpu::Sampler,
     pub effects: Arc<Mutex<Option<EffectRegistry>>>,
     pub last_successful_index: Option<usize>,
-    pub engine_state: Option<Arc<Mutex<EngineState>>>,
+    pub transient_state: Option<Arc<Mutex<TransientState>>>,
     pub audio_texture: Option<crate::renderer::AudioTexture>,
     pub audio_texture_isf_fft: Option<crate::renderer::AudioTexture>,
     pub audio_texture_isf_wave: Option<crate::renderer::AudioTexture>,
+    pub glitch_cut_effect: Option<Box<dyn crate::vis::VisualEffect>>,
+    pub pending_glitch_render: bool,
+    pub transition_pipeline: wgpu::RenderPipeline,
+    pub transition_bind_group_layout: wgpu::BindGroupLayout,
+    pub cached_effect_name: String,
+    pub query_set: Option<wgpu::QuerySet>,
+    pub resolve_buffer: Option<wgpu::Buffer>,
+    pub resolve_buffer_mapped: Option<wgpu::Buffer>,
+    pub timestamp_period: f32,
+    pub frame_query_index: u32,
+    pub profiling_enabled: bool,
 }
 
 impl GpuRenderer {
     pub async fn new(config: &RenderConfig) -> Result<Self, GpuError> {
+        #[cfg(target_os = "linux")]
+        let flags = wgpu::InstanceFlags::default() | wgpu::InstanceFlags::DISCARD_HAL_LABELS;
+        #[cfg(not(target_os = "linux"))]
+        let flags = wgpu::InstanceFlags::default();
+
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            flags: wgpu::InstanceFlags::default(),
+            backends: wgpu::Backends::all(),
+            flags,
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
             backend_options: wgpu::BackendOptions::default(),
             display: None,
@@ -175,10 +201,35 @@ impl GpuRenderer {
             .await
             .map_err(|_| GpuError::NoAdapter)?;
 
+        let info = adapter.get_info();
+        tracing::info!(
+            "Using GPU adapter: {} ({:?}) on backend {:?}",
+            info.name,
+            info.device_type,
+            info.backend
+        );
+
+        let profiling_enabled = config.enable_profiling;
+        let required_features = if profiling_enabled
+            && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY)
+            && adapter
+                .features()
+                .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+        {
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+        } else {
+            if profiling_enabled {
+                tracing::warn!(
+                    "GPU profiling requested but adapter does not support TIMESTAMP_QUERY or TIMESTAMP_QUERY_INSIDE_ENCODERS — disabling profiling"
+                );
+            }
+            wgpu::Features::empty()
+        };
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Visualizer Device"),
-                required_features: wgpu::Features::empty(),
+                required_features,
                 required_limits: wgpu::Limits::default(),
                 memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: wgpu::ExperimentalFeatures::default(),
@@ -188,6 +239,25 @@ impl GpuRenderer {
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 
+        let (query_set, resolve_buffer, timestamp_period) = if profiling_enabled {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("Timestamp Query Set"),
+                count: 10,
+                ty: wgpu::QueryType::Timestamp,
+            });
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Timestamp Resolve Buffer"),
+                size: 10 * 8,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let period = queue.get_timestamp_period();
+
+            (Some(qs), Some(rb), period)
+        } else {
+            (None, None, 0.0)
+        };
+
         let render_target = texture::create_render_texture(&device, config);
         let feedback_target = texture::create_render_texture(&device, config);
         let intermediate_target = texture::create_render_texture(&device, config);
@@ -195,12 +265,18 @@ impl GpuRenderer {
             texture::create_readback_buffer(&device, config.width, config.height);
         let (readback_buffer_1, _) =
             texture::create_readback_buffer(&device, config.width, config.height);
+        let (readback_buffer_2, _) =
+            texture::create_readback_buffer(&device, config.width, config.height);
         let mapped_flag_0 = Arc::new(AtomicUsize::new(BUFFER_STATE_UNMAPPED));
         let mapped_flag_1 = Arc::new(AtomicUsize::new(BUFFER_STATE_UNMAPPED));
+        let mapped_flag_2 = Arc::new(AtomicUsize::new(BUFFER_STATE_UNMAPPED));
         let mapping_id_0 = Arc::new(AtomicUsize::new(0));
         let mapping_id_1 = Arc::new(AtomicUsize::new(0));
+        let mapping_id_2 = Arc::new(AtomicUsize::new(0));
 
         let sampler = pipeline::create_linear_sampler(&device);
+        let (transition_pipeline, transition_bind_group_layout) =
+            pipeline::create_transition_pipeline(&device, config.texture_format);
         let audio_texture = texture::create_audio_texture(&device);
         let audio_texture_isf_fft = texture::create_audio_texture(&device);
         let audio_texture_isf_wave = texture::create_audio_texture(&device);
@@ -218,24 +294,37 @@ impl GpuRenderer {
                 texture_format: config.texture_format,
                 transition_speed: config.transition_speed.clone(),
                 grid_refresh_rate: config.grid_refresh_rate,
+                enable_profiling: config.enable_profiling,
             },
             render_target,
             feedback_target,
             intermediate_target,
             secondary_texture: None,
-            readback_buffers: [readback_buffer_0, readback_buffer_1],
-            mapped_flags: [mapped_flag_0, mapped_flag_1],
-            mapping_ids: [mapping_id_0, mapping_id_1],
+            readback_buffers: [readback_buffer_0, readback_buffer_1, readback_buffer_2],
+            mapped_flags: [mapped_flag_0, mapped_flag_1, mapped_flag_2],
+            mapping_ids: [mapping_id_0, mapping_id_1, mapping_id_2],
             current_write_buffer_idx: 0,
+            readback_ready_idx: None,
             padded_bytes_per_row,
-            crossfade: None,
+            transition: None,
             sampler,
             effects: Arc::new(Mutex::new(None)),
             last_successful_index: None,
-            engine_state: None,
+            transient_state: None,
             audio_texture: Some(audio_texture),
             audio_texture_isf_fft: Some(audio_texture_isf_fft),
             audio_texture_isf_wave: Some(audio_texture_isf_wave),
+            glitch_cut_effect: None,
+            pending_glitch_render: false,
+            transition_pipeline,
+            transition_bind_group_layout,
+            cached_effect_name: String::new(),
+            query_set,
+            resolve_buffer,
+            resolve_buffer_mapped: None,
+            timestamp_period,
+            frame_query_index: 0,
+            profiling_enabled,
         })
     }
 
@@ -243,8 +332,53 @@ impl GpuRenderer {
         *self.effects.lock().unwrap_or_else(|e| e.into_inner()) = Some(registry);
     }
 
-    pub fn set_engine_state(&mut self, state: Arc<Mutex<EngineState>>) {
-        self.engine_state = Some(state);
+    pub fn set_transient_state(&mut self, state: Arc<Mutex<TransientState>>) {
+        self.transient_state = Some(state);
+    }
+
+    pub fn set_glitch_cut_effect(&mut self, effect: Box<dyn crate::vis::VisualEffect>) {
+        self.glitch_cut_effect = Some(effect);
+    }
+
+    pub fn render_glitch_cut(
+        &mut self,
+        features: &AudioFeatures,
+        time_secs: f32,
+        dt_secs: f32,
+    ) -> Result<(), GpuError> {
+        let effect = self
+            .glitch_cut_effect
+            .as_mut()
+            .ok_or_else(|| GpuError::Other("Glitch cut effect not initialized".to_string()))?;
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Glitch Cut Encoder"),
+            });
+
+        effect.update(
+            &self.queue,
+            features,
+            time_secs,
+            dt_secs,
+            (self.config.width, self.config.height),
+        );
+
+        if let Some(graph) = effect.render_graph() {
+            let external_textures: [(String, &wgpu::TextureView); 0] = [];
+            graph.execute(
+                &mut encoder,
+                &self.render_target.view,
+                &external_textures,
+                features,
+            );
+        } else {
+            effect.render(&mut encoder, &self.render_target.view, None, None);
+        }
+
+        self.queue.submit([encoder.finish()]);
+        Ok(())
     }
 
     pub fn get_effects_clone(&self) -> Arc<Mutex<Option<EffectRegistry>>> {
@@ -274,14 +408,19 @@ impl GpuRenderer {
             texture::create_readback_buffer(&self.device, self.config.width, self.config.height);
         let (buffer_1, _) =
             texture::create_readback_buffer(&self.device, self.config.width, self.config.height);
-        self.readback_buffers = [buffer_0, buffer_1];
+        let (buffer_2, _) =
+            texture::create_readback_buffer(&self.device, self.config.width, self.config.height);
+        self.readback_buffers = [buffer_0, buffer_1, buffer_2];
         self.padded_bytes_per_row = padded;
 
         self.mapped_flags[0].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
         self.mapped_flags[1].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+        self.mapped_flags[2].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
         self.mapping_ids[0].fetch_add(1, Ordering::SeqCst);
         self.mapping_ids[1].fetch_add(1, Ordering::SeqCst);
+        self.mapping_ids[2].fetch_add(1, Ordering::SeqCst);
         self.current_write_buffer_idx = 0;
+        self.readback_ready_idx = None;
 
         if let Some(ref mut registry) = *self.effects.lock().unwrap_or_else(|e| e.into_inner()) {
             registry.init_all(&self.device, &self.config);
@@ -291,7 +430,7 @@ impl GpuRenderer {
         self.audio_texture_isf_fft = Some(texture::create_audio_texture(&self.device));
         self.audio_texture_isf_wave = Some(texture::create_audio_texture(&self.device));
 
-        self.crossfade = None;
+        self.transition = None;
 
         Ok(())
     }
@@ -356,6 +495,11 @@ impl GpuRenderer {
                 label: Some("Render Frame Encoder"),
             });
 
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
+        }
+
         let mut registry_guard = self
             .effects
             .lock()
@@ -365,16 +509,8 @@ impl GpuRenderer {
             .ok_or_else(|| GpuError::Other("No effects registered".to_string()))?;
 
         // Determine if we should use the multi-pass rendering pipeline for this frame.
-        let use_multi_pass = if let Some(ref crossfade) = self.crossfade {
-            if let Ok(new_effect) = registry.get_or_compile_effect(
-                crossfade.new_effect_index,
-                &self.device,
-                &self.config,
-            ) {
-                new_effect.is_multi_pass()
-            } else {
-                false
-            }
+        let use_multi_pass = if let Some(ref transition) = self.transition {
+            transition.new_is_multi_pass
         } else {
             if let Ok(active_effect) =
                 registry.get_or_compile_effect(registry.active, &self.device, &self.config)
@@ -390,23 +526,28 @@ impl GpuRenderer {
             std::mem::swap(&mut self.render_target, &mut self.feedback_target);
         }
 
-        let mut clear_crossfade = false;
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
+        }
+
+        let mut clear_transition = false;
         let mut target_active_idx = None;
 
-        if let Some(ref mut crossfade) = self.crossfade {
-            let done = crossfade.tick(dt_secs);
+        if let Some(ref mut transition) = self.transition {
+            let done = transition.tick(dt_secs);
 
-            let old_view = crossfade
+            let old_view = transition
                 .old_texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            let new_view = crossfade
+            let new_view = transition
                 .new_texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
 
             // Compile on-demand old_effect
             let mut old_compiled = false;
             let old_res = registry.get_or_compile_effect(
-                crossfade.old_effect_index,
+                transition.old_effect_index,
                 &self.device,
                 &self.config,
             );
@@ -452,22 +593,22 @@ impl GpuRenderer {
                 }
                 Err(e) => {
                     let name = registry.presets
-                        [crossfade.old_effect_index % registry.presets.len()]
+                        [transition.old_effect_index % registry.presets.len()]
                     .name
                     .clone();
                     crate::shaders::log_shader_error(&name, &e);
-                    if let Some(ref state_arc) = self.engine_state
+                    if let Some(ref state_arc) = self.transient_state
                         && let Ok(mut s) = state_arc.lock()
                     {
-                        s.transient.last_hot_reload_error = Some(e.clone());
-                        s.transient.hot_reload_error_frames_remaining = 120;
+                        s.last_hot_reload_error = Some(e.clone());
+                        s.hot_reload_error_frames_remaining = 120;
                     }
                 }
             }
 
             // Compile on-demand new_effect
             let new_res = registry.get_or_compile_effect(
-                crossfade.new_effect_index,
+                transition.new_effect_index,
                 &self.device,
                 &self.config,
             );
@@ -510,17 +651,21 @@ impl GpuRenderer {
                         );
                     }
                     if old_compiled {
-                        // Write crossfade uniforms and render pass
-                        let progress = crossfade.transition_progress();
+                        // Write transition uniforms and render pass
+                        let transition_uniforms = crate::renderer::TransitionUniforms::new(
+                            transition.transition_progress(),
+                            transition.transition_mode,
+                            transition.resolution,
+                        );
                         self.queue.write_buffer(
-                            &crossfade.crossfade_uniform_buffer,
+                            &transition.transition_uniform_buffer,
                             0,
-                            bytemuck::cast_slice(&[progress]),
+                            bytemuck::cast_slice(&[transition_uniforms]),
                         );
 
                         {
                             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                                label: Some("Crossfade Pass"),
+                                label: Some("Transition Pass"),
                                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                                     view: &self.render_target.view,
                                     resolve_target: None,
@@ -533,21 +678,21 @@ impl GpuRenderer {
                                 depth_stencil_attachment: None,
                                 ..Default::default()
                             });
-                            pass.set_pipeline(&crossfade.crossfade_pipeline);
-                            pass.set_bind_group(0, &crossfade.crossfade_bind_group, &[]);
+                            pass.set_pipeline(&transition.transition_pipeline);
+                            pass.set_bind_group(0, &transition.transition_bind_group, &[]);
                             pass.draw(0..3, 0..1);
                         }
 
                         if done {
-                            self.last_successful_index = Some(crossfade.new_effect_index);
-                            clear_crossfade = true;
+                            self.last_successful_index = Some(transition.new_effect_index);
+                            clear_transition = true;
                         }
                     } else {
                         // Old effect failed to compile, but new effect succeeded.
-                        // Abort crossfade and just render new effect directly on render_target.view
-                        self.last_successful_index = Some(crossfade.new_effect_index);
-                        target_active_idx = Some(crossfade.new_effect_index);
-                        clear_crossfade = true;
+                        // Abort transition and just render new effect directly on render_target.view
+                        self.last_successful_index = Some(transition.new_effect_index);
+                        target_active_idx = Some(transition.new_effect_index);
+                        clear_transition = true;
                         if let Some(graph) = new_effect.render_graph() {
                             let external_textures = [("audio".to_string(), at_view)];
                             graph.execute_with_callback(
@@ -574,25 +719,25 @@ impl GpuRenderer {
                 Err(e) => {
                     // New effect failed to compile!
                     let name = registry.presets
-                        [crossfade.new_effect_index % registry.presets.len()]
+                        [transition.new_effect_index % registry.presets.len()]
                     .name
                     .clone();
                     crate::shaders::log_shader_error(&name, &e);
                     tracing::warn!(
-                        "New preset '{}' failed to compile: {}. Aborting crossfade.",
+                        "New preset '{}' failed to compile: {}. Aborting transition.",
                         name,
                         e
                     );
-                    if let Some(ref state_arc) = self.engine_state
+                    if let Some(ref state_arc) = self.transient_state
                         && let Ok(mut s) = state_arc.lock()
                     {
-                        s.transient.last_hot_reload_error = Some(e.clone());
-                        s.transient.hot_reload_error_frames_remaining = 120;
+                        s.last_hot_reload_error = Some(e.clone());
+                        s.hot_reload_error_frames_remaining = 120;
                     }
 
-                    // Abort crossfade, revert active to old_effect_index
-                    let old_idx = crossfade.old_effect_index;
-                    clear_crossfade = true;
+                    // Abort transition, revert active to old_effect_index
+                    let old_idx = transition.old_effect_index;
+                    clear_transition = true;
                     target_active_idx = Some(old_idx);
 
                     // Try to compile and render old effect on render_target.view
@@ -725,11 +870,11 @@ impl GpuRenderer {
                         name,
                         err
                     );
-                    if let Some(ref state_arc) = self.engine_state
+                    if let Some(ref state_arc) = self.transient_state
                         && let Ok(mut s) = state_arc.lock()
                     {
-                        s.transient.last_hot_reload_error = Some(err.clone());
-                        s.transient.hot_reload_error_frames_remaining = 120;
+                        s.last_hot_reload_error = Some(err.clone());
+                        s.hot_reload_error_frames_remaining = 120;
                     }
 
                     // Fallback logic
@@ -828,14 +973,21 @@ impl GpuRenderer {
             }
         }
 
-        if clear_crossfade {
-            self.crossfade = None;
+        if clear_transition {
+            self.transition = None;
         }
         if let Some(idx) = target_active_idx {
             registry.active = idx;
         }
 
         // is_milkdrop passed from caller to avoid redundant Mutex lock
+
+        drop(registry_guard);
+
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
+        }
 
         if let (Some(at), Some(at_fft), Some(at_wave)) = (
             &self.audio_texture,
@@ -858,13 +1010,53 @@ impl GpuRenderer {
             at_wave.write_isf_wave_data(&self.queue, &features.waveform_l, &features.waveform_r);
         }
 
-        drop(registry_guard);
-
         if use_multi_pass {
             std::mem::swap(&mut self.feedback_target, &mut self.intermediate_target);
         }
 
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
+        }
+
+        // Render glitch cut effect if pending (overlays the main render)
+        if self.pending_glitch_render {
+            self.pending_glitch_render = false;
+            if let Some(ref mut effect) = self.glitch_cut_effect {
+                effect.update(
+                    &self.queue,
+                    features,
+                    time_secs,
+                    dt_secs,
+                    (self.config.width, self.config.height),
+                );
+                if let Some(graph) = effect.render_graph() {
+                    let external_textures: [(String, &wgpu::TextureView); 0] = [];
+                    graph.execute(
+                        &mut encoder,
+                        &self.render_target.view,
+                        &external_textures,
+                        features,
+                    );
+                } else {
+                    effect.render(&mut encoder, &self.render_target.view, None, None);
+                }
+            }
+        }
+
+        self.begin_readback(&mut encoder);
+
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
+        }
+
+        if let (Some(query_set), Some(resolve_buffer)) = (&self.query_set, &self.resolve_buffer) {
+            encoder.resolve_query_set(query_set, 0..self.frame_query_index, resolve_buffer, 0);
+        }
+
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.submit_and_map_readback();
         Ok(())
     }
 
@@ -873,26 +1065,44 @@ impl GpuRenderer {
         old_effect_index: usize,
         new_effect_index: usize,
         transition_duration: f32,
+        transition_mode: u32,
     ) {
         if transition_duration <= 0.0 {
-            self.crossfade = None;
+            self.transition = None;
         } else {
-            let crossfade = CrossfadeState::new(
+            let transition = TransitionState::new(
                 &self.device,
                 &self.config,
                 &self.sampler,
+                &self.transition_pipeline,
+                &self.transition_bind_group_layout,
                 old_effect_index,
                 new_effect_index,
                 transition_duration,
+                transition_mode,
             );
-            self.crossfade = Some(crossfade);
+            self.transition = Some(transition);
+            if let Ok(mut registry_opt) = self.effects.lock()
+                && let Some(ref mut registry) = *registry_opt
+            {
+                if let Ok(e) =
+                    registry.get_or_compile_effect(new_effect_index, &self.device, &self.config)
+                {
+                    self.transition.as_mut().unwrap().new_is_multi_pass = e.is_multi_pass();
+                }
+                if let Ok(e) =
+                    registry.get_or_compile_effect(old_effect_index, &self.device, &self.config)
+                {
+                    self.transition.as_mut().unwrap().old_is_multi_pass = e.is_multi_pass();
+                }
+            }
         }
     }
 
-    /// Clear any in-progress crossfade (used when the effect registry changes).
-    pub fn clear_crossfade(&mut self) -> bool {
-        if self.crossfade.is_some() {
-            self.crossfade = None;
+    /// Clear any in-progress transition (used when the effect registry changes).
+    pub fn clear_transition(&mut self) -> bool {
+        if self.transition.is_some() {
+            self.transition = None;
             true
         } else {
             false
@@ -901,7 +1111,6 @@ impl GpuRenderer {
 
     pub fn begin_readback(&self, encoder: &mut wgpu::CommandEncoder) {
         let idx = self.current_write_buffer_idx;
-        // Ensure the buffer is unmapped before recording/submitting copy commands
         if self.mapped_flags[idx].load(Ordering::SeqCst) != BUFFER_STATE_UNMAPPED {
             self.mapping_ids[idx].fetch_add(1, Ordering::SeqCst);
             self.readback_buffers[idx].unmap();
@@ -918,10 +1127,9 @@ impl GpuRenderer {
         );
     }
 
-    pub fn map_current_write_buffer(&self) {
+    pub fn submit_and_map_readback(&self) {
         let idx = self.current_write_buffer_idx;
         let mapped = Arc::clone(&self.mapped_flags[idx]);
-
         let mapping_id = self.mapping_ids[idx].fetch_add(1, Ordering::SeqCst) + 1;
         let mapping_ids_clone = Arc::clone(&self.mapping_ids[idx]);
 
@@ -939,54 +1147,128 @@ impl GpuRenderer {
             });
     }
 
-    pub fn readback_pixels(&mut self, dest: &mut [u8]) -> Result<(), GpuError> {
-        let read_idx = 1 - self.current_write_buffer_idx;
-
-        // Wait for the GPU to complete the mapping. device.poll(Maintain::Wait) processes
-        // asynchronous mapping callbacks. A single call is sufficient.
-        if self.mapped_flags[read_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING {
-            let _ = self.device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            });
-        }
-
-        if self.mapped_flags[read_idx].load(Ordering::SeqCst) != BUFFER_STATE_MAPPED {
-            self.current_write_buffer_idx = 1 - self.current_write_buffer_idx;
-            return Err(GpuError::NotReady);
-        }
-
-        let buffer_slice = self.readback_buffers[read_idx].slice(..);
-        let data = buffer_slice.get_mapped_range();
-
-        let padded = self.padded_bytes_per_row as usize;
-        let unpadded_row = (self.config.width * 4) as usize;
-
-        let required = (self.config.height as usize) * unpadded_row;
-        if dest.len() < required {
-            drop(data);
-            return Err(GpuError::BufferTooSmall);
-        }
-
-        let mut dest_offset = 0;
-        for row in 0..self.config.height as usize {
-            let start = row * padded;
-            let dest_end = dest_offset + unpadded_row;
-            if dest_end <= dest.len() {
-                dest[dest_offset..dest_end].copy_from_slice(&data[start..start + unpadded_row]);
+    pub fn advance_readback_cycle(&mut self) {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        if self.readback_ready_idx.is_none() {
+            for i in 0..3 {
+                if self.mapped_flags[i].load(Ordering::SeqCst) == BUFFER_STATE_MAPPED {
+                    self.readback_ready_idx = Some(i);
+                    break;
+                }
             }
-            dest_offset += unpadded_row;
+        }
+        self.current_write_buffer_idx = (self.current_write_buffer_idx + 1) % 3;
+    }
+
+    pub fn readback_pixels(&mut self, dest: &mut [u8]) -> Result<(), GpuError> {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+
+        if self.readback_ready_idx.is_none() {
+            for i in 0..3 {
+                if self.mapped_flags[i].load(Ordering::SeqCst) == BUFFER_STATE_MAPPED {
+                    self.readback_ready_idx = Some(i);
+                    break;
+                }
+            }
         }
 
+        if self.readback_ready_idx.is_none() {
+            let oldest_idx = self.current_write_buffer_idx;
+            if self.mapped_flags[oldest_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING {
+                while self.mapped_flags[oldest_idx].load(Ordering::SeqCst) != BUFFER_STATE_MAPPED {
+                    let _ = self.device.poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: None,
+                    });
+                }
+                self.readback_ready_idx = Some(oldest_idx);
+            }
+        }
+
+        if let Some(ready_idx) = self.readback_ready_idx
+            && self.mapped_flags[ready_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPED
+        {
+            let buffer_slice = self.readback_buffers[ready_idx].slice(..);
+            let data = buffer_slice.get_mapped_range();
+
+            let padded = self.padded_bytes_per_row as usize;
+            let unpadded_row = (self.config.width * 4) as usize;
+
+            let required = (self.config.height as usize) * unpadded_row;
+            if dest.len() < required {
+                drop(data);
+                return Err(GpuError::BufferTooSmall);
+            }
+
+            let mut dest_offset = 0;
+            for row in 0..self.config.height as usize {
+                let start = row * padded;
+                let dest_end = dest_offset + unpadded_row;
+                if dest_end <= dest.len() {
+                    dest[dest_offset..dest_end].copy_from_slice(&data[start..start + unpadded_row]);
+                }
+                dest_offset += unpadded_row;
+            }
+
+            drop(data);
+            self.mapping_ids[ready_idx].fetch_add(1, Ordering::SeqCst);
+            self.readback_buffers[ready_idx].unmap();
+            self.mapped_flags[ready_idx].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+
+            self.readback_ready_idx = None;
+            return Ok(());
+        }
+
+        Err(GpuError::NotReady)
+    }
+
+    pub fn resolve_timestamps(&mut self) -> Option<Vec<f32>> {
+        if !self.profiling_enabled {
+            return None;
+        }
+
+        // Reset query index first so a panic below doesn't leave it stale
+        self.frame_query_index = 0;
+
+        let resolve_buffer = self.resolve_buffer.as_ref()?;
+        let mapped_buffer = self.resolve_buffer_mapped.get_or_insert_with(|| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Timestamp Mapped Buffer"),
+                size: 10 * 8,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Timestamp Resolve Encoder"),
+            });
+        encoder.copy_buffer_to_buffer(resolve_buffer, 0, mapped_buffer, 0, 10 * 8);
+        self.queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = mapped_buffer.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+
+        let data = slice.get_mapped_range();
+        let timestamps: Vec<u64> = bytemuck::cast_slice(&data).to_vec();
         drop(data);
-        self.mapping_ids[read_idx].fetch_add(1, Ordering::SeqCst);
-        self.readback_buffers[read_idx].unmap();
-        self.mapped_flags[read_idx].store(BUFFER_STATE_UNMAPPED, Ordering::SeqCst);
+        mapped_buffer.unmap();
 
-        // Toggle index for the next frame copy/read
-        self.current_write_buffer_idx = 1 - self.current_write_buffer_idx;
+        let mut results = Vec::new();
+        for i in 1..timestamps.len() {
+            let delta =
+                (timestamps[i] - timestamps[i - 1]) as f32 * self.timestamp_period / 1_000_000.0;
+            results.push(delta);
+        }
 
-        Ok(())
+        Some(results)
     }
 }
 
@@ -1005,6 +1287,7 @@ mod tests {
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             transition_speed: crate::renderer::TransitionSpeed::Standard,
             grid_refresh_rate: 60,
+            enable_profiling: false,
         };
 
         let has_gpu = pollster::block_on(async {
@@ -1050,6 +1333,7 @@ mod tests {
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             transition_speed: crate::renderer::TransitionSpeed::Standard,
             grid_refresh_rate: 60,
+            enable_profiling: false,
         };
 
         let has_gpu = pollster::block_on(async {
@@ -1080,32 +1364,46 @@ mod tests {
         let res = renderer.readback_pixels(&mut dest);
         assert!(matches!(res, Err(GpuError::NotReady)));
 
-        // Frame 0: call begin_readback(), submit command, and map current write buffer (index 0)
-        let mut encoder = renderer
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Test Encoder Frame 0"),
-            });
-        renderer.begin_readback(&mut encoder);
-        renderer.queue.submit(std::iter::once(encoder.finish()));
-        renderer.map_current_write_buffer();
+        // Frame 0: begin_readback on buffer 0, submit, submit_and_map_readback
+        {
+            let mut encoder =
+                renderer
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Test Encoder Frame 0"),
+                    });
+            renderer.begin_readback(&mut encoder);
+            renderer.queue.submit(std::iter::once(encoder.finish()));
+            renderer.submit_and_map_readback();
+            renderer.advance_readback_cycle();
+        }
 
-        // At Frame 0, reading from read_idx = 1 (Buffer 1, which has never been mapped) should return NotReady
+        // Buffer 0 just started mapping; readback_ready_idx should be None
         let res = renderer.readback_pixels(&mut dest);
         assert!(matches!(res, Err(GpuError::NotReady)));
 
-        // Frame 1: call begin_readback(), submit command, and map current write buffer (index 1)
-        let mut encoder = renderer
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Test Encoder Frame 1"),
-            });
-        renderer.begin_readback(&mut encoder);
-        renderer.queue.submit(std::iter::once(encoder.finish()));
-        renderer.map_current_write_buffer();
+        // Wait for GPU to finish so map_async callback fires
+        let _ = renderer.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
 
-        // At Frame 1, we read from read_idx = 0 (Buffer 0, which was mapped in Frame 0).
-        // Since we mapped it, wait for it to be ready.
+        // Frame 1: begin_readback on buffer 1, submit, submit_and_map_readback
+        {
+            let mut encoder =
+                renderer
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Test Encoder Frame 1"),
+                    });
+            renderer.begin_readback(&mut encoder);
+            renderer.queue.submit(std::iter::once(encoder.finish()));
+            renderer.submit_and_map_readback();
+            // advance also polls; should discover buffer 0 is now mapped
+            renderer.advance_readback_cycle();
+        }
+
+        // readback_pixels should find buffer 0 ready from advance cycle
         let res = renderer.readback_pixels(&mut dest);
         assert!(res.is_ok());
     }

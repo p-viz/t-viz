@@ -106,6 +106,28 @@ impl ShaderUniforms {
 
 const _: () = assert!(std::mem::size_of::<ShaderUniforms>().is_multiple_of(16));
 
+/// Uniform data for the transition shader.
+/// Separate from ShaderUniforms because the transition shader has its own bind group.
+#[repr(C)]
+#[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct TransitionUniforms {
+    pub transition: f32,
+    pub mode: u32,
+    pub resolution: [f32; 2],
+}
+
+impl TransitionUniforms {
+    pub fn new(transition: f32, mode: u32, resolution: (u32, u32)) -> Self {
+        Self {
+            transition,
+            mode,
+            resolution: [resolution.0 as f32, resolution.1 as f32],
+        }
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<TransitionUniforms>() == 16);
+
 #[cfg(test)]
 mod tests {
     use super::*;

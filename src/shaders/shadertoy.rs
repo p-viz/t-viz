@@ -429,11 +429,11 @@ pub fn transpile_preset(source: &str) -> Result<String, String> {
     let wgsl = match super::transpile::glsl_to_wgsl(&preprocessed) {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("--- PREPROCESSED GLSL ---");
+            tracing::trace!("--- PREPROCESSED GLSL ---");
             for (i, line) in preprocessed.lines().enumerate() {
-                eprintln!("{:4}: {}", i + 1, line);
+                tracing::trace!("{:4}: {}", i + 1, line);
             }
-            eprintln!("-------------------------");
+            tracing::trace!("-------------------------");
             return Err(e);
         }
     };
@@ -725,6 +725,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                         texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
                         transition_speed: crate::renderer::TransitionSpeed::Standard,
                         grid_refresh_rate: 60,
+                        enable_profiling: false,
                     };
                     match super::super::loader::load_shader_as_effect(
                         &mut shader_source,

@@ -21,6 +21,7 @@ pub struct ShaderToyEffect {
     sampler: Option<wgpu::Sampler>,
     pub(crate) shadertoy_metadata: ShaderToyMetadata,
     render_graph: RenderGraph,
+    bind_groups_dirty: bool,
 }
 
 impl ShaderToyEffect {
@@ -35,6 +36,7 @@ impl ShaderToyEffect {
             sampler: None,
             shadertoy_metadata,
             render_graph: RenderGraph::new(),
+            bind_groups_dirty: true,
         }
     }
 
@@ -230,6 +232,7 @@ impl VisualEffect for ShaderToyEffect {
         }
         let _ = graph.compile(device, config);
         self.render_graph = graph;
+        self.bind_groups_dirty = true;
     }
 
     fn update(
@@ -276,6 +279,7 @@ impl VisualEffect for ShaderToyEffect {
         _audio_view_isf_fft: &wgpu::TextureView,
         _audio_view_isf_wave: &wgpu::TextureView,
     ) {
+        self.bind_groups_dirty = true;
         crate::vis::dynamic_effect::recreate_shadertoy_bind_groups(self, device, audio_view);
     }
 
@@ -289,6 +293,7 @@ impl VisualEffect for ShaderToyEffect {
         _intermediate_view: &wgpu::TextureView,
     ) {
         crate::vis::dynamic_effect::recreate_shadertoy_bind_groups(self, device, audio_view);
+        self.bind_groups_dirty = false;
     }
 
     fn is_multi_pass(&self) -> bool {

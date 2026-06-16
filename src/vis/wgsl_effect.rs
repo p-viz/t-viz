@@ -22,6 +22,7 @@ pub struct WgslEffect {
     dummy_texture: Option<wgpu::Texture>,
     sampler: Option<wgpu::Sampler>,
     render_graph: RenderGraph,
+    bind_groups_dirty: bool,
 }
 
 impl WgslEffect {
@@ -38,6 +39,7 @@ impl WgslEffect {
             dummy_texture: None,
             sampler: None,
             render_graph: RenderGraph::new(),
+            bind_groups_dirty: true,
         }
     }
 
@@ -205,6 +207,7 @@ impl VisualEffect for WgslEffect {
         });
         let _ = graph.compile(device, config);
         self.render_graph = graph;
+        self.bind_groups_dirty = true;
     }
 
     fn update(
@@ -251,6 +254,7 @@ impl VisualEffect for WgslEffect {
         _audio_view_isf_fft: &wgpu::TextureView,
         _audio_view_isf_wave: &wgpu::TextureView,
     ) {
+        self.bind_groups_dirty = true;
         let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);
         let bg = bind_group::recreate_bind_group(
             device,
@@ -311,6 +315,7 @@ impl VisualEffect for WgslEffect {
         } else {
             self.bind_group = Some(bg);
         }
+        self.bind_groups_dirty = false;
     }
 
     fn render_graph(&self) -> Option<&RenderGraph> {

@@ -1,3 +1,4 @@
+pub mod bindings;
 pub mod gpu;
 pub mod pipeline;
 pub mod render_graph;
@@ -12,6 +13,7 @@ pub use render_graph::{
 pub use texture::AudioTexture;
 pub use texture::RenderTexture;
 pub use uniform::ShaderUniforms;
+pub use uniform::TransitionUniforms;
 
 #[derive(Clone)]
 pub struct RenderConfig {
@@ -22,6 +24,7 @@ pub struct RenderConfig {
     pub texture_format: wgpu::TextureFormat,
     pub transition_speed: TransitionSpeed,
     pub grid_refresh_rate: u32,
+    pub enable_profiling: bool,
 }
 
 #[derive(Clone)]

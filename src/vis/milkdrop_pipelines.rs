@@ -227,12 +227,15 @@ impl MilkDropPipelines {
             }
         "#;
         // Grid-based vertex shader for composite pass with rad/ang attributes.
+        // Hue is read from a uniform buffer (binding 26) instead of vertex
+        // attributes to reduce per-frame GPU upload from ~30KB to 16 bytes.
         let comp_vs_src = r#"
+            @group(0) @binding(26) var<uniform> hue_color: vec4<f32>;
+
             struct VertexInput {
                 @location(0) position: vec2<f32>,
                 @location(1) uv: vec2<f32>,
                 @location(2) rad_ang: vec2<f32>,
-                @location(3) color: vec4<f32>,
             };
             struct VertexOutput {
                 @builtin(position) position: vec4<f32>,
@@ -248,7 +251,7 @@ impl MilkDropPipelines {
                     in.uv,
                     in.uv,
                     in.rad_ang,
-                    in.color,
+                    hue_color,
                 );
             }
         "#;
@@ -268,7 +271,7 @@ impl MilkDropPipelines {
                 module: &comp_vs,
                 entry_point: Some("vs_main"),
                 buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: 40, // pos(8) + uv(8) + rad_ang(8) + color(16)
+                    array_stride: 24, // pos(8) + uv(8) + rad_ang(8)
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &[
                         wgpu::VertexAttribute {
@@ -285,11 +288,6 @@ impl MilkDropPipelines {
                             format: wgpu::VertexFormat::Float32x2,
                             offset: 16,
                             shader_location: 2,
-                        },
-                        wgpu::VertexAttribute {
-                            format: wgpu::VertexFormat::Float32x4,
-                            offset: 24,
-                            shader_location: 3,
                         },
                     ],
                 }],

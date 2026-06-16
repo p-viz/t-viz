@@ -184,6 +184,43 @@ impl AudioPlayer {
         self.try_loopback_on_device(&output_device)
     }
 
+    /// Start microphone input capture from the default input device.
+    ///
+    /// On Linux (PulseAudio/PipeWire) this uses `pactl` to find the default
+    /// source and `parec` to capture from it. On Windows/macOS, uses cpal
+    /// input stream on the default input device.
+    pub fn start_mic_input(&mut self) -> Result<(), PlayerError> {
+        let host = cpal::default_host();
+        let input_device = host.default_input_device().ok_or(PlayerError::NoDevice)?;
+
+        let input_name = input_device
+            .name()
+            .unwrap_or_else(|_| "<unknown>".to_string());
+
+        tracing::info!(
+            "Starting mic input capture from default input device: {}",
+            input_name
+        );
+
+        // Linux: use PulseAudio default source via parec.
+        #[cfg(target_os = "linux")]
+        {
+            let config = input_device
+                .default_input_config()
+                .map(|c| {
+                    let cfg: cpal::StreamConfig = c.into();
+                    cfg
+                })
+                .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+            self.start_linux_mic_input(config.sample_rate.0, config.channels)
+        }
+
+        // Windows/macOS: build input stream directly on input device.
+        #[cfg(not(target_os = "linux"))]
+        self.try_mic_input_on_device(&input_device)
+    }
+
     /// Linux loopback via PulseAudio/PipeWire monitor source.
     ///
     /// Runs `pactl list sources short` to find the monitor source for the default
@@ -322,6 +359,105 @@ impl AudioPlayer {
         Ok(())
     }
 
+    /// Linux mic input via PulseAudio default source.
+    ///
+    /// Runs `pactl get-default-source` to find the default source,
+    /// then spawns `parec` to capture raw float32 audio from it.
+    #[cfg(target_os = "linux")]
+    fn start_linux_mic_input(&mut self, sample_rate: u32, channels: u16) -> Result<(), PlayerError> {
+        use std::io::Read;
+
+        // Get the default PulseAudio source name.
+        let source_output = std::process::Command::new("pactl")
+            .args(["get-default-source"])
+            .output()
+            .map_err(|e| PlayerError::BuildStream(format!("pactl not found: {}", e)))?;
+
+        if !source_output.status.success() {
+            return Err(PlayerError::BuildStream(
+                "pactl get-default-source failed".to_string(),
+            ));
+        }
+
+        let source_name = String::from_utf8_lossy(&source_output.stdout)
+            .trim()
+            .to_string();
+
+        tracing::info!("Default PulseAudio source: {}", source_name);
+
+        // Spawn parec to capture raw float32 audio from the default source.
+        let mut child = std::process::Command::new("parec")
+            .args([
+                "--device",
+                &source_name,
+                "--format",
+                "float32le",
+                "--rate",
+                &sample_rate.to_string(),
+                "--channels",
+                &channels.to_string(),
+                "--raw",
+                "--latency-msec=20",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| PlayerError::BuildStream(format!("parec spawn failed: {}", e)))?;
+
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| PlayerError::BuildStream("parec: no stdout".to_string()))?;
+
+        let fft_prod = self.fft_prod.clone();
+
+        // Spawn a reader thread that converts parec's raw float32 output
+        // and pushes samples into the FFT ring buffer.
+        let handle = thread::spawn(move || {
+            let mut reader = stdout;
+            let mut buf = [0u8; 8192];
+            let mut leftover = Vec::new();
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut data = &buf[..n];
+                        let temp;
+                        if !leftover.is_empty() {
+                            leftover.extend_from_slice(data);
+                            temp = std::mem::take(&mut leftover);
+                            data = &temp;
+                        }
+
+                        let num_bytes = data.len();
+                        let exact_len = num_bytes - (num_bytes % 4);
+
+                        let samples: Vec<f32> = data[..exact_len]
+                            .chunks_exact(4)
+                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                            .collect();
+
+                        if exact_len < num_bytes {
+                            leftover.extend_from_slice(&data[exact_len..]);
+                        }
+
+                        if let Ok(mut prod) = fft_prod.lock() {
+                            let _ = prod.push_slice(&samples);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        self.parec_child = Some(child);
+        self.loopback_handle = Some(handle);
+        self.sample_rate = sample_rate;
+        self.channels = channels;
+        self.is_playing = true;
+
+        Ok(())
+    }
+
     /// Build an input stream on the given device for loopback capture.
     ///
     /// Used for the direct output-device path (Windows WASAPI loopback).
@@ -342,6 +478,58 @@ impl AudioPlayer {
 
         fn on_error(err: cpal::StreamError) {
             tracing::error!("cpal loopback stream error: {}", err);
+        }
+
+        let sample_rate = config.sample_rate.0;
+        let channels = config.channels;
+        let fft_prod_cb = self.fft_prod.clone();
+
+        let stream = device
+            .build_input_stream::<f32, _, _>(
+                &config,
+                move |input: &[f32], _: &cpal::InputCallbackInfo| {
+                    if let Ok(mut prod) = fft_prod_cb.lock() {
+                        let _ = prod.push_slice(input);
+                    }
+                },
+                on_error,
+                None,
+            )
+            .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+        stream
+            .play()
+            .map_err(|e| PlayerError::PlayStream(e.to_string()))?;
+
+        self.stream = Some(stream);
+        self.is_playing = true;
+        self.is_paused = false;
+        self.sample_rate = sample_rate;
+        self.channels = channels;
+
+        Ok(())
+    }
+
+    /// Build an input stream on the given device for mic capture.
+    ///
+    /// Used for Windows/macOS direct input-device path.
+    fn try_mic_input_on_device(&mut self, device: &cpal::Device) -> Result<(), PlayerError> {
+        let config = device
+            .default_input_config()
+            .map(|c| {
+                let cfg: cpal::StreamConfig = c.into();
+                cfg
+            })
+            .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+        tracing::info!(
+            "Mic input config: {}ch, {}Hz",
+            config.channels,
+            config.sample_rate.0
+        );
+
+        fn on_error(err: cpal::StreamError) {
+            tracing::error!("cpal mic input stream error: {}", err);
         }
 
         let sample_rate = config.sample_rate.0;

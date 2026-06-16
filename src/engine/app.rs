@@ -117,6 +117,11 @@ impl VisualizerApp {
 
         // Load from --media flag, start mic input, start loopback by default, or fall back to demo mode
         if let Some(ref path) = cli.media {
+            if cli.mic {
+                tracing::warn!(
+                    "--mic ignored: --media takes precedence"
+                );
+            }
             let path = std::fs::canonicalize(path)
                 .map_err(|e| format!("Failed to resolve path '{}': {}", path.display(), e))?;
 

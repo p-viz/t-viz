@@ -35,6 +35,7 @@ pub fn render_info_bar(
     hot_reload_error: Option<&str>,
     preset_skipped_reason: Option<&str>,
     is_loopback: bool,
+    is_mic: bool,
     is_demo: bool,
     demo_message_frames: u32,
 ) {
@@ -285,7 +286,7 @@ pub fn render_info_bar(
         }};
     }
 
-    if is_loopback {
+    if is_loopback || is_mic {
         audio_suffix = format!(" {}  PASSTHROUGH", play_indicator);
     } else if let Some(total) = total {
         let progress = if total.as_secs_f64() > 0.0 {
@@ -374,8 +375,12 @@ pub fn render_info_bar(
         if let Some(er) = extended_row {
             clear_grid_row(grid, er);
         }
-        if is_loopback {
-            let meta = " Loopback  |  PASSTHROUGH";
+        if is_loopback || is_mic {
+            let meta = if is_mic {
+                " Mic Input  |  PASSTHROUGH"
+            } else {
+                " Loopback  |  PASSTHROUGH"
+            };
             let meta_len = meta.chars().count();
             let meta_x = gw.saturating_sub(meta_len);
             if let Some(er) = extended_row {

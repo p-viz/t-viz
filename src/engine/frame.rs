@@ -712,6 +712,7 @@ impl VisualizerApp {
                     hot_reload_error.as_deref(),
                     preset_skipped_reason.as_deref(),
                     self.state.core.is_loopback,
+                    self.state.core.is_mic,
                     self.state.core.is_demo,
                     self.state.ui.demo_message_frames_remaining,
                 );

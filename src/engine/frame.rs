@@ -49,12 +49,20 @@ pub fn process_frame(ctx: FrameContext) -> bool {
     }
 
     if app.state.is_visualizing() {
-        let features = app.process_audio_frame(dt);
+        let is_paused = app.state.core.app_state == crate::engine::state::AppState::Paused;
+        let is_glitch_cut_enabled = app.state.beat_cuts.mode == crate::engine::beat_cuts::BeatCutMode::GlitchCut;
+        let show_glitch_paused = is_paused && is_glitch_cut_enabled;
+
+        let mut features = app.process_audio_frame(dt);
+        if features.is_none() && show_glitch_paused {
+            features = Some(crate::fft::features::AudioFeatures::default());
+        }
+
         let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let mut rendered_new_frame = false;
             if let Some(ref features) = features {
                 // Set glitch render flag before render_frame so it's included in the same encoder
-                app.gpu_renderer.pending_glitch_render = app.state.beat_cuts.glitch_timer.is_some();
+                app.gpu_renderer.pending_glitch_render = app.state.beat_cuts.glitch_timer.is_some() || show_glitch_paused;
                 rendered_new_frame = app.render_frame(features, dt);
             }
             app.downsample_and_output(rendered_new_frame, hot_reload_error);
@@ -638,7 +646,9 @@ impl VisualizerApp {
                 } else {
                     ""
                 };
-                let active_preset_name = if self.state.beat_cuts.glitch_timer.is_some() {
+                let active_preset_name = if self.state.beat_cuts.glitch_timer.is_some()
+                    || (self.state.core.app_state == crate::engine::state::AppState::Paused && self.state.beat_cuts.mode == crate::engine::beat_cuts::BeatCutMode::GlitchCut)
+                {
                     "decrunching"
                 } else {
                     &self.gpu_renderer.cached_effect_name

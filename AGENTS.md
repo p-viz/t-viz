@@ -79,16 +79,20 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Shaders:** notify 8 (hot-reload watcher), evalexpr 8.0 (MilkDrop math), regex 1 (HLSL parsing)
 ## Configuration
 | Arg | Type | Default | Description |
-|---|---|---|---|
+|---|---|---|---|---|
 | `--media` | path | optional | Audio file, folder of audio files, or `.m3u` playlist (was the positional `PATH` in older versions) |
-| `--gain` | f32 | 1.0 | FFT bin gain multiplier |
-| `--transition-speed` | string | `standard` | Crossfade speed: `slow`, `standard`, `fast` |
+| `--config` | Path | optional | Path to a TOML config file |
+| `--sensitivity` | string | default | FFT sensitivity: very-low, low, default, high, or numeric value |
+| `--transition-speed` | string | `random` | Crossfade speed: slow (1000ms), standard (500ms), fast (200ms), random (250-1000ms), or custom ms value |
 | `--refresh-rate` | u32 | 60 | Terminal output FPS (10–60) |
 | `--preset` | string | `presets` | Preset directory, single file, or shader file. Aliases: `--shader-dir`, `--shader` (deprecated) |
-| `--no-builtins` | bool | false | Skip registering built-in presets (Equaliser Bars, Spectrogram) |
-| `--preset-interval` | u64 | 60 | Preset auto-advance interval in seconds; `0` disables auto-advance |
-| `--dev-mode` | bool | false | Enable hot-reload file watching and error shader display |
+| `--builtins` | toggle | on | Enable/disable built-in presets (Equaliser Bars, Spectrogram) |
+| `--preset-interval` | u64 | 15 | Preset auto-advance interval in seconds; `0` disables auto-advance |
+| `--dev-mode` | toggle | off | Enable hot-reload file watching and error shader display |
 | `--scale` | u32 | 4 | Rendering texture resolution scaling factor (1–8) |
+| `--hard-cuts` | toggle | on | Beat-triggered instant preset switches |
+| `--glitch-cuts` | toggle | off | Beat-triggered glitch effect + preset switch |
+| `--mic` | toggle | off | Microphone input capture |
 - `RUST_LOG` — controls tracing log level (e.g., `RUST_LOG=info`)
 - `COLORTERM` / `TERM` — auto-detect terminal capabilities (true color, unicode, braille)
 - No `tsconfig.json`, no JS/TS build chain

@@ -41,14 +41,18 @@ cargo run --release --media ~/music/track.mp3 --preset ./shaders
 | Arg | Type | Default | Description |
 |-----|------|---------|-------------|
 | `--media` | Path | optional | Audio file, folder, or `.m3u` playlist |
-| `--gain` | f32 | 1.0 | FFT bin gain multiplier |
-| `--transition-speed` | string | standard | Crossfade speed: slow, standard, fast |
+| `--config` | Path | optional | Path to a TOML config file |
+| `--sensitivity` | string | default | FFT sensitivity: very-low, low, default, high, or numeric value |
+| `--transition-speed` | string | random | Crossfade speed: slow (1000ms), standard (500ms), fast (200ms), random (250-1000ms), or custom ms value |
 | `--refresh-rate` | u32 | 60 | Terminal output FPS (10–60) |
-| `--preset` | string | presets/ | Preset directory, single file, or shader file |
-| `--no-builtins` | bool | false | Skip built-in presets (Equaliser Bars, Spectrogram) |
-| `--preset-interval` | u64 | 60 | Preset auto-advance interval in seconds (0 = disabled) |
-| `--dev-mode` | bool | false | Enable hot-reload file watching and error shader display |
+| `--preset` | path | presets | Preset directory, single file, or shader file; aliases `--shader-dir`, `--shader` |
+| `--builtins` | toggle | on | Enable/disable built-in presets (Equaliser Bars, Spectrogram) |
+| `--preset-interval` | u64 | 15 | Preset auto-advance interval in seconds (0 = disabled) |
+| `--dev-mode` | toggle | off | Enable hot-reload file watching and error shader display |
 | `--scale` | u32 | 4 | Resolution scale multiplier (1–8) |
+| `--hard-cuts` | toggle | on | Beat-triggered instant preset switches |
+| `--glitch-cuts` | toggle | off | Beat-triggered glitch effect + preset switch |
+| `--mic` | toggle | off | Microphone input capture |
 
 ## Requirements
 

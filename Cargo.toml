@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 symphonia = { version = "0.6", features = ["mp3", "flac", "ogg", "wav", "isomp4", "aac"] }
-cpal = "0.16"
+cpal = "0.17"
 rustfft = "6"
 realfft = "3"
 ringbuf = "0.4"

@@ -155,7 +155,8 @@ impl AudioPlayer {
         let output_device = host.default_output_device().ok_or(PlayerError::NoDevice)?;
 
         let output_name = output_device
-            .name()
+            .description()
+            .map(|d| d.to_string())
             .unwrap_or_else(|_| "<unknown>".to_string());
 
         tracing::info!(
@@ -176,7 +177,7 @@ impl AudioPlayer {
                 })
                 .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
 
-            self.start_linux_loopback(config.sample_rate.0, config.channels)
+            self.start_linux_loopback(config.sample_rate, config.channels)
         }
 
         // Windows/macOS: build input stream directly on output device.
@@ -194,7 +195,8 @@ impl AudioPlayer {
         let input_device = host.default_input_device().ok_or(PlayerError::NoDevice)?;
 
         let input_name = input_device
-            .name()
+            .description()
+            .map(|d| d.to_string())
             .unwrap_or_else(|_| "<unknown>".to_string());
 
         tracing::info!(
@@ -213,7 +215,7 @@ impl AudioPlayer {
                 })
                 .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
 
-            self.start_linux_mic_input(config.sample_rate.0, config.channels)
+            self.start_linux_mic_input(config.sample_rate, config.channels)
         }
 
         // Windows/macOS: build input stream directly on input device.
@@ -461,7 +463,20 @@ impl AudioPlayer {
     /// Build an input stream on the given device for loopback capture.
     ///
     /// Used for the direct output-device path (Windows WASAPI loopback).
+    /// On Windows, we must query the output config (not input config) because
+    /// the output device has no default input config. cpal's WASAPI backend
+    /// activates loopback mode when building an input stream on an output device.
     fn try_loopback_on_device(&mut self, device: &cpal::Device) -> Result<(), PlayerError> {
+        #[cfg(target_os = "windows")]
+        let config = device
+            .default_output_config()
+            .map(|c| {
+                let cfg: cpal::StreamConfig = c.into();
+                cfg
+            })
+            .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+        #[cfg(not(target_os = "windows"))]
         let config = device
             .default_input_config()
             .map(|c| {
@@ -473,14 +488,14 @@ impl AudioPlayer {
         tracing::info!(
             "Loopback config: {}ch, {}Hz",
             config.channels,
-            config.sample_rate.0
+            config.sample_rate
         );
 
         fn on_error(err: cpal::StreamError) {
             tracing::error!("cpal loopback stream error: {}", err);
         }
 
-        let sample_rate = config.sample_rate.0;
+        let sample_rate = config.sample_rate;
         let channels = config.channels;
         let fft_prod_cb = self.fft_prod.clone();
 
@@ -526,14 +541,14 @@ impl AudioPlayer {
         tracing::info!(
             "Mic input config: {}ch, {}Hz",
             config.channels,
-            config.sample_rate.0
+            config.sample_rate
         );
 
         fn on_error(err: cpal::StreamError) {
             tracing::error!("cpal mic input stream error: {}", err);
         }
 
-        let sample_rate = config.sample_rate.0;
+        let sample_rate = config.sample_rate;
         let channels = config.channels;
         let fft_prod_cb = self.fft_prod.clone();
 
@@ -597,13 +612,13 @@ impl AudioPlayer {
 
         let config = cpal::StreamConfig {
             channels: 2,
-            sample_rate: cpal::SampleRate(self.sample_rate),
+            sample_rate: self.sample_rate,
             buffer_size: cpal::BufferSize::Default,
         };
         tracing::info!(
             "cpal requested config: {}ch (forced stereo), {}Hz",
             config.channels,
-            config.sample_rate.0
+            config.sample_rate
         );
 
         fn on_error(err: cpal::StreamError) {
@@ -625,7 +640,7 @@ impl AudioPlayer {
                 }
             };
             match device.build_output_stream::<f32, _, _>(&config, cb, on_error, None) {
-                Ok(s) => (s, config.sample_rate.0),
+                Ok(s) => (s, config.sample_rate),
                 Err(e1) => {
                     tracing::warn!("failed with file config ({}): trying device default", e1);
                     let default = device.default_output_config().map_err(|e2| {
@@ -637,9 +652,9 @@ impl AudioPlayer {
                     tracing::warn!(
                         "using device default: {}ch, {}Hz",
                         default_cfg.channels,
-                        default_cfg.sample_rate.0
+                        default_cfg.sample_rate
                     );
-                    let dr = default_cfg.sample_rate.0;
+                    let dr = default_cfg.sample_rate;
                     let rb2 = self.ring_buffer.clone();
                     let fft_prod_cb2 = self.fft_prod.clone();
                     let cb2 = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {

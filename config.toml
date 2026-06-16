@@ -1,0 +1,39 @@
+# t-viz configuration file
+# Place this file next to the binary as "config.toml" or specify with --config
+# CLI arguments override config file values
+
+# Path to an audio file, folder of audio files, or .m3u playlist
+# media = "/path/to/music"
+
+# FFT sensitivity level: very-low (0.1), low (0.5), default (1.0), high (2.0)
+# sensitivity = "default"
+
+# Transition speed: slow (1000ms), standard (500ms), fast (200ms), random (250-1000ms), or custom ms value
+# transition_speed = "random"
+
+# Terminal output refresh rate in FPS (10-60)
+# refresh_rate = 60
+
+# Path to a preset directory or file
+# preset = "presets"
+
+# Enable/disable built-in presets (Equaliser Bars, Spectrogram)
+# builtins = "on"
+
+# Preset auto-advance interval in seconds (0 = disabled)
+# preset_interval = 15
+
+# Enable developer mode: hot-reload updates modified files and shows error shaders on failure
+# dev_mode = "off"
+
+# Resolution scale multiplier (1-8). Higher values improve visual fidelity but increase GPU load
+# scale = 4
+
+# Enable hard cuts: beat-triggered instant preset switches (mutually exclusive with glitch_cuts)
+# hard_cuts = "on"
+
+# Enable glitch cuts: beat-triggered glitch effect display followed by instant preset switch (mutually exclusive with hard_cuts)
+# glitch_cuts = "off"
+
+# Enable microphone input capture instead of loopback
+# mic = "off"

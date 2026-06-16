@@ -155,7 +155,7 @@ impl VisualizerApp {
                     s.hot_reload_error_frames_remaining.saturating_sub(1);
             }
 
-            let hot_reload_error = if self.cli.dev_mode {
+            let hot_reload_error = if self.cli.dev_mode.is_on() {
                 if s.hot_reload_error_frames_remaining > 0 {
                     s.last_hot_reload_error.clone()
                 } else {
@@ -368,7 +368,7 @@ impl VisualizerApp {
             0.35,
             &mut self.audio_analysis.eq_rolling_max,
             0.99,
-            self.cli.gain,
+            self.cli.sensitivity,
             false,
             1.0,
         );
@@ -389,7 +389,7 @@ impl VisualizerApp {
             0.35,
             &mut self.audio_analysis.linear_rolling_max_l,
             0.99,
-            self.cli.gain,
+            self.cli.sensitivity,
             true,
             1.0,
             false,
@@ -402,7 +402,7 @@ impl VisualizerApp {
             0.35,
             &mut self.audio_analysis.linear_rolling_max_r,
             0.99,
-            self.cli.gain,
+            self.cli.sensitivity,
             true,
             1.0,
             false,
@@ -416,7 +416,7 @@ impl VisualizerApp {
             decay_coeff,
             &mut self.audio_analysis.milkdrop_rolling_max_l,
             0.99,
-            self.cli.gain * 3.2,
+            self.cli.sensitivity * 3.2,
             false,
             10.0,
             true,
@@ -429,7 +429,7 @@ impl VisualizerApp {
             decay_coeff,
             &mut self.audio_analysis.milkdrop_rolling_max_r,
             0.99,
-            self.cli.gain * 3.2,
+            self.cli.sensitivity * 3.2,
             false,
             10.0,
             true,
@@ -680,7 +680,7 @@ impl VisualizerApp {
                     );
                     s
                 };
-                let preset_skipped_reason = if self.cli.dev_mode {
+                let preset_skipped_reason = if self.cli.dev_mode.is_on() {
                     let effects = self.gpu_renderer.get_effects_clone();
                     let mut guard = effects.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(ref mut registry) = *guard {

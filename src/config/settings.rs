@@ -1,0 +1,96 @@
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+/// On/off toggle for CLI options (case-insensitive)
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Toggle {
+    On,
+    Off,
+}
+
+impl Toggle {
+    pub fn is_on(&self) -> bool {
+        matches!(self, Toggle::On)
+    }
+}
+
+impl std::fmt::Display for Toggle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Toggle::On => write!(f, "on"),
+            Toggle::Off => write!(f, "off"),
+        }
+    }
+}
+
+impl std::str::FromStr for Toggle {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_toggle(s)
+    }
+}
+
+/// Persistent settings loaded from TOML config file
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(default)]
+pub struct Settings {
+    pub media: Option<String>,
+    pub sensitivity: Option<String>,
+    pub transition_speed: Option<String>,
+    pub refresh_rate: Option<u32>,
+    pub preset: Option<String>,
+    pub builtins: Option<Toggle>,
+    pub preset_interval: Option<u64>,
+    pub dev_mode: Option<Toggle>,
+    pub scale: Option<u32>,
+    pub hard_cuts: Option<Toggle>,
+    pub glitch_cuts: Option<Toggle>,
+    pub mic: Option<Toggle>,
+}
+
+impl Settings {
+    /// Load settings from a TOML file
+    pub fn from_file(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        let content = std::fs::read_to_string(path)?;
+        let settings: Settings = toml::from_str(&content)?;
+        Ok(settings)
+    }
+
+    /// Find config file: next to binary as "config.toml", or custom path
+    pub fn find_config(custom_path: Option<&str>) -> Option<PathBuf> {
+        if let Some(path) = custom_path {
+            let p = PathBuf::from(path);
+            if p.exists() {
+                return Some(p);
+            }
+            tracing::warn!("Config file not found: {}", path);
+            return None;
+        }
+
+        // Look for config.toml next to the binary
+        if let Ok(exe_path) = std::env::current_exe()
+            && let Some(exe_dir) = exe_path.parent()
+        {
+            let config_path = exe_dir.join("config.toml");
+            if config_path.exists() {
+                return Some(config_path);
+            }
+        }
+
+        None
+    }
+}
+
+/// Parse toggle value: "on"/"off" (case-insensitive)
+pub fn parse_toggle(s: &str) -> Result<Toggle, String> {
+    match s.to_lowercase().as_str() {
+        "on" | "true" | "yes" | "1" => Ok(Toggle::On),
+        "off" | "false" | "no" | "0" => Ok(Toggle::Off),
+        _ => Err(format!(
+            "Invalid toggle '{}': use on/off, true/false, yes/no, or 1/0",
+            s
+        )),
+    }
+}

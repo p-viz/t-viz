@@ -1,20 +1,41 @@
 use clap::Parser;
-use std::path::PathBuf;
+
+use crate::config::settings::{parse_toggle, Toggle};
+
+/// Parse sensitivity level: very-low (0.1), low (0.5), default (1.0), high (2.0), or numeric value
+fn parse_sensitivity(s: &str) -> Result<f32, String> {
+    match s {
+        "very-low" | "very_low" => Ok(0.1),
+        "low" => Ok(0.5),
+        "default" => Ok(1.0),
+        "high" => Ok(2.0),
+        custom => custom.parse::<f32>().map_err(|_| {
+            format!(
+                "Invalid sensitivity '{}': use very-low, low, default, high, or a numeric value",
+                custom
+            )
+        }),
+    }
+}
 
 /// Terminal Audio Visualizer — GPU-accelerated demoscene visuals in your terminal.
 #[derive(Parser, Debug)]
 #[command(name = "t-viz", about = "Terminal Audio Visualizer")]
 pub struct Cli {
+    /// Path to a config file (TOML format)
+    #[arg(long)]
+    pub config: Option<String>,
+
     /// Path to an audio file, folder of audio files, or .m3u playlist
     #[arg(long)]
-    pub media: Option<PathBuf>,
+    pub media: Option<String>,
 
-    /// FFT bin gain multiplier
-    #[arg(long, default_value = "1.0")]
-    pub gain: f32,
+    /// FFT sensitivity level: very-low (0.1), low (0.5), default (1.0), high (2.0)
+    #[arg(long, default_value = "default", value_parser = parse_sensitivity)]
+    pub sensitivity: f32,
 
-    /// Transition speed between presets (slow/standard/fast)
-    #[arg(long, default_value = "standard")]
+    /// Transition speed: slow (1000ms), standard (500ms), fast (200ms), random (250-1000ms), or custom ms value (e.g. 750)
+    #[arg(long, default_value = "random")]
     pub transition_speed: String,
 
     /// Terminal output refresh rate in FPS (10-60, default: 60)
@@ -30,31 +51,31 @@ pub struct Cli {
     )]
     pub preset: String,
 
-    /// Skip registering built-in presets (Equaliser Bars, Spectrogram).
-    #[arg(long)]
-    pub no_builtins: bool,
+    /// Enable/disable built-in presets (Equaliser Bars, Spectrogram)
+    #[arg(long, default_value = "on", value_parser = parse_toggle)]
+    pub builtins: Toggle,
 
-    /// Preset auto-advance interval in seconds (0 = disabled, default: 60).
-    #[arg(long, default_value = "60")]
+    /// Preset auto-advance interval in seconds (0 = disabled, default: 15).
+    #[arg(long, default_value = "15")]
     pub preset_interval: u64,
 
     /// Enable developer mode: hot-reload updates modified files and shows error shaders on failure.
-    #[arg(long)]
-    pub dev_mode: bool,
+    #[arg(long, default_value = "off", value_parser = parse_toggle)]
+    pub dev_mode: Toggle,
 
     /// Resolution scale multiplier (1-8, default: 4). Higher values improve visual fidelity of fine lines/shapes but increase GPU load.
     #[arg(long, default_value = "4")]
     pub scale: u32,
 
     /// Enable hard cuts: beat-triggered instant preset switches (mutually exclusive with --glitch-cuts).
-    #[arg(long)]
-    pub hard_cuts: bool,
+    #[arg(long, default_value = "on", value_parser = parse_toggle)]
+    pub hard_cuts: Toggle,
 
     /// Enable glitch cuts: beat-triggered glitch effect display followed by instant preset switch (mutually exclusive with --hard-cuts).
-    #[arg(long)]
-    pub glitch_cuts: bool,
+    #[arg(long, default_value = "off", value_parser = parse_toggle)]
+    pub glitch_cuts: Toggle,
 
     /// Enable microphone input capture instead of loopback.
-    #[arg(long)]
-    pub mic: bool,
+    #[arg(long, default_value = "off", value_parser = parse_toggle)]
+    pub mic: Toggle,
 }

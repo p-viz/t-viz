@@ -184,7 +184,7 @@ impl Default for PresetState {
             preset_shuffle: false,
             preset_shuffle_order: Vec::new(),
             preset_repeat_mode: PresetRepeatMode::Sequential,
-            preset_interval: Duration::from_secs(60),
+            preset_interval: Duration::from_secs(15),
             last_preset_advance: Instant::now(),
             skipped_presets_count: 0,
             skipped_message_frames_remaining: 0,

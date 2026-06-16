@@ -117,11 +117,11 @@ impl VisualizerApp {
 
         // Load from --media flag, start mic input, start loopback by default, or fall back to demo mode
         if let Some(ref path) = cli.media {
-            if cli.mic {
+            if cli.mic.is_on() {
                 tracing::warn!("--mic ignored: --media takes precedence");
             }
             let path = std::fs::canonicalize(path)
-                .map_err(|e| format!("Failed to resolve path '{}': {}", path.display(), e))?;
+                .map_err(|e| format!("Failed to resolve path '{}': {}", path, e))?;
 
             if !path.exists() {
                 return Err(format!("Specified path does not exist: {}", path.display()).into());
@@ -164,7 +164,7 @@ impl VisualizerApp {
                     load_and_play_track(&mut state, &mut audio, &file_path, false)?;
                 }
             }
-        } else if cli.mic {
+        } else if cli.mic.is_on() {
             // Mic input capture
             if let Err(e) = audio.start_mic_input() {
                 tracing::error!("Failed to start mic input: {}", e);
@@ -211,7 +211,15 @@ impl VisualizerApp {
         let transition_speed = match cli.transition_speed.as_str() {
             "slow" => TransitionSpeed::Slow,
             "fast" => TransitionSpeed::Fast,
-            _ => TransitionSpeed::Standard,
+            "random" => TransitionSpeed::Random,
+            custom => {
+                if let Ok(ms) = custom.parse::<f32>() {
+                    TransitionSpeed::Custom(ms.clamp(50.0, 5000.0))
+                } else {
+                    tracing::warn!("Invalid transition-speed '{}', using random", custom);
+                    TransitionSpeed::Random
+                }
+            }
         };
 
         let refresh_rate = cli.refresh_rate.clamp(10, 60);
@@ -223,7 +231,7 @@ impl VisualizerApp {
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             transition_speed,
             grid_refresh_rate: refresh_rate,
-            enable_profiling: cli.dev_mode,
+            enable_profiling: cli.dev_mode.is_on(),
         }));
 
         // Initialize GPU renderer (headless wgpu)
@@ -245,12 +253,12 @@ impl VisualizerApp {
 
         // Create EffectRegistry and register built-in presets
         let mut registry = EffectRegistry::new();
-        if !cli.no_builtins {
+        if cli.builtins.is_on() {
             registry.register_builtin("Equaliser Bars", PresetSource::BuiltInEqualiser);
             registry.register_builtin("Spectrogram", PresetSource::BuiltInSpectrogram);
         }
         // decrunching is NOT registered as a preset — it's infrastructure for beat cuts only
-        registry.set_dev_mode(cli.dev_mode);
+        registry.set_dev_mode(cli.dev_mode.is_on());
         gpu_renderer.set_effect_registry(registry);
 
         // Load external presets
@@ -396,9 +404,9 @@ impl VisualizerApp {
         state.preset.total_presets = gpu_renderer.effect_count();
 
         // Initialize beat cut controller
-        let beat_cut_mode = if cli.glitch_cuts {
+        let beat_cut_mode = if cli.glitch_cuts.is_on() {
             BeatCutMode::GlitchCut
-        } else if cli.hard_cuts {
+        } else if cli.hard_cuts.is_on() {
             BeatCutMode::HardCut
         } else {
             BeatCutMode::Off

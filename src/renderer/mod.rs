@@ -32,6 +32,8 @@ pub enum TransitionSpeed {
     Slow,
     Standard,
     Fast,
+    Random,
+    Custom(f32),
 }
 
 impl TransitionSpeed {
@@ -40,6 +42,10 @@ impl TransitionSpeed {
             TransitionSpeed::Slow => 1000.0,
             TransitionSpeed::Standard => 500.0,
             TransitionSpeed::Fast => 200.0,
+            TransitionSpeed::Random => {
+                rand::random::<f32>() * 750.0 + 250.0
+            }
+            TransitionSpeed::Custom(ms) => *ms,
         }
     }
 }

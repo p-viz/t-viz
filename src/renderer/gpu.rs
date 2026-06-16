@@ -818,10 +818,12 @@ impl GpuRenderer {
             }
         } else {
             let active_idx = registry.active;
+            let active_name = registry.active_name().to_string();
             let res = registry.get_or_compile_effect(active_idx, &self.device, &self.config);
             match res {
                 Ok(active_effect) => {
                     self.last_successful_index = Some(active_idx);
+                    self.cached_effect_name = active_name;
                     active_effect.update(
                         &self.queue,
                         features,
@@ -963,6 +965,7 @@ impl GpuRenderer {
 
                     if let Some(idx) = fallback_active_idx {
                         registry.active = idx;
+                        self.cached_effect_name = registry.active_name().to_string();
                     }
 
                     // 3. If even that fails, log error

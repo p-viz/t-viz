@@ -623,6 +623,7 @@ impl VisualizerApp {
                         old_index,
                         self.state.preset.current_preset,
                         transition_ms / 1000.0,
+                        0,
                     );
                     Self::trigger_prefetch_for_current(
                         &self.gpu_renderer,
@@ -643,6 +644,7 @@ impl VisualizerApp {
                         old_index,
                         self.state.preset.current_preset,
                         transition_ms / 1000.0,
+                        0,
                     );
                     Self::trigger_prefetch_for_current(
                         &self.gpu_renderer,
@@ -672,6 +674,7 @@ impl VisualizerApp {
                 old_index,
                 self.state.preset.current_preset,
                 transition_ms / 1000.0,
+                0,
             );
             tracing::info!(
                 "Auto-advanced to preset {} ({})",

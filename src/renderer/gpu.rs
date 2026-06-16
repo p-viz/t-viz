@@ -26,6 +26,8 @@ pub struct CrossfadeState {
     pub crossfade_uniform_buffer: wgpu::Buffer,
     pub old_is_multi_pass: bool,
     pub new_is_multi_pass: bool,
+    pub transition_mode: u32,
+    pub resolution: (u32, u32),
 }
 
 impl CrossfadeState {
@@ -39,6 +41,7 @@ impl CrossfadeState {
         old_effect_index: usize,
         new_effect_index: usize,
         duration: f32,
+        transition_mode: u32,
     ) -> Self {
         let old_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Crossfade Old Texture"),
@@ -121,6 +124,8 @@ impl CrossfadeState {
             crossfade_uniform_buffer,
             old_is_multi_pass: false,
             new_is_multi_pass: false,
+            transition_mode,
+            resolution: (config.width, config.height),
         }
     }
 
@@ -598,11 +603,15 @@ impl GpuRenderer {
                     }
                     if old_compiled {
                         // Write crossfade uniforms and render pass
-                        let progress = crossfade.transition_progress();
+                        let crossfade_uniforms = crate::renderer::CrossfadeUniforms::new(
+                            crossfade.transition_progress(),
+                            crossfade.transition_mode,
+                            crossfade.resolution,
+                        );
                         self.queue.write_buffer(
                             &crossfade.crossfade_uniform_buffer,
                             0,
-                            bytemuck::cast_slice(&[progress]),
+                            bytemuck::cast_slice(&[crossfade_uniforms]),
                         );
 
                         {
@@ -982,6 +991,7 @@ impl GpuRenderer {
         old_effect_index: usize,
         new_effect_index: usize,
         transition_duration: f32,
+        transition_mode: u32,
     ) {
         if transition_duration <= 0.0 {
             self.crossfade = None;
@@ -995,6 +1005,7 @@ impl GpuRenderer {
                 old_effect_index,
                 new_effect_index,
                 transition_duration,
+                transition_mode,
             );
             self.crossfade = Some(crossfade);
             if let Ok(mut registry_opt) = self.effects.lock()

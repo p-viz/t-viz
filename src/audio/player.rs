@@ -142,16 +142,75 @@ impl AudioPlayer {
     /// Start loopback capture from the default output device.
     ///
     /// On Windows this uses WASAPI loopback (cpal input stream on the output device)
-    /// to capture what the user is hearing. No decode thread or ring buffer needed —
-    /// the input stream callback writes directly to the FFT snapshot buffer.
+    /// to capture what the user is hearing. On Linux (PulseAudio/PipeWire), if the
+    /// direct approach fails, we find the monitor source for the default output device
+    /// and capture from that instead.
     pub fn start_loopback(&mut self) -> Result<(), PlayerError> {
         let host = cpal::default_host();
-        let device = host.default_output_device().ok_or(PlayerError::NoDevice)?;
+        let output_device = host
+            .default_output_device()
+            .ok_or(PlayerError::NoDevice)?;
 
-        tracing::info!("Starting loopback capture from default output device");
+        let output_name = output_device
+            .name()
+            .unwrap_or_else(|_| "<unknown>".to_string());
 
+        tracing::info!(
+            "Starting loopback capture from default output device: {}",
+            output_name
+        );
+
+        // Try direct input stream on output device (works on Windows WASAPI loopback).
+        let result = self.try_loopback_on_device(&output_device);
+        match result {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                tracing::info!(
+                    "Direct loopback on output device failed ({}), trying monitor source",
+                    e
+                );
+            }
+        }
+
+        // Linux/PipeWire fallback: find the monitor source for this output device.
+        let monitor_name = format!("Monitor of {}", output_name);
+        tracing::info!("Looking for monitor input device: {}", monitor_name);
+
+        let input_devices = host
+            .input_devices()
+            .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+        let monitor_device = input_devices.into_iter().find(|d| {
+            d.name()
+                .map(|n| n == monitor_name)
+                .unwrap_or(false)
+        });
+
+        match monitor_device {
+            Some(device) => {
+                tracing::info!("Found monitor device, building input stream");
+                self.try_loopback_on_device(&device)
+            }
+            None => {
+                tracing::warn!(
+                    "No monitor device found for '{}' — loopback unavailable",
+                    output_name
+                );
+                Err(PlayerError::NoDevice)
+            }
+        }
+    }
+
+    /// Build an input stream on the given device for loopback capture.
+    ///
+    /// Used for both the direct output-device path (Windows WASAPI) and
+    /// the monitor-source path (Linux PulseAudio/PipeWire).
+    fn try_loopback_on_device(
+        &mut self,
+        device: &cpal::Device,
+    ) -> Result<(), PlayerError> {
         let config = device
-            .default_output_config()
+            .default_input_config()
             .map(|c| {
                 let cfg: cpal::StreamConfig = c.into();
                 cfg

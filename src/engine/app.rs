@@ -95,6 +95,10 @@ impl Drop for VisualizerApp {
 }
 
 impl VisualizerApp {
+    fn random_transition_mode() -> u32 {
+        rand::random::<u32>() % 8
+    }
+
     pub fn new(cli: Cli) -> Result<Self, Box<dyn std::error::Error>> {
         // Setup terminal with RAII guard — cleanup always runs on Drop
         let keyboard = KeyboardInput::new();
@@ -623,7 +627,7 @@ impl VisualizerApp {
                         old_index,
                         self.state.preset.current_preset,
                         transition_ms / 1000.0,
-                        0,
+                        Self::random_transition_mode(),
                     );
                     Self::trigger_prefetch_for_current(
                         &self.gpu_renderer,
@@ -644,7 +648,7 @@ impl VisualizerApp {
                         old_index,
                         self.state.preset.current_preset,
                         transition_ms / 1000.0,
-                        0,
+                        Self::random_transition_mode(),
                     );
                     Self::trigger_prefetch_for_current(
                         &self.gpu_renderer,
@@ -674,7 +678,7 @@ impl VisualizerApp {
                 old_index,
                 self.state.preset.current_preset,
                 transition_ms / 1000.0,
-                0,
+                Self::random_transition_mode(),
             );
             tracing::info!(
                 "Auto-advanced to preset {} ({})",

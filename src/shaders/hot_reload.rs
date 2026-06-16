@@ -281,25 +281,22 @@ impl HotReloadHandler {
     /// Signal that the effect registry has changed (add/remove) so the
     /// main loop can clear transition state and re-index presets.
     fn signal_effects_changed(&self) {
-        if let Ok(mut s) = self.state.lock() {
-            s.effects_dirty = true;
-        }
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.effects_dirty = true;
     }
 
     /// Set the hot-reload error state for info bar display.
     fn set_error_state(&self, shader_name: &str, error_message: &str) {
-        if let Ok(mut s) = self.state.lock() {
-            s.last_hot_reload_error = Some(error_message.to_string());
-            s.hot_reload_error_frames_remaining = 120;
-        }
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.last_hot_reload_error = Some(error_message.to_string());
+        s.hot_reload_error_frames_remaining = 120;
         (self.write_error)(shader_name, error_message);
     }
 
     /// Clear the hot-reload error state.
     fn clear_error_state(&self) {
-        if let Ok(mut s) = self.state.lock() {
-            s.last_hot_reload_error = None;
-        }
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.last_hot_reload_error = None;
     }
 
     /// Remove an effect from the registry when a shader file is deleted.

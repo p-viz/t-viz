@@ -36,6 +36,8 @@ pub(crate) struct AudioAnalysisState {
     pub(crate) fft_decay: f32,
     pub(crate) read_buf: Vec<f32>,
     pub(crate) last_beat: bool,
+    pub(crate) left_history: Vec<f32>,
+    pub(crate) right_history: Vec<f32>,
 }
 
 impl AudioAnalysisState {
@@ -81,6 +83,8 @@ impl AudioAnalysisState {
             fft_decay: 0.15,
             read_buf: vec![0.0f32; FFT_SIZE * 2],
             last_beat: false,
+            left_history: vec![0.0f32; FFT_SIZE],
+            right_history: vec![0.0f32; FFT_SIZE],
         }
     }
 }

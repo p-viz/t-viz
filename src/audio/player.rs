@@ -152,9 +152,7 @@ impl AudioPlayer {
     /// loopback is used by building a cpal input stream directly on the output device.
     pub fn start_loopback(&mut self) -> Result<(), PlayerError> {
         let host = cpal::default_host();
-        let output_device = host
-            .default_output_device()
-            .ok_or(PlayerError::NoDevice)?;
+        let output_device = host.default_output_device().ok_or(PlayerError::NoDevice)?;
 
         let output_name = output_device
             .name()
@@ -178,10 +176,7 @@ impl AudioPlayer {
                 })
                 .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
 
-            return self.start_linux_loopback(
-                config.sample_rate.0,
-                config.channels,
-            );
+            self.start_linux_loopback(config.sample_rate.0, config.channels)
         }
 
         // Windows/macOS: build input stream directly on output device.
@@ -194,12 +189,8 @@ impl AudioPlayer {
     /// Runs `pactl list sources short` to find the monitor source for the default
     /// sink, then spawns `parec` to capture raw float32 audio from it.
     #[cfg(target_os = "linux")]
-    fn start_linux_loopback(
-        &mut self,
-        sample_rate: u32,
-        channels: u16,
-    ) -> Result<(), PlayerError> {
-        use std::io::BufReader;
+    fn start_linux_loopback(&mut self, sample_rate: u32, channels: u16) -> Result<(), PlayerError> {
+        use std::io::Read;
 
         // Get the default PulseAudio sink name.
         let sink_output = std::process::Command::new("pactl")
@@ -257,6 +248,8 @@ impl AudioPlayer {
         tracing::info!("Using PulseAudio monitor source: {}", monitor_source);
 
         // Spawn parec to capture raw float32 audio from the monitor source.
+        // We specify --latency-msec=20 to prevent high default buffer latency which
+        // would cause audio data to be passed in large bursts/pulses.
         let mut child = std::process::Command::new("parec")
             .args([
                 "--device",
@@ -268,6 +261,7 @@ impl AudioPlayer {
                 "--channels",
                 &channels.to_string(),
                 "--raw",
+                "--latency-msec=20",
             ])
             .stdout(std::process::Stdio::piped())
             .spawn()
@@ -283,16 +277,33 @@ impl AudioPlayer {
         // Spawn a reader thread that converts parec's raw float32 output
         // and pushes samples into the FFT ring buffer.
         let handle = thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
+            let mut reader = stdout;
             let mut buf = [0u8; 8192];
+            let mut leftover = Vec::new();
             loop {
-                match std::io::Read::read(&mut reader, &mut buf) {
+                match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        let samples: Vec<f32> = buf[..n]
+                        let mut data = &buf[..n];
+                        let temp;
+                        if !leftover.is_empty() {
+                            leftover.extend_from_slice(data);
+                            temp = std::mem::take(&mut leftover);
+                            data = &temp;
+                        }
+
+                        let num_bytes = data.len();
+                        let exact_len = num_bytes - (num_bytes % 4);
+
+                        let samples: Vec<f32> = data[..exact_len]
                             .chunks_exact(4)
                             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                             .collect();
+
+                        if exact_len < num_bytes {
+                            leftover.extend_from_slice(&data[exact_len..]);
+                        }
+
                         if let Ok(mut prod) = fft_prod.lock() {
                             let _ = prod.push_slice(&samples);
                         }
@@ -314,10 +325,7 @@ impl AudioPlayer {
     /// Build an input stream on the given device for loopback capture.
     ///
     /// Used for the direct output-device path (Windows WASAPI loopback).
-    fn try_loopback_on_device(
-        &mut self,
-        device: &cpal::Device,
-    ) -> Result<(), PlayerError> {
+    fn try_loopback_on_device(&mut self, device: &cpal::Device) -> Result<(), PlayerError> {
         let config = device
             .default_input_config()
             .map(|c| {

@@ -51,7 +51,8 @@ pub fn process_frame(ctx: FrameContext) -> bool {
 
     if app.state.is_visualizing() {
         let is_paused = app.state.core.app_state == crate::engine::state::AppState::Paused;
-        let is_glitch_cut_enabled = app.state.beat_cuts.mode == crate::engine::beat_cuts::BeatCutMode::GlitchCut;
+        let is_glitch_cut_enabled =
+            app.state.beat_cuts.mode == crate::engine::beat_cuts::BeatCutMode::GlitchCut;
         let show_glitch_paused = is_paused && is_glitch_cut_enabled;
 
         let mut features = app.process_audio_frame(dt);
@@ -63,7 +64,8 @@ pub fn process_frame(ctx: FrameContext) -> bool {
             let mut rendered_new_frame = false;
             if let Some(ref features) = features {
                 // Set glitch render flag before render_frame so it's included in the same encoder
-                app.gpu_renderer.pending_glitch_render = app.state.beat_cuts.glitch_timer.is_some() || show_glitch_paused;
+                app.gpu_renderer.pending_glitch_render =
+                    app.state.beat_cuts.glitch_timer.is_some() || show_glitch_paused;
                 rendered_new_frame = app.render_frame(features, dt);
             }
             app.downsample_and_output(rendered_new_frame, hot_reload_error);
@@ -226,79 +228,80 @@ impl VisualizerApp {
         // Drain the FFT ring buffer if the decode thread requested a clear (EOF/error)
         if self.audio.take_fft_clear_flag() {
             self.audio.fft_consumer_drain();
+            self.audio_analysis.left_history.fill(0.0);
+            self.audio_analysis.right_history.fill(0.0);
         }
 
         let available = self.audio.fft_consumer_len();
-        if available == 0 {
+        if available == 0 && !self.audio.is_playing() {
             return None;
         }
 
         let (left_samples, right_samples, waveform, left_waveform, right_waveform, rms_l, rms_r) = {
-            let read_len = available.min(FFT_SIZE * 2);
-            self.audio_analysis.read_buf[..read_len].fill(0.0);
-            let n = self
-                .audio
-                .fft_consumer_pop(&mut self.audio_analysis.read_buf[..read_len]);
-            let read_buf = &self.audio_analysis.read_buf[..read_len];
             let channels = self.audio.channels() as usize;
+
+            if available > 0 {
+                let read_len = available.min(FFT_SIZE * 2);
+                self.audio_analysis.read_buf[..read_len].fill(0.0);
+                let n = self
+                    .audio
+                    .fft_consumer_pop(&mut self.audio_analysis.read_buf[..read_len]);
+                let read_buf = &self.audio_analysis.read_buf[..n];
+
+                if channels == 2 {
+                    let pairs = n / 2;
+                    if pairs > 0 {
+                        let to_slide = pairs.min(FFT_SIZE);
+                        self.audio_analysis.left_history.rotate_left(to_slide);
+                        self.audio_analysis.right_history.rotate_left(to_slide);
+
+                        let start_idx = pairs - to_slide;
+                        for i in 0..to_slide {
+                            self.audio_analysis.left_history[FFT_SIZE - to_slide + i] =
+                                read_buf[(start_idx + i) * 2];
+                            self.audio_analysis.right_history[FFT_SIZE - to_slide + i] =
+                                read_buf[(start_idx + i) * 2 + 1];
+                        }
+                    }
+                } else {
+                    let to_slide = n.min(FFT_SIZE);
+                    if to_slide > 0 {
+                        self.audio_analysis.left_history.rotate_left(to_slide);
+                        self.audio_analysis.right_history.rotate_left(to_slide);
+
+                        let start_idx = n - to_slide;
+                        self.audio_analysis.left_history[FFT_SIZE - to_slide..]
+                            .copy_from_slice(&read_buf[start_idx..]);
+                        self.audio_analysis.right_history[FFT_SIZE - to_slide..]
+                            .copy_from_slice(&read_buf[start_idx..]);
+                    }
+                }
+            }
 
             let mut left_samples = [0.0f32; FFT_SIZE];
             let mut right_samples = [0.0f32; FFT_SIZE];
+            left_samples.copy_from_slice(&self.audio_analysis.left_history);
+            right_samples.copy_from_slice(&self.audio_analysis.right_history);
 
-            if channels == 2 {
-                let to_copy = n.min(FFT_SIZE * 2);
-                let start_idx = n.saturating_sub(to_copy);
-                let pairs = (to_copy / 2).min(FFT_SIZE);
-                for i in 0..pairs {
-                    left_samples[i] = read_buf[start_idx + i * 2];
-                    right_samples[i] = read_buf[start_idx + i * 2 + 1];
-                }
-            } else {
-                let to_copy = n.min(FFT_SIZE);
-                let start_idx = n.saturating_sub(to_copy);
-                left_samples[..to_copy]
-                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-                right_samples[..to_copy]
-                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-            }
-
-            let mut waveform = [0.0f32; 512];
             let mut left_waveform = [0.0f32; 512];
             let mut right_waveform = [0.0f32; 512];
+            let mut waveform = [0.0f32; 512];
 
-            if channels == 2 {
-                let to_copy = n.min(1024);
-                let start_idx = n.saturating_sub(to_copy);
-                let pairs = (to_copy / 2).min(512);
-                for i in 0..pairs {
-                    left_waveform[i] = read_buf[start_idx + i * 2];
-                    right_waveform[i] = read_buf[start_idx + i * 2 + 1];
-                    waveform[i] = (left_waveform[i] + right_waveform[i]) * 0.5;
-                }
-            } else {
-                let to_copy = n.min(512);
-                let start_idx = n.saturating_sub(to_copy);
-                left_waveform[..to_copy]
-                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-                right_waveform[..to_copy]
-                    .copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
-                waveform[..to_copy].copy_from_slice(&read_buf[start_idx..(to_copy + start_idx)]);
+            left_waveform.copy_from_slice(&self.audio_analysis.left_history[FFT_SIZE - 512..]);
+            right_waveform.copy_from_slice(&self.audio_analysis.right_history[FFT_SIZE - 512..]);
+            for i in 0..512 {
+                waveform[i] = (left_waveform[i] + right_waveform[i]) * 0.5;
             }
 
-            let (rms_l, rms_r) = if n >= 2 {
-                let count = n / 2;
-                let mut sum_l = 0.0f32;
-                let mut sum_r = 0.0f32;
-                for i in 0..count {
-                    sum_l += read_buf[i * 2] * read_buf[i * 2];
-                    sum_r += read_buf[i * 2 + 1] * read_buf[i * 2 + 1];
-                }
-                ((sum_l / count as f32).sqrt(), (sum_r / count as f32).sqrt())
-            } else {
-                let sum: f32 = read_buf.iter().map(|s| s * s).sum();
-                let rms = if n > 0 { (sum / n as f32).sqrt() } else { 0.0 };
-                (rms, rms)
-            };
+            let mut sum_l = 0.0f32;
+            let mut sum_r = 0.0f32;
+            for i in (FFT_SIZE - 512)..FFT_SIZE {
+                sum_l += self.audio_analysis.left_history[i] * self.audio_analysis.left_history[i];
+                sum_r +=
+                    self.audio_analysis.right_history[i] * self.audio_analysis.right_history[i];
+            }
+            let rms_l = (sum_l / 512.0).sqrt();
+            let rms_r = (sum_r / 512.0).sqrt();
 
             (
                 left_samples,
@@ -648,7 +651,9 @@ impl VisualizerApp {
                     ""
                 };
                 let active_preset_name = if self.state.beat_cuts.glitch_timer.is_some()
-                    || (self.state.core.app_state == crate::engine::state::AppState::Paused && self.state.beat_cuts.mode == crate::engine::beat_cuts::BeatCutMode::GlitchCut)
+                    || (self.state.core.app_state == crate::engine::state::AppState::Paused
+                        && self.state.beat_cuts.mode
+                            == crate::engine::beat_cuts::BeatCutMode::GlitchCut)
                 {
                     "decrunching"
                 } else {

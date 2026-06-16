@@ -521,7 +521,7 @@ impl VisualizerApp {
         if let Some(key_event) = key_event {
             match key_event {
                 KeyEvent::PlayPause => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else if self.state.core.app_state == AppState::Playing {
                         self.audio.pause();
@@ -540,12 +540,16 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::Stop => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         self.audio.stop();
-                        self.state.core.is_loopback = false;
+                        if self.state.core.is_loopback {
+                            self.state.core.is_loopback = false;
+                        } else {
+                            self.state.core.is_mic = false;
+                        }
                         self.state.core.is_demo = true;
                         self.state.ui.demo_message_frames_remaining = 60;
-                        tracing::info!("Loopback stopped — switching to demo mode");
+                        tracing::info!("Live input stopped — switching to demo mode");
                     } else {
                         self.audio.stop();
                         self.state.transition(AppState::Loading);
@@ -556,7 +560,7 @@ impl VisualizerApp {
                     return false;
                 }
                 KeyEvent::SeekForward => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else {
                         let seek_delta = Duration::from_secs(5);
@@ -577,7 +581,7 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::SeekBackward => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else {
                         let seek_delta = Duration::from_secs(5);
@@ -598,7 +602,7 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::NextTrack => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else if self.state.has_playlist()
                         && let Some(next_path) = self.state.next_track()
@@ -614,7 +618,7 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::PreviousTrack => {
-                    if self.state.core.is_loopback {
+                    if self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else if self.state.has_playlist()
                         && let Some(track_path) = self.state.previous_track()

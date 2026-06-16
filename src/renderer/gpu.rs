@@ -1161,6 +1161,30 @@ impl GpuRenderer {
     }
 
     pub fn readback_pixels(&mut self, dest: &mut [u8]) -> Result<(), GpuError> {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+
+        if self.readback_ready_idx.is_none() {
+            for i in 0..3 {
+                if self.mapped_flags[i].load(Ordering::SeqCst) == BUFFER_STATE_MAPPED {
+                    self.readback_ready_idx = Some(i);
+                    break;
+                }
+            }
+        }
+
+        if self.readback_ready_idx.is_none() {
+            let oldest_idx = self.current_write_buffer_idx;
+            if self.mapped_flags[oldest_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPING {
+                while self.mapped_flags[oldest_idx].load(Ordering::SeqCst) != BUFFER_STATE_MAPPED {
+                    let _ = self.device.poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: None,
+                    });
+                }
+                self.readback_ready_idx = Some(oldest_idx);
+            }
+        }
+
         if let Some(ready_idx) = self.readback_ready_idx
             && self.mapped_flags[ready_idx].load(Ordering::SeqCst) == BUFFER_STATE_MAPPED
         {

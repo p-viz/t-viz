@@ -164,6 +164,7 @@ pub struct GpuRenderer {
     pub audio_texture: Option<crate::renderer::AudioTexture>,
     pub audio_texture_isf_fft: Option<crate::renderer::AudioTexture>,
     pub audio_texture_isf_wave: Option<crate::renderer::AudioTexture>,
+    pub glitch_cut_effect: Option<Box<dyn crate::vis::VisualEffect>>,
     pub crossfade_pipeline: wgpu::RenderPipeline,
     pub crossfade_bind_group_layout: wgpu::BindGroupLayout,
     pub cached_effect_name: String,
@@ -312,6 +313,7 @@ impl GpuRenderer {
             audio_texture: Some(audio_texture),
             audio_texture_isf_fft: Some(audio_texture_isf_fft),
             audio_texture_isf_wave: Some(audio_texture_isf_wave),
+            glitch_cut_effect: None,
             crossfade_pipeline,
             crossfade_bind_group_layout,
             cached_effect_name: String::new(),
@@ -330,6 +332,56 @@ impl GpuRenderer {
 
     pub fn set_transient_state(&mut self, state: Arc<Mutex<TransientState>>) {
         self.transient_state = Some(state);
+    }
+
+    pub fn set_glitch_cut_effect(&mut self, effect: Box<dyn crate::vis::VisualEffect>) {
+        self.glitch_cut_effect = Some(effect);
+    }
+
+    pub fn render_glitch_cut(
+        &mut self,
+        features: &AudioFeatures,
+        time_secs: f32,
+        dt_secs: f32,
+    ) -> Result<(), GpuError> {
+        let effect = self
+            .glitch_cut_effect
+            .as_mut()
+            .ok_or_else(|| GpuError::Other("Glitch cut effect not initialized".to_string()))?;
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Glitch Cut Encoder"),
+            });
+
+        effect.update(
+            &self.queue,
+            features,
+            time_secs,
+            dt_secs,
+            (self.config.width, self.config.height),
+        );
+
+        if let Some(graph) = effect.render_graph() {
+            let external_textures: [(String, &wgpu::TextureView); 0] = [];
+            graph.execute(
+                &mut encoder,
+                &self.render_target.view,
+                &external_textures,
+                features,
+            );
+        } else {
+            effect.render(
+                &mut encoder,
+                &self.render_target.view,
+                None,
+                None,
+            );
+        }
+
+        self.queue.submit([encoder.finish()]);
+        Ok(())
     }
 
     pub fn get_effects_clone(&self) -> Arc<Mutex<Option<EffectRegistry>>> {

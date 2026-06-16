@@ -513,6 +513,7 @@ impl AudioPlayer {
     /// Build an input stream on the given device for mic capture.
     ///
     /// Used for Windows/macOS direct input-device path.
+    #[allow(dead_code)]
     fn try_mic_input_on_device(&mut self, device: &cpal::Device) -> Result<(), PlayerError> {
         let config = device
             .default_input_config()

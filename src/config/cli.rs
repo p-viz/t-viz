@@ -49,4 +49,12 @@ pub struct Cli {
     /// Resolution scale multiplier (1-8, default: 4). Higher values improve visual fidelity of fine lines/shapes but increase GPU load.
     #[arg(long, default_value = "4")]
     pub scale: u32,
+
+    /// Enable hard cuts: beat-triggered instant preset switches (mutually exclusive with --glitch-cuts).
+    #[arg(long)]
+    pub hard_cuts: bool,
+
+    /// Enable glitch cuts: beat-triggered glitch effect display followed by instant preset switch (mutually exclusive with --hard-cuts).
+    #[arg(long)]
+    pub glitch_cuts: bool,
 }

@@ -115,7 +115,7 @@ impl VisualizerApp {
         let preset_interval = Duration::from_secs(cli.preset_interval);
         state.preset.preset_interval = preset_interval;
 
-        // Load from --media flag, start loopback by default, or fall back to demo mode
+        // Load from --media flag, start mic input, start loopback by default, or fall back to demo mode
         if let Some(ref path) = cli.media {
             let path = std::fs::canonicalize(path)
                 .map_err(|e| format!("Failed to resolve path '{}': {}", path.display(), e))?;
@@ -160,6 +160,20 @@ impl VisualizerApp {
                     state.set_playlist(vec![file_path.clone()]);
                     load_and_play_track(&mut state, &mut audio, &file_path, false)?;
                 }
+            }
+        } else if cli.mic {
+            // Mic input capture
+            if let Err(e) = audio.start_mic_input() {
+                tracing::error!("Failed to start mic input: {}", e);
+                state.transition(AppState::Playing);
+                state.core.is_mic = false;
+                state.core.is_demo = true;
+                state.ui.demo_message_frames_remaining = 180;
+                tracing::info!("No mic device available — running in demo mode");
+            } else {
+                state.transition(AppState::Playing);
+                state.core.is_mic = true;
+                tracing::info!("Mic input started");
             }
         } else {
             // Default: loopback capture

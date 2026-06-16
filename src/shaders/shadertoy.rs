@@ -725,6 +725,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                         texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
                         transition_speed: crate::renderer::TransitionSpeed::Standard,
                         grid_refresh_rate: 60,
+                        enable_profiling: false,
                     };
                     match super::super::loader::load_shader_as_effect(
                         &mut shader_source,

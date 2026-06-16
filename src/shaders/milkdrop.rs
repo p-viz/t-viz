@@ -1734,6 +1734,7 @@ void main() {
                     texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
                     transition_speed: crate::renderer::TransitionSpeed::Standard,
                     grid_refresh_rate: 60,
+                    enable_profiling: false,
                 };
                 let mut effect = match crate::shaders::loader::load_shader_as_effect(
                     &mut shader_source,

@@ -162,6 +162,12 @@ pub struct GpuRenderer {
     pub crossfade_pipeline: wgpu::RenderPipeline,
     pub crossfade_bind_group_layout: wgpu::BindGroupLayout,
     pub cached_effect_name: String,
+    pub query_set: Option<wgpu::QuerySet>,
+    pub resolve_buffer: Option<wgpu::Buffer>,
+    pub resolve_buffer_mapped: Option<wgpu::Buffer>,
+    pub timestamp_period: f32,
+    pub frame_query_index: u32,
+    pub profiling_enabled: bool,
 }
 
 impl GpuRenderer {
@@ -191,10 +197,23 @@ impl GpuRenderer {
             info.backend
         );
 
+        let profiling_enabled = config.enable_profiling;
+        let required_features = if profiling_enabled
+            && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY)
+            && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+        {
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+        } else {
+            if profiling_enabled {
+                tracing::warn!("GPU profiling requested but adapter does not support TIMESTAMP_QUERY or TIMESTAMP_QUERY_INSIDE_ENCODERS — disabling profiling");
+            }
+            wgpu::Features::empty()
+        };
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Visualizer Device"),
-                required_features: wgpu::Features::empty(),
+                required_features,
                 required_limits: wgpu::Limits::default(),
                 memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: wgpu::ExperimentalFeatures::default(),
@@ -203,6 +222,25 @@ impl GpuRenderer {
             .await?;
         let device = Arc::new(device);
         let queue = Arc::new(queue);
+
+        let (query_set, resolve_buffer, timestamp_period) = if profiling_enabled {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("Timestamp Query Set"),
+                count: 10,
+                ty: wgpu::QueryType::Timestamp,
+            });
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Timestamp Resolve Buffer"),
+                size: 10 * 8,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let period = queue.get_timestamp_period();
+
+            (Some(qs), Some(rb), period)
+        } else {
+            (None, None, 0.0)
+        };
 
         let render_target = texture::create_render_texture(&device, config);
         let feedback_target = texture::create_render_texture(&device, config);
@@ -240,6 +278,7 @@ impl GpuRenderer {
                 texture_format: config.texture_format,
                 transition_speed: config.transition_speed.clone(),
                 grid_refresh_rate: config.grid_refresh_rate,
+                enable_profiling: config.enable_profiling,
             },
             render_target,
             feedback_target,
@@ -262,6 +301,12 @@ impl GpuRenderer {
             crossfade_pipeline,
             crossfade_bind_group_layout,
             cached_effect_name: String::new(),
+            query_set,
+            resolve_buffer,
+            resolve_buffer_mapped: None,
+            timestamp_period,
+            frame_query_index: 0,
+            profiling_enabled,
         })
     }
 
@@ -387,6 +432,11 @@ impl GpuRenderer {
                 label: Some("Render Frame Encoder"),
             });
 
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
+        }
+
         let mut registry_guard = self
             .effects
             .lock()
@@ -411,6 +461,11 @@ impl GpuRenderer {
         if !use_multi_pass {
             // Swap render targets to alternate read/write targets (feedback ping-pong)
             std::mem::swap(&mut self.render_target, &mut self.feedback_target);
+        }
+
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
         }
 
         let mut clear_crossfade = false;
@@ -862,6 +917,11 @@ impl GpuRenderer {
 
         drop(registry_guard);
 
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
+        }
+
         if let (Some(at), Some(at_fft), Some(at_wave)) = (
             &self.audio_texture,
             &self.audio_texture_isf_fft,
@@ -887,7 +947,22 @@ impl GpuRenderer {
             std::mem::swap(&mut self.feedback_target, &mut self.intermediate_target);
         }
 
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
+        }
+
         self.begin_readback(&mut encoder);
+
+        if let Some(query_set) = &self.query_set {
+            encoder.write_timestamp(query_set, self.frame_query_index);
+            self.frame_query_index += 1;
+        }
+
+        if let (Some(query_set), Some(resolve_buffer)) = (&self.query_set, &self.resolve_buffer) {
+            encoder.resolve_query_set(query_set, 0..self.frame_query_index, resolve_buffer, 0);
+        }
+
         self.queue.submit(std::iter::once(encoder.finish()));
         self.submit_and_map_readback();
         Ok(())
@@ -1028,6 +1103,52 @@ impl GpuRenderer {
 
         Err(GpuError::NotReady)
     }
+
+    pub fn resolve_timestamps(&mut self) -> Option<Vec<f32>> {
+        if !self.profiling_enabled {
+            return None;
+        }
+
+        // Reset query index first so a panic below doesn't leave it stale
+        self.frame_query_index = 0;
+
+        let resolve_buffer = self.resolve_buffer.as_ref()?;
+        let mapped_buffer = self.resolve_buffer_mapped.get_or_insert_with(|| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Timestamp Mapped Buffer"),
+                size: 10 * 8,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
+
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Timestamp Resolve Encoder"),
+        });
+        encoder.copy_buffer_to_buffer(resolve_buffer, 0, mapped_buffer, 0, 10 * 8);
+        self.queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = mapped_buffer.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+
+        let data = slice.get_mapped_range();
+        let timestamps: Vec<u64> = bytemuck::cast_slice(&data).to_vec();
+        drop(data);
+        mapped_buffer.unmap();
+
+        let mut results = Vec::new();
+        for i in 1..timestamps.len() {
+            let delta = (timestamps[i] - timestamps[i - 1]) as f32 * self.timestamp_period / 1_000_000.0;
+            results.push(delta);
+        }
+
+        Some(results)
+    }
 }
 
 #[cfg(test)]
@@ -1045,6 +1166,7 @@ mod tests {
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             transition_speed: crate::renderer::TransitionSpeed::Standard,
             grid_refresh_rate: 60,
+            enable_profiling: false,
         };
 
         let has_gpu = pollster::block_on(async {
@@ -1090,6 +1212,7 @@ mod tests {
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             transition_speed: crate::renderer::TransitionSpeed::Standard,
             grid_refresh_rate: 60,
+            enable_profiling: false,
         };
 
         let has_gpu = pollster::block_on(async {

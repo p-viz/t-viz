@@ -23,6 +23,7 @@ pub struct RenderConfig {
     pub texture_format: wgpu::TextureFormat,
     pub transition_speed: TransitionSpeed,
     pub grid_refresh_rate: u32,
+    pub enable_profiling: bool,
 }
 
 #[derive(Clone)]

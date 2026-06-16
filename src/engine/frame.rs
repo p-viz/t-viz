@@ -56,6 +56,20 @@ pub fn process_frame(ctx: FrameContext) -> bool {
                 rendered_new_frame = app.render_frame(features, dt);
             }
             app.downsample_and_output(rendered_new_frame, hot_reload_error);
+
+            if app.gpu_renderer.profiling_enabled {
+                if let Some(timings) = app.gpu_renderer.resolve_timestamps() {
+                    if timings.len() >= 4 {
+                        tracing::info!(
+                            "GPU Timing: total={:.2}ms render={:.2}ms copy={:.2}ms overhead={:.2}ms",
+                            timings.iter().sum::<f32>(),
+                            timings.get(1).copied().unwrap_or(0.0),
+                            timings.get(3).copied().unwrap_or(0.0),
+                            timings.get(4).copied().unwrap_or(0.0),
+                        );
+                    }
+                }
+            }
         }));
         if let Err(panic_err) = frame_result {
             tracing::error!("Frame processing panicked: {:?}", panic_err);

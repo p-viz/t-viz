@@ -714,6 +714,7 @@ void main() {}"#;
                         texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
                         transition_speed: crate::renderer::TransitionSpeed::Standard,
                         grid_refresh_rate: 60,
+                        enable_profiling: false,
                     };
                     let mut shader_source = match crate::shaders::loader::read_shader_source(&path)
                     {

@@ -179,6 +179,6 @@ Pass to `RenderConfig` in `app.rs`.
 - [ ] Works with both single-pass and multi-pass effects
 
 ## Risk Mitigation
-- Timestamp queries require `wgpu::Features::TIMESTAMP_QUERY` — check adapter support
+- Timestamp queries require `wgpu::Features::TIMESTAMP_QUERY` + `wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS` (wgpu 29) — check both
 - If unsupported, silently disable profiling with warning
 - Only allocate query resources when explicitly enabled

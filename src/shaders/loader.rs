@@ -637,6 +637,7 @@ mod tests {
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             transition_speed: crate::renderer::TransitionSpeed::Standard,
             grid_refresh_rate: 60,
+            enable_profiling: false,
         };
 
         let mut source = ShaderSource {

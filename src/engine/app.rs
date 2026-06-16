@@ -199,6 +199,7 @@ impl VisualizerApp {
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             transition_speed,
             grid_refresh_rate: refresh_rate,
+            enable_profiling: cli.profile_gpu,
         }));
 
         // Initialize GPU renderer (headless wgpu)

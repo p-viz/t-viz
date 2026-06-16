@@ -17,14 +17,13 @@ rubato = "2"
 audioadapter-buffers = "3"
 
 # GPU rendering
-wgpu = { version = "29", default-features = false, features = ["vulkan", "dx12", "metal", "wgsl", "naga-ir"] }
+wgpu = { version = "29", default-features = false, features = ["vulkan", "dx12", "metal", "wgsl"] }
 naga = { version = "29", features = ["glsl-in", "wgsl-out"] }
 notify = "8"
 bytemuck = { version = "1.19", features = ["derive"] }
 pollster = "0.4"
 rand = "0.8"
 regex = "1"
-half = "2"
 serde_json = "1"
 serde = { version = "1.0.228", features = ["derive"] }
 evalexpr = "8.0"

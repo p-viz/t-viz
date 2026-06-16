@@ -13,7 +13,6 @@
 ```
 t-viz/
 ├── Cargo.toml              # Rust project manifest
-├── build.rs                # Preset directory copy during build
 ├── src/
 │   ├── main.rs             # Binary entry point, main loop
 │   ├── lib.rs              # Library exports for testing

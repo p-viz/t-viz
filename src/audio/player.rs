@@ -62,6 +62,8 @@ pub struct AudioPlayer {
     decode_handle: Option<thread::JoinHandle<()>>,
     track_meta: Option<TrackMeta>,
     pub track_ended: Arc<AtomicBool>,
+    parec_child: Option<std::process::Child>,
+    loopback_handle: Option<thread::JoinHandle<()>>,
 }
 
 impl AudioPlayer {
@@ -91,6 +93,8 @@ impl AudioPlayer {
             decode_handle: None,
             track_meta: None,
             track_ended: Arc::new(AtomicBool::new(false)),
+            parec_child: None,
+            loopback_handle: None,
         }
     }
 
@@ -136,15 +140,16 @@ impl AudioPlayer {
             decode_handle: None,
             track_meta,
             track_ended: Arc::new(AtomicBool::new(false)),
+            parec_child: None,
+            loopback_handle: None,
         })
     }
 
     /// Start loopback capture from the default output device.
     ///
-    /// On Windows this uses WASAPI loopback (cpal input stream on the output device)
-    /// to capture what the user is hearing. On Linux (PulseAudio/PipeWire), if the
-    /// direct approach fails, we find the monitor source for the default output device
-    /// and capture from that instead.
+    /// On Linux (PulseAudio/PipeWire) this uses `pactl` to find the monitor source
+    /// for the default output sink and `parec` to capture from it. On Windows, WASAPI
+    /// loopback is used by building a cpal input stream directly on the output device.
     pub fn start_loopback(&mut self) -> Result<(), PlayerError> {
         let host = cpal::default_host();
         let output_device = host
@@ -160,51 +165,155 @@ impl AudioPlayer {
             output_name
         );
 
-        // Try direct input stream on output device (works on Windows WASAPI loopback).
-        let result = self.try_loopback_on_device(&output_device);
-        match result {
-            Ok(()) => return Ok(()),
-            Err(e) => {
-                tracing::info!(
-                    "Direct loopback on output device failed ({}), trying monitor source",
-                    e
-                );
-            }
+        // Linux: use PulseAudio/PipeWire monitor source via parec.
+        // cpal's ALSA backend doesn't see monitor sources, so build_input_stream
+        // on the output device captures the mic instead of loopback.
+        #[cfg(target_os = "linux")]
+        {
+            let config = output_device
+                .default_output_config()
+                .map(|c| {
+                    let cfg: cpal::StreamConfig = c.into();
+                    cfg
+                })
+                .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+
+            return self.start_linux_loopback(
+                config.sample_rate.0,
+                config.channels,
+            );
         }
 
-        // Linux/PipeWire fallback: find the monitor source for this output device.
-        let monitor_name = format!("Monitor of {}", output_name);
-        tracing::info!("Looking for monitor input device: {}", monitor_name);
+        // Windows/macOS: build input stream directly on output device.
+        #[cfg(not(target_os = "linux"))]
+        self.try_loopback_on_device(&output_device)
+    }
 
-        let input_devices = host
-            .input_devices()
-            .map_err(|e| PlayerError::BuildStream(e.to_string()))?;
+    /// Linux loopback via PulseAudio/PipeWire monitor source.
+    ///
+    /// Runs `pactl list sources short` to find the monitor source for the default
+    /// sink, then spawns `parec` to capture raw float32 audio from it.
+    #[cfg(target_os = "linux")]
+    fn start_linux_loopback(
+        &mut self,
+        sample_rate: u32,
+        channels: u16,
+    ) -> Result<(), PlayerError> {
+        use std::io::BufReader;
 
-        let monitor_device = input_devices.into_iter().find(|d| {
-            d.name()
-                .map(|n| n == monitor_name)
-                .unwrap_or(false)
-        });
+        // Get the default PulseAudio sink name.
+        let sink_output = std::process::Command::new("pactl")
+            .args(["get-default-sink"])
+            .output()
+            .map_err(|e| PlayerError::BuildStream(format!("pactl not found: {}", e)))?;
 
-        match monitor_device {
-            Some(device) => {
-                tracing::info!("Found monitor device, building input stream");
-                self.try_loopback_on_device(&device)
-            }
+        if !sink_output.status.success() {
+            return Err(PlayerError::BuildStream(
+                "pactl get-default-sink failed".to_string(),
+            ));
+        }
+
+        let sink_name = String::from_utf8_lossy(&sink_output.stdout)
+            .trim()
+            .to_string();
+
+        tracing::info!("Default PulseAudio sink: {}", sink_name);
+
+        // List sources and find the monitor for this sink.
+        let sources_output = std::process::Command::new("pactl")
+            .args(["list", "sources", "short"])
+            .output()
+            .map_err(|e| PlayerError::BuildStream(format!("pactl list sources: {}", e)))?;
+
+        let sources_stdout = String::from_utf8_lossy(&sources_output.stdout);
+
+        // pactl list sources short format:
+        //   index   name    driver   sample_spec   channels   state   description
+        // The source name is the second whitespace-delimited field.
+        let monitor_source = sources_stdout
+            .lines()
+            .find(|line| {
+                let lower = line.to_lowercase();
+                lower.contains(&sink_name.to_lowercase()) && lower.contains("monitor")
+            })
+            .and_then(|line| line.split_whitespace().nth(1))
+            .map(|s| s.to_string());
+
+        let monitor_source = match monitor_source {
+            Some(s) => s,
             None => {
                 tracing::warn!(
-                    "No monitor device found for '{}' — loopback unavailable",
-                    output_name
+                    "No monitor source found for sink '{}' — falling back to cpal",
+                    sink_name
                 );
-                Err(PlayerError::NoDevice)
+                // Fall back to cpal direct (may capture mic, but better than nothing).
+                let device = cpal::default_host()
+                    .default_output_device()
+                    .ok_or(PlayerError::NoDevice)?;
+                return self.try_loopback_on_device(&device);
             }
-        }
+        };
+
+        tracing::info!("Using PulseAudio monitor source: {}", monitor_source);
+
+        // Spawn parec to capture raw float32 audio from the monitor source.
+        let mut child = std::process::Command::new("parec")
+            .args([
+                "--device",
+                &monitor_source,
+                "--format",
+                "float32le",
+                "--rate",
+                &sample_rate.to_string(),
+                "--channels",
+                &channels.to_string(),
+                "--raw",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| PlayerError::BuildStream(format!("parec spawn failed: {}", e)))?;
+
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| PlayerError::BuildStream("parec: no stdout".to_string()))?;
+
+        let fft_prod = self.fft_prod.clone();
+
+        // Spawn a reader thread that converts parec's raw float32 output
+        // and pushes samples into the FFT ring buffer.
+        let handle = thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut buf = [0u8; 8192];
+            loop {
+                match std::io::Read::read(&mut reader, &mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let samples: Vec<f32> = buf[..n]
+                            .chunks_exact(4)
+                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                            .collect();
+                        if let Ok(mut prod) = fft_prod.lock() {
+                            let _ = prod.push_slice(&samples);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        self.parec_child = Some(child);
+        self.loopback_handle = Some(handle);
+        self.sample_rate = sample_rate;
+        self.channels = channels;
+        self.is_playing = true;
+
+        Ok(())
     }
 
     /// Build an input stream on the given device for loopback capture.
     ///
-    /// Used for both the direct output-device path (Windows WASAPI) and
-    /// the monitor-source path (Linux PulseAudio/PipeWire).
+    /// Used for the direct output-device path (Windows WASAPI loopback).
     fn try_loopback_on_device(
         &mut self,
         device: &cpal::Device,
@@ -656,6 +765,13 @@ impl AudioPlayer {
             let _ = stream.pause();
         }
         self.stream = None;
+
+        // Kill parec process (Linux loopback) and join reader thread
+        if let Some(mut child) = self.parec_child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.loopback_handle.take();
 
         // Clear ring buffer
         if let Ok(mut rb) = self.ring_buffer.lock() {

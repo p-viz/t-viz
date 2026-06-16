@@ -53,16 +53,9 @@ pub fn process_frame(ctx: FrameContext) -> bool {
         let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let mut rendered_new_frame = false;
             if let Some(ref features) = features {
+                // Set glitch render flag before render_frame so it's included in the same encoder
+                app.gpu_renderer.pending_glitch_render = app.state.beat_cuts.glitch_timer.is_some();
                 rendered_new_frame = app.render_frame(features, dt);
-            }
-            if app.state.beat_cuts.glitch_timer.is_some() {
-                if let Err(e) = app.gpu_renderer.render_glitch_cut(
-                    &AudioFeatures::default(),
-                    app.state.core.elapsed.as_secs_f32(),
-                    dt,
-                ) {
-                    tracing::error!("Glitch cut render failed: {}", e);
-                }
             }
             app.downsample_and_output(rendered_new_frame, hot_reload_error);
 

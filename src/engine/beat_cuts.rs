@@ -70,9 +70,10 @@ impl BeatCutController {
         if let Some(ref mut glitch_remaining) = self.glitch_timer {
             *glitch_remaining = glitch_remaining.saturating_sub(dt);
             if *glitch_remaining == Duration::ZERO {
-                let preset = self.pending_preset.take().unwrap_or_else(|| {
-                    rand::thread_rng().gen_range(0..total_presets)
-                });
+                let preset = self
+                    .pending_preset
+                    .take()
+                    .unwrap_or_else(|| rand::thread_rng().gen_range(0..total_presets));
                 self.glitch_timer = None;
                 self.start_cooldown();
                 return Some((preset, BeatCutMode::GlitchCut));

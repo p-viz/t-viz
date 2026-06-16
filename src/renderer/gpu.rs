@@ -165,6 +165,7 @@ pub struct GpuRenderer {
     pub audio_texture_isf_fft: Option<crate::renderer::AudioTexture>,
     pub audio_texture_isf_wave: Option<crate::renderer::AudioTexture>,
     pub glitch_cut_effect: Option<Box<dyn crate::vis::VisualEffect>>,
+    pub pending_glitch_render: bool,
     pub crossfade_pipeline: wgpu::RenderPipeline,
     pub crossfade_bind_group_layout: wgpu::BindGroupLayout,
     pub cached_effect_name: String,
@@ -314,6 +315,7 @@ impl GpuRenderer {
             audio_texture_isf_fft: Some(audio_texture_isf_fft),
             audio_texture_isf_wave: Some(audio_texture_isf_wave),
             glitch_cut_effect: None,
+            pending_glitch_render: false,
             crossfade_pipeline,
             crossfade_bind_group_layout,
             cached_effect_name: String::new(),
@@ -372,12 +374,7 @@ impl GpuRenderer {
                 features,
             );
         } else {
-            effect.render(
-                &mut encoder,
-                &self.render_target.view,
-                None,
-                None,
-            );
+            effect.render(&mut encoder, &self.render_target.view, None, None);
         }
 
         self.queue.submit([encoder.finish()]);
@@ -1020,6 +1017,31 @@ impl GpuRenderer {
         if let Some(query_set) = &self.query_set {
             encoder.write_timestamp(query_set, self.frame_query_index);
             self.frame_query_index += 1;
+        }
+
+        // Render glitch cut effect if pending (overlays the main render)
+        if self.pending_glitch_render {
+            self.pending_glitch_render = false;
+            if let Some(ref mut effect) = self.glitch_cut_effect {
+                effect.update(
+                    &self.queue,
+                    features,
+                    time_secs,
+                    dt_secs,
+                    (self.config.width, self.config.height),
+                );
+                if let Some(graph) = effect.render_graph() {
+                    let external_textures: [(String, &wgpu::TextureView); 0] = [];
+                    graph.execute(
+                        &mut encoder,
+                        &self.render_target.view,
+                        &external_textures,
+                        features,
+                    );
+                } else {
+                    effect.render(&mut encoder, &self.render_target.view, None, None);
+                }
+            }
         }
 
         self.begin_readback(&mut encoder);

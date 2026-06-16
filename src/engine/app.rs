@@ -8,6 +8,7 @@ use crate::config::Cli;
 use crate::controls::TerminalGuard;
 use crate::controls::input::{KeyEvent, KeyboardInput};
 use crate::engine::audio_analysis::AudioAnalysisState;
+use crate::engine::beat_cuts::{BeatCutController, BeatCutMode};
 use crate::engine::frame::{FrameContext, process_frame};
 use crate::engine::state::{AppState, EngineState, PresetRepeatMode, TransientState};
 use crate::renderer::{GpuRenderer, RenderConfig, TransitionSpeed};
@@ -17,9 +18,8 @@ use crate::shaders::hot_reload::watch_shader_directory;
 use crate::shaders::loader::discover_shaders_with_check;
 use crate::shaders::{clear_error_log, log_shader_error};
 use crate::transport::Transport;
-use crate::vis::{EffectRegistry, PresetSource};
 use crate::vis::effect_trait::VisualEffect;
-use crate::engine::beat_cuts::{BeatCutController, BeatCutMode};
+use crate::vis::{EffectRegistry, PresetSource};
 
 /// Convert seconds since the Unix epoch (1970-01-01 00:00:00 UTC) to a UTC
 /// (year, month, day) triple. Uses Howard Hinnant's `days_from_civil` algorithm
@@ -231,8 +231,7 @@ impl VisualizerApp {
             registry.register_builtin("Equaliser Bars", PresetSource::BuiltInEqualiser);
             registry.register_builtin("Spectrogram", PresetSource::BuiltInSpectrogram);
         }
-        // Glitch is infrastructure for beat cuts, always registered
-        registry.register_builtin("Glitch Cut", PresetSource::BuiltInGlitch);
+        // Glitch Cut is NOT registered as a preset — it's infrastructure for beat cuts only
         registry.set_dev_mode(cli.dev_mode);
         gpu_renderer.set_effect_registry(registry);
 
@@ -725,12 +724,8 @@ impl VisualizerApp {
                 self.state.preset.current_preset = preset;
                 self.activate_and_cache_effect(preset);
                 tracing::info!("{:?} to preset {}", mode, preset);
-                self.gpu_renderer.handle_preset_switch(
-                    old_index,
-                    preset,
-                    0.0,
-                    0,
-                );
+                self.gpu_renderer
+                    .handle_preset_switch(old_index, preset, 0.0, 0);
                 Self::trigger_prefetch_for_current(
                     &self.gpu_renderer,
                     &self.state,

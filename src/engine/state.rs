@@ -302,6 +302,7 @@ pub struct AppStateInner {
     pub elapsed: Duration,
     pub last_frame_time: Instant,
     pub is_loopback: bool,
+    pub is_mic: bool,
     pub is_demo: bool,
 }
 
@@ -312,6 +313,7 @@ impl Default for AppStateInner {
             elapsed: Duration::ZERO,
             last_frame_time: Instant::now(),
             is_loopback: false,
+            is_mic: false,
             is_demo: false,
         }
     }

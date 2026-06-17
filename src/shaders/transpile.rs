@@ -2385,8 +2385,59 @@ pub fn rewrite_type_casts_in_comparisons(glsl: &str) -> String {
     re.replace_all(glsl, "($1($2)) $3").to_string()
 }
 
+fn resolve_const_array_sizes(items: &mut [GlobalItem]) {
+    use regex::escape;
+    let re_const = Regex::new(r"\bconst\s+(int|uint)\s+(\w+)\s*=\s*(\d+)\s*;").unwrap();
+
+    // 1. Gather global constants from Header items
+    let mut global_consts = Vec::new();
+    for item in items.iter() {
+        if let GlobalItem::Header(h) = item {
+            for cap in re_const.captures_iter(h) {
+                global_consts.push((cap[2].to_string(), cap[3].to_string()));
+            }
+        }
+    }
+
+    // 2. Perform global replacements across all items
+    for (name, val) in &global_consts {
+        let pattern = format!(r"\[\s*{}\s*\]", escape(name));
+        let re_replace = Regex::new(&pattern).unwrap();
+        let replacement = format!("[{}]", val);
+
+        for item in items.iter_mut() {
+            match item {
+                GlobalItem::Header(h) => {
+                    *h = re_replace.replace_all(h, &replacement).to_string();
+                }
+                GlobalItem::Func { body, .. } => {
+                    *body = re_replace.replace_all(body, &replacement).to_string();
+                }
+            }
+        }
+    }
+
+    // 3. Gather and perform local replacements for each function independently
+    for item in items.iter_mut() {
+        if let GlobalItem::Func { body, .. } = item {
+            let mut local_consts = Vec::new();
+            for cap in re_const.captures_iter(body) {
+                local_consts.push((cap[2].to_string(), cap[3].to_string()));
+            }
+
+            for (name, val) in local_consts {
+                let pattern = format!(r"\[\s*{}\s*\]", escape(&name));
+                let re_replace = Regex::new(&pattern).unwrap();
+                let replacement = format!("[{}]", val);
+                *body = re_replace.replace_all(body, &replacement).to_string();
+            }
+        }
+    }
+}
+
 pub fn reorder_glsl_functions(glsl: &str) -> String {
-    let items = parse_global_items(glsl);
+    let mut items = parse_global_items(glsl);
+    resolve_const_array_sizes(&mut items);
 
     let mut headers = Vec::new();
     let mut funcs = Vec::new();

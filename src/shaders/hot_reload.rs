@@ -434,7 +434,7 @@ fn is_preset_file(path: &Path) -> bool {
         .map(|e| {
             matches!(
                 e.to_lowercase().as_str(),
-                "wgsl" | "glsl" | "frag" | "fs" | "milk" | "json"
+                "wgsl" | "fs" | "milk" | "json" | "zip"
             )
         })
         .unwrap_or(false)
@@ -456,24 +456,24 @@ mod tests {
 
     #[test]
     fn test_is_preset_file() {
-        assert!(is_preset_file(Path::new("shader.glsl")));
-        assert!(is_preset_file(Path::new("shader.frag")));
         assert!(is_preset_file(Path::new("shader.fs")));
         assert!(is_preset_file(Path::new("shader.wgsl")));
         assert!(is_preset_file(Path::new("shader.milk")));
         assert!(is_preset_file(Path::new("shader.json")));
+        assert!(is_preset_file(Path::new("shader.zip")));
         assert!(!is_preset_file(Path::new("shader.rs")));
         assert!(!is_preset_file(Path::new("shader.txt")));
+        assert!(!is_preset_file(Path::new("shader.glsl")));
+        assert!(!is_preset_file(Path::new("shader.frag")));
         assert!(!is_preset_file(Path::new("no_extension")));
     }
 
     #[test]
     fn test_is_preset_file_case_insensitive() {
-        assert!(is_preset_file(Path::new("shader.GLSL")));
-        assert!(is_preset_file(Path::new("shader.GLSL")));
+        assert!(is_preset_file(Path::new("shader.FS")));
         assert!(is_preset_file(Path::new("shader.WGSL")));
-        assert!(is_preset_file(Path::new("shader.Frag")));
         assert!(is_preset_file(Path::new("shader.MILK")));
+        assert!(is_preset_file(Path::new("shader.ZIP")));
     }
 
     #[test]
@@ -552,8 +552,8 @@ mod tests {
 
         // We can't create HotReloadHandler without Arc<Device>,
         // so we test the is_preset_file and read_shader_source functions directly
-        let test_file = temp_dir.join("test.glsl");
-        std::fs::write(&test_file, "#version 440\nvoid main() {}").ok();
+        let test_file = temp_dir.join("test.fs");
+        std::fs::write(&test_file, "void main() {}").ok();
 
         assert!(is_preset_file(&test_file));
 
@@ -561,7 +561,7 @@ mod tests {
         assert!(result.is_ok());
         let src = result.unwrap();
         assert_eq!(src.name, "test");
-        assert!(src.source.contains("#version 440"));
+        assert!(src.source.contains("void main()"));
 
         // Cleanup
         let _ = std::fs::remove_dir_all(&temp_dir);

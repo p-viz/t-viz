@@ -5,10 +5,161 @@ use super::{Diagnostic, ShaderFormat, ShaderSource};
 
 pub use crate::renderer::RenderConfig;
 
+fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {
+    let (_entry_name, content, format) = super::zip_loader::read_shader_from_zip(zip_path)?;
+
+    let mut name = zip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown")
+        .to_string();
+
+    let isf_metadata;
+    let shadertoy_metadata;
+
+    if format == ShaderFormat::GlslShaderToy {
+        #[derive(serde::Deserialize)]
+        struct ShaderToyJson {
+            #[serde(default)]
+            info: Option<ShaderToyJsonInfo>,
+            renderpass: Vec<super::shadertoy::ShaderToyPass>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct ShaderToyJsonInfo {
+            #[serde(default)]
+            name: Option<String>,
+        }
+
+        let json_data: ShaderToyJson = serde_json::from_str(&content)
+            .map_err(|e| format!("Failed to parse ShaderToy JSON in {}: {}", zip_path.display(), e))?;
+
+        if let Some(json_name) = json_data.info.as_ref().and_then(|i| i.name.as_ref())
+            && !json_name.is_empty()
+        {
+            name = json_name.clone();
+        }
+
+        let image_pass = json_data
+            .renderpass
+            .iter()
+            .find(|p| p.type_ == "image")
+            .ok_or_else(|| {
+                format!(
+                    "No 'image' pass found in ShaderToy JSON: {}",
+                    zip_path.display()
+                )
+            })?;
+
+        let common_pass = json_data.renderpass.iter().find(|p| p.type_ == "common");
+        let common_code = common_pass.map(|p| p.code.as_str()).unwrap_or("");
+
+        let final_source = if common_code.is_empty() {
+            image_pass.code.clone()
+        } else {
+            format!("{}\n{}", common_code, image_pass.code)
+        };
+
+        let mut audio_channel = 0;
+        let mut found_audio = false;
+        for input in &image_pass.inputs {
+            if input.type_ == "music" || input.type_ == "musicstream" || input.type_ == "mic" {
+                audio_channel = input.channel;
+                found_audio = true;
+                break;
+            }
+        }
+        if !found_audio {
+            for input in &image_pass.inputs {
+                if input.type_ == "buffer" {
+                    audio_channel = input.channel;
+                    break;
+                }
+            }
+        }
+
+        shadertoy_metadata = Some(super::ShaderToyMetadata {
+            audio_channel,
+            passes: json_data.renderpass,
+        });
+
+        let hash = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            content.hash(&mut hasher);
+            final_source.hash(&mut hasher);
+            if let Ok(json_str) = serde_json::to_string(&shadertoy_metadata) {
+                json_str.hash(&mut hasher);
+            }
+            hasher.finish()
+        };
+
+        return Ok(ShaderSource {
+            path: zip_path.to_path_buf(),
+            name,
+            source: final_source,
+            format: ShaderFormat::GlslShaderToy,
+            isf_metadata: None,
+            shadertoy_metadata,
+            hash,
+            cached_wgsl: None,
+            cached_warp_wgsl: None,
+            cached_comp_wgsl: None,
+            cached_per_pixel_wgsl: None,
+        });
+    }
+
+    isf_metadata = match super::isf::extract_isf_block(&content) {
+        Some(json_str) => match super::isf::deserialize_isf(&json_str) {
+            Ok(metadata) => Some(metadata),
+            Err(e) => {
+                return Err(format!(
+                    "ISF metadata deserialization error in {}: {}",
+                    zip_path.display(),
+                    e
+                ));
+            }
+        },
+        None => None,
+    };
+
+    let detected_format = if isf_metadata.is_some() {
+        ShaderFormat::GlslGeneric
+    } else {
+        format
+    };
+
+    let hash = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        content.hash(&mut hasher);
+        if let Some(ref isf_meta) = isf_metadata
+            && let Ok(json_str) = serde_json::to_string(isf_meta)
+        {
+            json_str.hash(&mut hasher);
+        }
+        hasher.finish()
+    };
+
+    Ok(ShaderSource {
+        path: zip_path.to_path_buf(),
+        name,
+        source: content,
+        format: detected_format,
+        isf_metadata,
+        shadertoy_metadata: None,
+        hash,
+        cached_wgsl: None,
+        cached_warp_wgsl: None,
+        cached_comp_wgsl: None,
+        cached_per_pixel_wgsl: None,
+    })
+}
+
 pub fn detect_format(path: &Path, content: &str) -> ShaderFormat {
     match path.extension().and_then(|e| e.to_str()) {
         Some("wgsl") => ShaderFormat::Wgsl,
-        Some("glsl") | Some("frag") | Some("fs") => {
+        Some("fs") => {
             if content.contains("mainImage") {
                 ShaderFormat::GlslShaderToy
             } else {
@@ -32,6 +183,11 @@ pub fn detect_format(path: &Path, content: &str) -> ShaderFormat {
 
 pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
     let extension = path.extension().and_then(|e| e.to_str());
+
+    if extension == Some("zip") {
+        return read_shader_source_from_zip(path);
+    }
+
     let mut name = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -528,13 +684,20 @@ pub fn load_shader_as_effect(
 /// Returns `Some(name)` if the file is valid JSON with a non-empty name field, `None` otherwise.
 pub fn try_extract_json_name(path: &Path) -> Option<String> {
     let extension = path.extension().and_then(|e| e.to_str())?;
-    if extension != "json" {
-        return None;
+
+    if extension == "json" {
+        let content = fs::read_to_string(path).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&content).ok()?;
+        let name = value.get("info")?.get("name")?.as_str()?.to_string();
+        if name.is_empty() { None } else { Some(name) }
+    } else if extension == "zip" {
+        let (_entry_name, content) = super::zip_loader::read_zip_entry(path, ".json").ok()?;
+        let value: serde_json::Value = serde_json::from_str(&content).ok()?;
+        let name = value.get("info")?.get("name")?.as_str()?.to_string();
+        if name.is_empty() { None } else { Some(name) }
+    } else {
+        None
     }
-    let content = fs::read_to_string(path).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&content).ok()?;
-    let name = value.get("info")?.get("name")?.as_str()?.to_string();
-    if name.is_empty() { None } else { Some(name) }
 }
 
 pub fn discover_shaders_with_check(
@@ -569,9 +732,28 @@ fn discover_recursive_with_check(
             && let Some(ext) = path.extension().and_then(|e| e.to_str())
         {
             match ext {
-                "wgsl" | "glsl" | "frag" | "fs" | "milk" | "json" => {
+                "wgsl" | "fs" | "milk" | "json" => {
                     if let Ok(content) = fs::read_to_string(&path) {
                         let format = detect_format(&path, &content);
+                        let is_isf = super::isf::extract_isf_block(&content).is_some();
+                        let diag = match format {
+                            ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
+                                super::transpile::check_compatibility(&content, is_isf).err()
+                            }
+                            _ => None,
+                        };
+                        let format = if diag.is_some() {
+                            ShaderFormat::Incompatible
+                        } else {
+                            format
+                        };
+                        results.push((path, format, diag));
+                    }
+                }
+                "zip" => {
+                    if let Ok((_entry_name, content, format)) =
+                        super::zip_loader::read_shader_from_zip(&path)
+                    {
                         let is_isf = super::isf::extract_isf_block(&content).is_some();
                         let diag = match format {
                             ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {

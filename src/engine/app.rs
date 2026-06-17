@@ -265,7 +265,72 @@ impl VisualizerApp {
         let mut skipped_presets: Vec<(String, String)> = Vec::new();
         let preset_path = PathBuf::from(&cli.preset);
         if preset_path.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&preset_path) {
+            let extension = preset_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+
+            if extension == "zip" {
+                match crate::shaders::zip_loader::read_shader_from_zip(&preset_path) {
+                    Ok((_entry_name, content, format)) => {
+                        let is_isf = crate::shaders::isf::extract_isf_block(&content).is_some();
+                        let diag = match format {
+                            ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
+                                crate::shaders::check_compatibility(&content, is_isf).err()
+                            }
+                            _ => None,
+                        };
+                        let format = if diag.is_some() {
+                            ShaderFormat::Incompatible
+                        } else {
+                            format
+                        };
+
+                        let mut name = preset_path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("unknown")
+                            .to_string();
+                        if let Some(json_name) =
+                            crate::shaders::loader::try_extract_json_name(&preset_path)
+                        {
+                            name = json_name;
+                        }
+
+                        if format == ShaderFormat::Incompatible {
+                            if let Some(d) = diag {
+                                tracing::warn!(
+                                    "Skipping {}: {}",
+                                    preset_path.display(),
+                                    d.human_readable()
+                                );
+                                skipped_presets.push((name, d.human_readable()));
+                            } else {
+                                tracing::warn!(
+                                    "Skipping {}: incompatible shader",
+                                    preset_path.display()
+                                );
+                                skipped_presets
+                                    .push((name, "incompatible shader".to_string()));
+                            }
+                        } else if let Some(r) = gpu_renderer
+                            .effects
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_mut()
+                        {
+                            r.register_external(name, preset_path.clone(), format, diag);
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "Failed to read zip preset {}: {}",
+                            preset_path.display(),
+                            e
+                        );
+                    }
+                }
+            } else if let Ok(content) = std::fs::read_to_string(&preset_path) {
                 let format = crate::shaders::loader::detect_format(&preset_path, &content);
                 let is_isf = crate::shaders::isf::extract_isf_block(&content).is_some();
                 let diag = match format {
@@ -285,7 +350,8 @@ impl VisualizerApp {
                     .and_then(|s| s.to_str())
                     .unwrap_or("unknown")
                     .to_string();
-                if let Some(json_name) = crate::shaders::loader::try_extract_json_name(&preset_path)
+                if let Some(json_name) =
+                    crate::shaders::loader::try_extract_json_name(&preset_path)
                 {
                     name = json_name;
                 }

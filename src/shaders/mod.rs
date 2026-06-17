@@ -16,6 +16,7 @@ pub mod transpile;
 pub mod vertex_context;
 pub mod vertex_types;
 pub mod warp_mesh;
+pub mod zip_loader;
 
 pub use isf::{IsfField, IsfMetadata, IsfParam, transpile_isf};
 pub use milkdrop_rewriter::strip_sampler_worms_declarations;

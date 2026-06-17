@@ -32,7 +32,5 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: cargo test
         run: cargo test
-      - name: Install cargo-audit
-        run: cargo install cargo-audit
       - name: cargo audit
         run: cargo audit

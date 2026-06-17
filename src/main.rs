@@ -14,23 +14,25 @@ use tracing_subscriber::EnvFilter;
 /// main();
 /// ```
 fn main() {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(EnvFilter::from_default_env())
-        .init();
-
     let cli = Cli::parse();
 
     // Load config file if specified or found next to binary
     let config = Settings::find_config(cli.config.as_deref())
         .and_then(|path| {
-            tracing::info!("Loading config from: {}", path.display());
             Settings::from_file(&path).ok()
         })
         .unwrap_or_default();
 
     // Merge config with CLI args (CLI takes precedence)
     let merged_cli = merge_config(cli, config);
+
+    // Initialize logging depending on dev_mode
+    init_logging(merged_cli.dev_mode.is_on());
+
+    // Log config load now that logging is initialized
+    if let Some(path) = Settings::find_config(merged_cli.config.as_deref()) {
+        tracing::info!("Loading config from: {}", path.display());
+    }
 
     // 4 MB stack: the MilkDrop math engine and GLSL transpiler use deep
     // recursion that overflows the default 2 MB thread stack during
@@ -53,6 +55,49 @@ fn main() {
         .expect("Failed to spawn visualizer thread");
 
     let _ = handle.join();
+}
+
+/// Initialize logging dynamically.
+/// - If dev_mode is true, writes logs to `t-viz.log` next to the binary (capped at 10 MB).
+/// - Otherwise, writes logs to a silent `std::io::sink` to avoid polluting the terminal window.
+fn init_logging(dev_mode: bool) {
+    if dev_mode {
+        let log_file = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|p| p.join("t-viz.log")));
+
+        if let Some(log_path) = log_file {
+            // Truncate if log exceeds 10 MB to prevent silent disk fill
+            if log_path.exists() {
+                if let Ok(meta) = std::fs::metadata(&log_path) {
+                    if meta.len() > 10_241_024 {
+                        let _ = std::fs::OpenOptions::new()
+                            .write(true)
+                            .truncate(true)
+                            .open(&log_path);
+                    }
+                }
+            }
+
+            if let Ok(file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log_path)
+            {
+                let _ = tracing_subscriber::fmt()
+                    .with_writer(file)
+                    .with_env_filter(EnvFilter::from_default_env())
+                    .try_init();
+                return;
+            }
+        }
+    }
+
+    // Default: discard all logs
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::sink)
+        .with_env_filter(EnvFilter::from_default_env())
+        .try_init();
 }
 
 /// Merge config file settings with CLI args (CLI takes precedence)
@@ -130,5 +175,18 @@ fn parse_sensitivity_value(s: &str) -> Option<f32> {
         "default" => Some(1.0),
         "high" => Some(2.0),
         custom => custom.parse::<f32>().ok(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_init_logging_does_not_panic() {
+        // Calling init_logging(false) should run fine and not panic
+        init_logging(false);
+        // Calling init_logging(true) should run fine and not panic (even if log file cannot be created or already exists)
+        init_logging(true);
     }
 }

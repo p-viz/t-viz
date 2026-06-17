@@ -310,8 +310,7 @@ impl VisualizerApp {
                                     "Skipping {}: incompatible shader",
                                     preset_path.display()
                                 );
-                                skipped_presets
-                                    .push((name, "incompatible shader".to_string()));
+                                skipped_presets.push((name, "incompatible shader".to_string()));
                             }
                         } else if let Some(r) = gpu_renderer
                             .effects
@@ -350,8 +349,7 @@ impl VisualizerApp {
                     .and_then(|s| s.to_str())
                     .unwrap_or("unknown")
                     .to_string();
-                if let Some(json_name) =
-                    crate::shaders::loader::try_extract_json_name(&preset_path)
+                if let Some(json_name) = crate::shaders::loader::try_extract_json_name(&preset_path)
                 {
                     name = json_name;
                 }

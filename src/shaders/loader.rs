@@ -31,8 +31,13 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
             name: Option<String>,
         }
 
-        let json_data: ShaderToyJson = serde_json::from_str(&content)
-            .map_err(|e| format!("Failed to parse ShaderToy JSON in {}: {}", zip_path.display(), e))?;
+        let json_data: ShaderToyJson = serde_json::from_str(&content).map_err(|e| {
+            format!(
+                "Failed to parse ShaderToy JSON in {}: {}",
+                zip_path.display(),
+                e
+            )
+        })?;
 
         if let Some(json_name) = json_data.info.as_ref().and_then(|i| i.name.as_ref())
             && !json_name.is_empty()

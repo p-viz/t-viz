@@ -17,30 +17,18 @@ pub fn read_zip_entry(zip_path: &Path, ext: &str) -> Result<(String, String), St
         if name.ends_with(ext) && !entry.is_dir() {
             let mut content = String::new();
             entry.read_to_string(&mut content).map_err(|e| {
-                format!(
-                    "Failed to read {} from {}: {}",
-                    name,
-                    zip_path.display(),
-                    e
-                )
+                format!("Failed to read {} from {}: {}", name, zip_path.display(), e)
             })?;
             return Ok((name, content));
         }
     }
-    Err(format!(
-        "No '{}' file found in {}",
-        ext,
-        zip_path.display()
-    ))
+    Err(format!("No '{}' file found in {}", ext, zip_path.display()))
 }
 
 pub fn read_shader_from_zip(
     zip_path: &Path,
 ) -> Result<(String, String, super::ShaderFormat), String> {
-    let ext = zip_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+    let ext = zip_path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
     if ext != "zip" {
         return Err(format!("Not a zip file: {}", zip_path.display()));

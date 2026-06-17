@@ -1,6 +1,6 @@
 use clap::Parser;
 
-use crate::config::settings::{parse_toggle, Toggle};
+use crate::config::settings::{Toggle, parse_toggle};
 
 /// Parse sensitivity level: very-low (0.1), low (0.5), default (1.0), high (2.0), or numeric value
 fn parse_sensitivity(s: &str) -> Result<f32, String> {

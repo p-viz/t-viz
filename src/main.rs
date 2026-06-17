@@ -39,15 +39,17 @@ fn main() {
     let handle = std::thread::Builder::new()
         .name("visualizer-main".to_string())
         .stack_size(4 * 1024 * 1024)
-        .spawn(move || match t_viz::engine::VisualizerApp::new(merged_cli) {
-            Ok(mut app) => {
-                app.run();
-            }
-            Err(e) => {
-                tracing::error!("Initialization failed: {}", e);
-                std::process::exit(1);
-            }
-        })
+        .spawn(
+            move || match t_viz::engine::VisualizerApp::new(merged_cli) {
+                Ok(mut app) => {
+                    app.run();
+                }
+                Err(e) => {
+                    tracing::error!("Initialization failed: {}", e);
+                    std::process::exit(1);
+                }
+            },
+        )
         .expect("Failed to spawn visualizer thread");
 
     let _ = handle.join();

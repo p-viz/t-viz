@@ -1,12 +1,9 @@
 name: CI
-
 on:
   push:
-    branches: [main, master, development, 'advisor/*']
-
+    branches: [main, master]
 env:
   CARGO_TERM_COLOR: always
-
 jobs:
   test:
     name: test (${{ matrix.os }})
@@ -34,3 +31,4 @@ jobs:
         run: cargo test
       - name: cargo audit
         run: cargo audit
+

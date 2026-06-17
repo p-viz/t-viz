@@ -681,9 +681,105 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
     result
 }
 
+fn clean_define_line(line: &str) -> String {
+    let mut cleaned = match line.find("//") {
+        Some(idx) => &line[..idx],
+        None => line,
+    };
+    if let Some(idx) = cleaned.find("/*") {
+        cleaned = &cleaned[..idx];
+    }
+    cleaned.trim().to_string()
+}
+
+fn eval_preprocessor_expression(
+    expr: &str,
+    defined_macros: &std::collections::HashMap<String, String>,
+) -> bool {
+    let mut rewritten = expr.to_string();
+
+    // Replace defined(name) or defined name
+    let re_def_func = Regex::new(r"defined\s*\(\s*(\w+)\s*\)").unwrap();
+    let re_def_bare = Regex::new(r"defined\s+(\w+)").unwrap();
+
+    let mut changed = true;
+    while changed {
+        changed = false;
+        if let Some(cap) = re_def_func.captures(&rewritten) {
+            let full_match = cap.get(0).unwrap().as_str();
+            let name = &cap[1];
+            let replacement = if defined_macros.contains_key(name) {
+                "1"
+            } else {
+                "0"
+            };
+            rewritten = rewritten.replace(full_match, replacement);
+            changed = true;
+        } else if let Some(cap) = re_def_bare.captures(&rewritten) {
+            let full_match = cap.get(0).unwrap().as_str();
+            let name = &cap[1];
+            let replacement = if defined_macros.contains_key(name) {
+                "1"
+            } else {
+                "0"
+            };
+            rewritten = rewritten.replace(full_match, replacement);
+            changed = true;
+        }
+    }
+
+    // Replace identifiers with macro values or 0
+    let re_word = Regex::new(r"\b([a-zA-Z_]\w*)\b").unwrap();
+    let mut loops = 0;
+    while loops < 10 {
+        loops += 1;
+        let mut temp = rewritten.clone();
+        let mut replaced_any = false;
+
+        if let Some(cap) = re_word.captures(&temp) {
+            let m = cap.get(1).unwrap();
+            let word = m.as_str();
+            let start = m.start();
+            let end = m.end();
+
+            let val = if word == "true" {
+                "1".to_string()
+            } else if word == "false" {
+                "0".to_string()
+            } else if let Some(v) = defined_macros.get(word) {
+                v.clone()
+            } else {
+                "0".to_string()
+            };
+
+            temp = format!("{}{}{}", &temp[..start], val, &temp[end..]);
+            replaced_any = true;
+        }
+
+        if !replaced_any {
+            break;
+        }
+        rewritten = temp;
+    }
+
+    // Now evaluate with evalexpr
+    if let Ok(value) = evalexpr::eval(&rewritten) {
+        if let Ok(b) = value.as_boolean() {
+            b
+        } else if let Ok(i) = value.as_int() {
+            i != 0
+        } else {
+            true
+        }
+    } else {
+        let trimmed = rewritten.trim();
+        if trimmed == "0" { false } else { true }
+    }
+}
+
 pub fn preprocess_conditional_directives(glsl: &str) -> String {
-    let mut defined_macros = std::collections::HashSet::new();
-    let re_define = Regex::new(r"^\s*#\s*define\s+(\w+)\b").unwrap();
+    let mut defined_macros = std::collections::HashMap::new();
+    let re_define = Regex::new(r"^\s*#\s*define\s+(\w+)(?:\s+(.+))?$").unwrap();
     let re_undef = Regex::new(r"^\s*#\s*undef\s+(\w+)\b").unwrap();
 
     let mut result = String::new();
@@ -693,10 +789,15 @@ pub fn preprocess_conditional_directives(glsl: &str) -> String {
     for line in glsl.lines() {
         let trimmed = line.trim();
 
-        if let Some(cap) = re_define.captures(trimmed) {
+        let cleaned = clean_define_line(trimmed);
+        if let Some(cap) = re_define.captures(&cleaned) {
             let name = cap[1].to_string();
+            let val = cap
+                .get(2)
+                .map(|m| m.as_str().trim().to_string())
+                .unwrap_or_else(|| "1".to_string());
             if *active_stack.last().unwrap_or(&true) {
-                defined_macros.insert(name);
+                defined_macros.insert(name, val);
             }
         }
 
@@ -714,7 +815,7 @@ pub fn preprocess_conditional_directives(glsl: &str) -> String {
                     "ifdef" => {
                         let name = parts.next().unwrap_or("");
                         let parent_active = *active_stack.last().unwrap_or(&true);
-                        let cond = defined_macros.contains(name);
+                        let cond = defined_macros.contains_key(name);
                         let active = parent_active && cond;
                         active_stack.push(active);
                         branch_taken_stack.push(active);
@@ -724,7 +825,7 @@ pub fn preprocess_conditional_directives(glsl: &str) -> String {
                     "ifndef" => {
                         let name = parts.next().unwrap_or("");
                         let parent_active = *active_stack.last().unwrap_or(&true);
-                        let cond = !defined_macros.contains(name);
+                        let cond = !defined_macros.contains_key(name);
                         let active = parent_active && cond;
                         active_stack.push(active);
                         branch_taken_stack.push(active);
@@ -734,23 +835,7 @@ pub fn preprocess_conditional_directives(glsl: &str) -> String {
                     "if" => {
                         let expr = parts.collect::<Vec<&str>>().join(" ");
                         let parent_active = *active_stack.last().unwrap_or(&true);
-                        let cond = if expr == "0" {
-                            false
-                        } else if expr == "1" {
-                            true
-                        } else if expr.contains("defined") {
-                            let has_not = expr.contains('!');
-                            let mut found = false;
-                            for name in &defined_macros {
-                                if expr.contains(name) {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if has_not { !found } else { found }
-                        } else {
-                            true
-                        };
+                        let cond = eval_preprocessor_expression(&expr, &defined_macros);
                         let active = parent_active && cond;
                         active_stack.push(active);
                         branch_taken_stack.push(active);
@@ -775,13 +860,7 @@ pub fn preprocess_conditional_directives(glsl: &str) -> String {
                             let branch_taken = branch_taken_stack.pop().unwrap_or(true);
                             let parent_active = *active_stack.last().unwrap_or(&true);
                             let expr = parts.collect::<Vec<&str>>().join(" ");
-                            let cond = if expr == "0" {
-                                false
-                            } else if expr == "1" {
-                                true
-                            } else {
-                                true
-                            };
+                            let cond = eval_preprocessor_expression(&expr, &defined_macros);
                             let active = parent_active && !branch_taken && cond;
                             active_stack.push(active);
                             branch_taken_stack.push(branch_taken || active);

@@ -18,9 +18,7 @@ fn main() {
 
     // Load config file if specified or found next to binary
     let config = Settings::find_config(cli.config.as_deref())
-        .and_then(|path| {
-            Settings::from_file(&path).ok()
-        })
+        .and_then(|path| Settings::from_file(&path).ok())
         .unwrap_or_default();
 
     // Merge config with CLI args (CLI takes precedence)
@@ -68,15 +66,14 @@ fn init_logging(dev_mode: bool) {
 
         if let Some(log_path) = log_file {
             // Truncate if log exceeds 10 MB to prevent silent disk fill
-            if log_path.exists() {
-                if let Ok(meta) = std::fs::metadata(&log_path) {
-                    if meta.len() > 10_241_024 {
-                        let _ = std::fs::OpenOptions::new()
-                            .write(true)
-                            .truncate(true)
-                            .open(&log_path);
-                    }
-                }
+            if log_path.exists()
+                && let Ok(meta) = std::fs::metadata(&log_path)
+                && meta.len() > 10_241_024
+            {
+                let _ = std::fs::OpenOptions::new()
+                    .write(true)
+                    .truncate(true)
+                    .open(&log_path);
             }
 
             if let Ok(file) = std::fs::OpenOptions::new()

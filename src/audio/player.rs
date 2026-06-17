@@ -1442,9 +1442,15 @@ mod tests {
         let res_loopback = engine.start_loopback();
         match res_loopback {
             Ok(()) => {
-                assert!(engine.is_playing(), "Engine should be marked as playing for loopback");
+                assert!(
+                    engine.is_playing(),
+                    "Engine should be marked as playing for loopback"
+                );
                 engine.stop();
-                assert!(!engine.is_playing(), "Engine should not be playing after stop");
+                assert!(
+                    !engine.is_playing(),
+                    "Engine should not be playing after stop"
+                );
             }
             Err(e) => {
                 // Headless/CI environments may not have audio devices or pactl/parec
@@ -1467,9 +1473,15 @@ mod tests {
         let res_mic = engine.start_mic_input();
         match res_mic {
             Ok(()) => {
-                assert!(engine.is_playing(), "Engine should be marked as playing for mic input");
+                assert!(
+                    engine.is_playing(),
+                    "Engine should be marked as playing for mic input"
+                );
                 engine.stop();
-                assert!(!engine.is_playing(), "Engine should not be playing after stop");
+                assert!(
+                    !engine.is_playing(),
+                    "Engine should not be playing after stop"
+                );
             }
             Err(e) => {
                 // Headless/CI environments may not have audio devices or pactl/parec

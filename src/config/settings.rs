@@ -125,8 +125,8 @@ mod tests {
 
     #[test]
     fn test_toggle_display_and_helpers() {
-        assert_eq!(Toggle::On.is_on(), true);
-        assert_eq!(Toggle::Off.is_on(), false);
+        assert!(Toggle::On.is_on());
+        assert!(!Toggle::Off.is_on());
         assert_eq!(format!("{}", Toggle::On), "on");
         assert_eq!(format!("{}", Toggle::Off), "off");
         assert_eq!("on".parse::<Toggle>(), Ok(Toggle::On));

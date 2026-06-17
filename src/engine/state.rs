@@ -505,10 +505,7 @@ mod tests {
     #[test]
     fn test_playlist_advancement_and_repeat_modes() {
         let mut state = EngineState::new();
-        state.set_playlist(vec![
-            "A.mp3".to_string(),
-            "B.mp3".to_string(),
-        ]);
+        state.set_playlist(vec!["A.mp3".to_string(), "B.mp3".to_string()]);
         assert_eq!(state.playlist.repeat_mode, RepeatMode::Off);
 
         // Advance to next
@@ -588,11 +585,17 @@ mod tests {
         assert!(state.preset.current_preset < 3);
 
         // Preset repeat mode cycle
-        assert_eq!(state.preset.preset_repeat_mode, PresetRepeatMode::Sequential);
+        assert_eq!(
+            state.preset.preset_repeat_mode,
+            PresetRepeatMode::Sequential
+        );
         state.cycle_preset_repeat();
         assert_eq!(state.preset.preset_repeat_mode, PresetRepeatMode::Off);
         state.cycle_preset_repeat();
-        assert_eq!(state.preset.preset_repeat_mode, PresetRepeatMode::Sequential);
+        assert_eq!(
+            state.preset.preset_repeat_mode,
+            PresetRepeatMode::Sequential
+        );
     }
 
     #[test]

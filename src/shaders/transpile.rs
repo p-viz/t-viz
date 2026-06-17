@@ -681,6 +681,137 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
     result
 }
 
+pub fn preprocess_conditional_directives(glsl: &str) -> String {
+    let mut defined_macros = std::collections::HashSet::new();
+    let re_define = Regex::new(r"^\s*#\s*define\s+(\w+)\b").unwrap();
+    let re_undef = Regex::new(r"^\s*#\s*undef\s+(\w+)\b").unwrap();
+
+    let mut result = String::new();
+    let mut active_stack = vec![true];
+    let mut branch_taken_stack = vec![true];
+
+    for line in glsl.lines() {
+        let trimmed = line.trim();
+
+        if let Some(cap) = re_define.captures(trimmed) {
+            let name = cap[1].to_string();
+            if *active_stack.last().unwrap_or(&true) {
+                defined_macros.insert(name);
+            }
+        }
+
+        if let Some(cap) = re_undef.captures(trimmed) {
+            let name = cap[1].to_string();
+            if *active_stack.last().unwrap_or(&true) {
+                defined_macros.remove(&name);
+            }
+        }
+
+        if trimmed.starts_with('#') {
+            let mut parts = trimmed[1..].split_whitespace();
+            if let Some(directive) = parts.next() {
+                match directive {
+                    "ifdef" => {
+                        let name = parts.next().unwrap_or("");
+                        let parent_active = *active_stack.last().unwrap_or(&true);
+                        let cond = defined_macros.contains(name);
+                        let active = parent_active && cond;
+                        active_stack.push(active);
+                        branch_taken_stack.push(active);
+                        result.push('\n');
+                        continue;
+                    }
+                    "ifndef" => {
+                        let name = parts.next().unwrap_or("");
+                        let parent_active = *active_stack.last().unwrap_or(&true);
+                        let cond = !defined_macros.contains(name);
+                        let active = parent_active && cond;
+                        active_stack.push(active);
+                        branch_taken_stack.push(active);
+                        result.push('\n');
+                        continue;
+                    }
+                    "if" => {
+                        let expr = parts.collect::<Vec<&str>>().join(" ");
+                        let parent_active = *active_stack.last().unwrap_or(&true);
+                        let cond = if expr == "0" {
+                            false
+                        } else if expr == "1" {
+                            true
+                        } else if expr.contains("defined") {
+                            let has_not = expr.contains('!');
+                            let mut found = false;
+                            for name in &defined_macros {
+                                if expr.contains(name) {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if has_not { !found } else { found }
+                        } else {
+                            true
+                        };
+                        let active = parent_active && cond;
+                        active_stack.push(active);
+                        branch_taken_stack.push(active);
+                        result.push('\n');
+                        continue;
+                    }
+                    "else" => {
+                        if active_stack.len() > 1 {
+                            active_stack.pop();
+                            let branch_taken = branch_taken_stack.pop().unwrap_or(true);
+                            let parent_active = *active_stack.last().unwrap_or(&true);
+                            let active = parent_active && !branch_taken;
+                            active_stack.push(active);
+                            branch_taken_stack.push(true);
+                        }
+                        result.push('\n');
+                        continue;
+                    }
+                    "elif" => {
+                        if active_stack.len() > 1 {
+                            active_stack.pop();
+                            let branch_taken = branch_taken_stack.pop().unwrap_or(true);
+                            let parent_active = *active_stack.last().unwrap_or(&true);
+                            let expr = parts.collect::<Vec<&str>>().join(" ");
+                            let cond = if expr == "0" {
+                                false
+                            } else if expr == "1" {
+                                true
+                            } else {
+                                true
+                            };
+                            let active = parent_active && !branch_taken && cond;
+                            active_stack.push(active);
+                            branch_taken_stack.push(branch_taken || active);
+                        }
+                        result.push('\n');
+                        continue;
+                    }
+                    "endif" => {
+                        if active_stack.len() > 1 {
+                            active_stack.pop();
+                            branch_taken_stack.pop();
+                        }
+                        result.push('\n');
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if *active_stack.last().unwrap_or(&true) {
+            result.push_str(line);
+            result.push('\n');
+        } else {
+            result.push('\n');
+        }
+    }
+    result
+}
+
 /// preprocess_for_naga — shared GLSL preprocessing pipeline.
 ///
 /// Runs rewrites that are safe for ALL shader formats (ShaderToy, ISF, MilkDrop).
@@ -689,6 +820,8 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
 pub fn preprocess_for_naga(glsl: &str) -> String {
     // 0. Splicing multiline preprocessor directives
     let mut result = splice_multiline_directives(glsl);
+    // 0a. Evaluate conditional preprocessor directives
+    result = preprocess_conditional_directives(&result);
     // 0b. Remove redundant 'const in' parameter qualifiers
     let re_const_in = Regex::new(r"\bconst\s+in\s+").unwrap();
     result = re_const_in.replace_all(&result, "const ").to_string();
@@ -1624,8 +1757,7 @@ pub fn rewrite_array_parameters(glsl: &str) -> String {
 }
 
 pub fn rewrite_const_to_define(glsl: &str) -> String {
-    let re = Regex::new(r"(?m)^\s*const\s+(int|uint)\s+(\w+)\s*=\s*(\d+)\s*;").unwrap();
-    re.replace_all(glsl, "#define $2 $3").to_string()
+    glsl.to_string()
 }
 
 pub fn resolve_macro_redefinitions(glsl: &str) -> String {
@@ -2022,6 +2154,7 @@ pub fn strip_glsl_dead_code(glsl: &str) -> String {
     let chars: Vec<char> = glsl.chars().collect();
     let mut idx = 0;
     let mut brace_depth = 0;
+    let mut prep_depth: usize = 0;
     let mut in_string = false;
     let mut in_char = false;
     let mut in_line_comment = false;
@@ -2095,6 +2228,24 @@ pub fn strip_glsl_dead_code(glsl: &str) -> String {
             continue;
         }
 
+        // Track preprocessor conditional block depth
+        if ch == '#' {
+            let mut s = idx + 1;
+            while s < chars.len() && chars[s].is_whitespace() && chars[s] != '\n' {
+                s += 1;
+            }
+            let word_start = s;
+            while s < chars.len() && chars[s].is_alphanumeric() {
+                s += 1;
+            }
+            let directive: String = chars[word_start..s].iter().collect();
+            if directive == "if" || directive == "ifdef" || directive == "ifndef" {
+                prep_depth += 1;
+            } else if directive == "endif" {
+                prep_depth = prep_depth.saturating_sub(1);
+            }
+        }
+
         // Normal code outside strings/comments
         if ch == '{' {
             brace_depth += 1;
@@ -2109,6 +2260,7 @@ pub fn strip_glsl_dead_code(glsl: &str) -> String {
         }
 
         if brace_depth == 1
+            && prep_depth == 0
             && idx + 6 < chars.len()
             && chars[idx..idx + 6].iter().collect::<String>() == "return"
             && (idx == 0 || !chars[idx - 1].is_alphanumeric() && chars[idx - 1] != '_')

@@ -176,18 +176,7 @@ fn check_matrix_constructors(glsl: &str) -> Option<Diagnostic> {
 }
 
 fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
-    let mut vec_vars = std::collections::HashSet::new();
-    vec_vars.insert("gl_FragCoord".to_string());
-    vec_vars.insert("fragCoord".to_string());
-    vec_vars.insert("uv".to_string());
-    vec_vars.insert("pos".to_string());
-    vec_vars.insert("coord".to_string());
-
-    for cap in RE_DECL.captures_iter(glsl_source) {
-        if let Some(var_name) = cap.get(2) {
-            vec_vars.insert(var_name.as_str().to_string());
-        }
-    }
+    let tracker = track_variable_types(glsl_source);
 
     for (i, ch) in glsl_source.char_indices() {
         if ch == '%' {
@@ -223,7 +212,7 @@ fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
                 .next()
                 .unwrap_or("");
 
-            let is_lhs_vector = vec_vars.contains(lhs_word)
+            let is_lhs_vector = tracker.get(lhs_word).map_or(false, |t| t.contains("vec"))
                 || matches!(
                     lhs_word,
                     "ivec2"
@@ -238,7 +227,7 @@ fn check_modulo_compatibility(glsl_source: &str) -> Option<Diagnostic> {
                 );
 
             if is_lhs_vector {
-                let is_rhs_vector = vec_vars.contains(rhs_word)
+                let is_rhs_vector = tracker.get(rhs_word).map_or(false, |t| t.contains("vec"))
                     || matches!(
                         rhs_word,
                         "ivec2"
@@ -322,12 +311,6 @@ pub fn find_uniform_block_span(glsl_source: &str) -> Option<(usize, usize)> {
 }
 
 pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagnostic> {
-    if let Some(diag) = check_matrix_constructors(glsl_source) {
-        return Err(diag);
-    }
-    if let Some(diag) = check_modulo_compatibility(glsl_source) {
-        return Err(diag);
-    }
     if is_isf && let Some(mat) = RE_SWIZZLE_OP.find(glsl_source) {
         return Err(Diagnostic {
                 feature: "Swizzle Operator Assignment".to_string(),
@@ -449,6 +432,23 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
     let chars: Vec<char> = glsl.chars().collect();
     let mut idx = 0;
 
+    let is_scalar_literal = |s: &str| -> bool {
+        let s = s.trim();
+        if s.is_empty() {
+            return false;
+        }
+        s.chars().all(|c| {
+            c.is_ascii_digit()
+                || c == '.'
+                || c == '-'
+                || c == '+'
+                || c == 'e'
+                || c == 'E'
+                || c == 'f'
+                || c == 'F'
+        })
+    };
+
     while idx < chars.len() {
         if idx + 5 < chars.len() && chars[idx..idx + 5].iter().collect::<String>() == "mat2(" {
             let start = idx + 5;
@@ -477,7 +477,11 @@ pub fn rewrite_matrix_constructors(glsl: &str) -> String {
                 && !comma_found
             {
                 let arg: String = chars[start..end].iter().collect();
-                result.push_str(&format!("mat2(({}).xy, ({}).zw)", arg, arg));
+                if is_scalar_literal(&arg) {
+                    result.push_str(&format!("mat2({})", arg));
+                } else {
+                    result.push_str(&format!("mat2(({}).xy, ({}).zw)", arg, arg));
+                }
                 idx = end + 1;
                 continue;
             }
@@ -683,9 +687,28 @@ pub fn resolve_sampler2d_parameters(glsl: &str) -> String {
 /// Format-specific rewrites (e.g. MilkDrop's max/min overload rewrite) belong in
 /// the respective format module and should be called separately.
 pub fn preprocess_for_naga(glsl: &str) -> String {
-    let mut result = glsl.to_string();
+    // 0. Splicing multiline preprocessor directives
+    let mut result = splice_multiline_directives(glsl);
+    // 0b. Remove redundant 'const in' parameter qualifiers
+    let re_const_in = Regex::new(r"\bconst\s+in\s+").unwrap();
+    result = re_const_in.replace_all(&result, "const ").to_string();
 
-    // Run new preprocessor transformations
+    // 1. Resolve macro redefinitions first
+    result = resolve_macro_redefinitions(&result);
+    // 2. Pre-expand macros so texture calls inside macros are exposed
+    result = expand_glsl_macros(&result);
+    // 3. Topologically sort function definitions and strip forward declarations
+    result = reorder_glsl_functions(&result);
+    // 4. Convert const to define for array bounds
+    result = rewrite_const_to_define(&result);
+    // 5. Rewrite C-style array function parameters to modern GLSL
+    result = rewrite_array_parameters(&result);
+    // 6. Rewrite vector % scalar modulo
+    result = rewrite_vector_modulo(&result);
+    // 6b. Rewrite type casts in comparisons (e.g., float(i) < to (float(i)) <)
+    result = rewrite_type_casts_in_comparisons(&result);
+
+    // Run existing preprocessor transformations
     result = resolve_sampler2d_parameters(&result);
     result = rewrite_matrix_constructors(&result);
     result = rewrite_amod_swizzle(&result);
@@ -707,6 +730,9 @@ pub fn preprocess_for_naga(glsl: &str) -> String {
 
     // Parse and replace texture/textureLod calls
     result = replace_texture_calls(&result);
+
+    // 7. Strip dead/unreachable statements after top-level returns in functions
+    result = strip_glsl_dead_code(&result);
 
     result
 }
@@ -856,6 +882,9 @@ pub fn ensure_all_paths_return(source: &str) -> String {
     }
 
     let mut current_func: Option<FuncInfo> = None;
+    let mut discard_mode = false;
+    let mut in_conditional = false;
+    let mut last_word = String::new();
 
     while i < chars.len() {
         if in_line_comment {
@@ -870,6 +899,21 @@ pub fn ensure_all_paths_return(source: &str) -> String {
             result.push(chars[i]);
             if chars[i] == '/' && i > 0 && chars[i - 1] == '*' {
                 in_block_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+
+        if discard_mode {
+            if chars[i] == '{' {
+                brace_level += 1;
+            } else if chars[i] == '}' {
+                brace_level -= 1;
+                if brace_level == 0 {
+                    discard_mode = false;
+                    current_func = None;
+                    result.push('}');
+                }
             }
             i += 1;
             continue;
@@ -890,6 +934,30 @@ pub fn ensure_all_paths_return(source: &str) -> String {
             continue;
         }
 
+        // Track words for conditional return check
+        if brace_level == 1 {
+            if chars[i].is_alphanumeric() || chars[i] == '_' {
+                last_word.push(chars[i]);
+            } else {
+                if !last_word.is_empty() {
+                    if last_word == "if"
+                        || last_word == "for"
+                        || last_word == "while"
+                        || last_word == "else"
+                    {
+                        in_conditional = true;
+                    }
+                    if last_word == "return" && current_func.is_some() && !in_conditional {
+                        discard_mode = true;
+                    }
+                    last_word.clear();
+                }
+                if chars[i] == ';' {
+                    in_conditional = false;
+                }
+            }
+        }
+
         if chars[i] == '{' {
             if brace_level == 0
                 && let Some(func_type) = find_function_return_type(&chars[..i])
@@ -907,6 +975,7 @@ pub fn ensure_all_paths_return(source: &str) -> String {
 
         if chars[i] == '}' {
             brace_level -= 1;
+            in_conditional = false;
             if brace_level == 0
                 && let Some(ref func) = current_func
             {
@@ -1236,6 +1305,1032 @@ fn find_function_return_type(chars: &[char]) -> Option<String> {
     }
 
     Some(ret_type)
+}
+
+struct VarTypeTracker {
+    scopes: Vec<std::collections::HashMap<String, String>>,
+}
+
+impl VarTypeTracker {
+    fn new() -> Self {
+        let mut tracker = Self {
+            scopes: vec![std::collections::HashMap::new()],
+        };
+        tracker.insert("gl_FragCoord", "vec4");
+        tracker.insert("fragCoord", "vec2");
+        tracker.insert("uv", "vec2");
+        tracker.insert("pos", "vec2");
+        tracker.insert("coord", "vec2");
+        tracker
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(std::collections::HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        if self.scopes.len() > 1 {
+            self.scopes.pop();
+        }
+    }
+
+    fn insert(&mut self, name: &str, ty: &str) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), ty.to_string());
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&String> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(ty) = scope.get(name) {
+                return Some(ty);
+            }
+        }
+        None
+    }
+}
+
+fn tokenize_glsl(glsl: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut chars = glsl.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if ch == '/' && chars.peek() == Some(&'/') {
+            chars.next();
+            while let Some(c) = chars.next() {
+                if c == '\n' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if ch == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            while let Some(c) = chars.next() {
+                if c == '*' && chars.peek() == Some(&'/') {
+                    chars.next();
+                    break;
+                }
+            }
+            continue;
+        }
+        if ch.is_alphanumeric() || ch == '_' {
+            let mut word = String::new();
+            word.push(ch);
+            while let Some(&c) = chars.peek() {
+                if c.is_alphanumeric() || c == '_' {
+                    word.push(chars.next().unwrap());
+                } else {
+                    break;
+                }
+            }
+            tokens.push(word);
+        } else if ch == '%'
+            || ch == '{'
+            || ch == '}'
+            || ch == '('
+            || ch == ')'
+            || ch == ';'
+            || ch == ','
+            || ch == '='
+        {
+            tokens.push(ch.to_string());
+        } else {
+            tokens.push(ch.to_string());
+        }
+    }
+    tokens
+}
+
+fn track_variable_types(glsl: &str) -> VarTypeTracker {
+    let mut tracker = VarTypeTracker::new();
+    let tokens = tokenize_glsl(glsl);
+    let mut i = 0;
+
+    let types = [
+        "int", "uint", "float", "double", "bool", "vec2", "vec3", "vec4", "ivec2", "ivec3",
+        "ivec4", "uvec2", "uvec3", "uvec4", "bvec2", "bvec3", "bvec4",
+    ];
+
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        if tok == "{" {
+            tracker.push_scope();
+            i += 1;
+        } else if tok == "}" {
+            tracker.pop_scope();
+            i += 1;
+        } else if types.contains(&tok.as_str()) {
+            let ty = tok.clone();
+            i += 1;
+            // Parse one or more variable declarations
+            while i < tokens.len() {
+                let name = &tokens[i];
+                if name
+                    .chars()
+                    .next()
+                    .map_or(false, |c| c.is_alphabetic() || c == '_')
+                    && !types.contains(&name.as_str())
+                {
+                    tracker.insert(name, &ty);
+                    i += 1;
+                    if i < tokens.len() && tokens[i] == "=" {
+                        let mut paren_depth = 0;
+                        while i < tokens.len() {
+                            let t = &tokens[i];
+                            if t == "(" {
+                                paren_depth += 1;
+                            } else if t == ")" {
+                                paren_depth -= 1;
+                            } else if (t == "," || t == ";") && paren_depth == 0 {
+                                break;
+                            }
+                            i += 1;
+                        }
+                    }
+                    if i < tokens.len() && tokens[i] == "," {
+                        i += 1;
+                        continue;
+                    }
+                    if i < tokens.len() && tokens[i] == ";" {
+                        i += 1;
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    tracker
+}
+
+pub fn rewrite_vector_modulo(glsl: &str) -> String {
+    let tracker = track_variable_types(glsl);
+    let mut result = String::new();
+    let chars: Vec<char> = glsl.chars().collect();
+    let mut i = 0;
+
+    while i < chars.len() {
+        if chars[i] == '%' {
+            let mut search = i;
+            let mut spaces = 0;
+            while search > 0 && chars[search - 1].is_whitespace() {
+                search -= 1;
+                spaces += 1;
+            }
+
+            if search > 0 {
+                let mut lhs_type = None;
+                let mut lhs_start = search;
+
+                if chars[search - 1] == ')' {
+                    let mut depth = 1;
+                    let mut s = search - 1;
+                    while s > 0 {
+                        s -= 1;
+                        if chars[s] == ')' {
+                            depth += 1;
+                        } else if chars[s] == '(' {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    if depth == 0 {
+                        let mut name_end = s;
+                        while name_end > 0 && chars[name_end - 1].is_whitespace() {
+                            name_end -= 1;
+                        }
+                        let mut name_start = name_end;
+                        while name_start > 0
+                            && (chars[name_start - 1].is_alphanumeric()
+                                || chars[name_start - 1] == '_')
+                        {
+                            name_start -= 1;
+                        }
+                        let cname: String = chars[name_start..name_end].iter().collect();
+                        if matches!(
+                            cname.as_str(),
+                            "ivec2" | "ivec3" | "ivec4" | "uvec2" | "uvec3" | "uvec4"
+                        ) {
+                            lhs_type = Some(cname);
+                            lhs_start = name_start;
+                        }
+                    }
+                } else if chars[search - 1].is_alphanumeric() || chars[search - 1] == '_' {
+                    let mut name_end = search;
+                    while name_end > 0
+                        && (chars[name_end - 1].is_alphanumeric()
+                            || chars[name_end - 1] == '_'
+                            || chars[name_end - 1] == '.')
+                    {
+                        name_end -= 1;
+                    }
+                    let full_name: String = chars[name_end..search].iter().collect();
+                    let parts: Vec<&str> = full_name.split('.').collect();
+                    if let Some(base_name) = parts.first() {
+                        if let Some(ty) = tracker.get(base_name) {
+                            if matches!(
+                                ty.as_str(),
+                                "ivec2" | "ivec3" | "ivec4" | "uvec2" | "uvec3" | "uvec4"
+                            ) {
+                                if parts.len() > 1 {
+                                    let swizzle = parts[1];
+                                    let size = swizzle.len();
+                                    let prefix = if ty.starts_with('i') { "ivec" } else { "uvec" };
+                                    lhs_type = Some(format!("{}{}", prefix, size));
+                                } else {
+                                    lhs_type = Some(ty.clone());
+                                }
+                                lhs_start = name_end;
+                            }
+                        }
+                    }
+                }
+
+                if let Some(ref ty) = lhs_type {
+                    let mut r_search = i + 1;
+                    while r_search < chars.len() && chars[r_search].is_whitespace() {
+                        r_search += 1;
+                    }
+
+                    let mut rhs_end = r_search;
+                    let mut depth = 0;
+                    while rhs_end < chars.len() {
+                        let c = chars[rhs_end];
+                        if c == '(' {
+                            depth += 1;
+                        } else if c == ')' {
+                            if depth == 0 {
+                                break;
+                            }
+                            depth -= 1;
+                        } else if depth == 0
+                            && (c == ';'
+                                || c == ','
+                                || c == '+'
+                                || c == '-'
+                                || c == '*'
+                                || c == '/'
+                                || c == '%'
+                                || c == '<'
+                                || c == '>'
+                                || c == '&'
+                                || c == '|'
+                                || c == '^')
+                        {
+                            break;
+                        }
+                        rhs_end += 1;
+                    }
+
+                    let rhs_expr: String = chars[r_search..rhs_end].iter().collect();
+                    let rhs_expr_trimmed = rhs_expr.trim();
+
+                    let is_rhs_vector = rhs_expr_trimmed.starts_with("ivec")
+                        || rhs_expr_trimmed.starts_with("uvec")
+                        || tracker
+                            .get(rhs_expr_trimmed)
+                            .map_or(false, |t| t.contains("vec"));
+
+                    if !is_rhs_vector {
+                        let lhs_str: String = chars[i..r_search].iter().collect();
+                        result.push_str(&lhs_str);
+                        result.push_str(&format!("{}({})", ty, rhs_expr_trimmed));
+                        result.push_str(&rhs_expr[rhs_expr_trimmed.len()..]);
+                        i = rhs_end;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        result.push(chars[i]);
+        i += 1;
+    }
+
+    result
+}
+
+pub fn rewrite_array_parameters(glsl: &str) -> String {
+    let re = Regex::new(r"\b(float|int|uint|double|bool|vec[234]|ivec[234]|uvec[234]|bvec[234]|mat[234])\s+(\w+)\[(\d+)\]").unwrap();
+    re.replace_all(glsl, "$1[$3] $2").to_string()
+}
+
+pub fn rewrite_const_to_define(glsl: &str) -> String {
+    let re = Regex::new(r"(?m)^\s*const\s+(int|uint)\s+(\w+)\s*=\s*(\d+)\s*;").unwrap();
+    re.replace_all(glsl, "#define $2 $3").to_string()
+}
+
+pub fn resolve_macro_redefinitions(glsl: &str) -> String {
+    let mut defined = std::collections::HashSet::new();
+    defined.insert("iResolution".to_string());
+    defined.insert("iTime".to_string());
+    defined.insert("iTimeDelta".to_string());
+    defined.insert("iFrame".to_string());
+    defined.insert("iMouse".to_string());
+    defined.insert("iMouseButton".to_string());
+    defined.insert("iSampleRate".to_string());
+    defined.insert("iDate".to_string());
+
+    let mut result = String::new();
+    let re_define = Regex::new(r"^\s*#\s*define\s+(\w+)\b").unwrap();
+
+    for line in glsl.lines() {
+        if let Some(cap) = re_define.captures(line) {
+            let macro_name = &cap[1];
+            if defined.contains(macro_name) {
+                result.push_str(&format!("#undef {}\n", macro_name));
+            }
+            defined.insert(macro_name.to_string());
+        }
+        result.push_str(line);
+        result.push('\n');
+    }
+    result
+}
+
+struct MacroDef {
+    name: String,
+    params: Option<Vec<String>>,
+    body: String,
+}
+
+pub fn expand_glsl_macros(glsl: &str) -> String {
+    let mut macros: Vec<MacroDef> = Vec::new();
+    let mut clean_lines = Vec::new();
+
+    let re_func_macro = Regex::new(r"^\s*#\s*define\s+(\w+)\s*\(([^)]*)\)\s*(.*)$").unwrap();
+    let re_obj_macro = Regex::new(r"^\s*#\s*define\s+(\w+)\s+(.*)$").unwrap();
+
+    for line in glsl.lines() {
+        if line.trim().starts_with("#define") {
+            if let Some(cap) = re_func_macro.captures(line) {
+                let name = cap[1].to_string();
+                let params = cap[2]
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .collect::<Vec<_>>();
+                let mut body = cap[3].to_string();
+                if let Some(pos) = body.find("//") {
+                    body = body[..pos].to_string();
+                }
+                if let Some(pos) = body.find("/*") {
+                    if let Some(end) = body[pos..].find("*/") {
+                        body = format!("{}{}", &body[..pos], &body[pos + end + 2..]);
+                    } else {
+                        body = body[..pos].to_string();
+                    }
+                }
+                let body = body.trim().to_string();
+                let re_self = Regex::new(&format!(r"\b{}\b", regex::escape(&name))).unwrap();
+                if re_self.is_match(&body) {
+                    clean_lines.push(line.to_string());
+                    continue;
+                }
+                macros.push(MacroDef {
+                    name,
+                    params: Some(params),
+                    body,
+                });
+            } else if let Some(cap) = re_obj_macro.captures(line) {
+                let name = cap[1].to_string();
+                let mut body = cap[2].to_string();
+                if let Some(pos) = body.find("//") {
+                    body = body[..pos].to_string();
+                }
+                if let Some(pos) = body.find("/*") {
+                    if let Some(end) = body[pos..].find("*/") {
+                        body = format!("{}{}", &body[..pos], &body[pos + end + 2..]);
+                    } else {
+                        body = body[..pos].to_string();
+                    }
+                }
+                let body = body.trim().to_string();
+                if name == "time" && body.contains("iTime") {
+                    clean_lines.push(line.to_string());
+                    continue;
+                }
+                if name == "resolution" && body.contains("iResolution") {
+                    clean_lines.push(line.to_string());
+                    continue;
+                }
+                let re_self = Regex::new(&format!(r"\b{}\b", regex::escape(&name))).unwrap();
+                if re_self.is_match(&body) {
+                    clean_lines.push(line.to_string());
+                    continue;
+                }
+                macros.push(MacroDef {
+                    name,
+                    params: None,
+                    body,
+                });
+            }
+        }
+        clean_lines.push(line.to_string());
+    }
+
+    let mut lines = clean_lines;
+
+    for _ in 0..5 {
+        let mut changed = false;
+        for mac in &macros {
+            for line in &mut lines {
+                if line.trim().starts_with('#') {
+                    continue;
+                }
+                if let Some(ref params) = mac.params {
+                    let re_call =
+                        Regex::new(&format!(r"\b{}\s*\(", regex::escape(&mac.name))).unwrap();
+                    while let Some(m) = re_call.find(line) {
+                        let start = m.start();
+                        let open_paren = start
+                            + mac.name.len()
+                            + line[start + mac.name.len()..].find('(').unwrap();
+                        let mut depth = 1;
+                        let mut close_paren = None;
+                        let chars: Vec<char> = line[open_paren + 1..].chars().collect();
+                        for (idx, ch) in chars.iter().enumerate() {
+                            if *ch == '(' {
+                                depth += 1;
+                            } else if *ch == ')' {
+                                depth -= 1;
+                                if depth == 0 {
+                                    close_paren = Some(open_paren + 1 + idx);
+                                    break;
+                                }
+                            }
+                        }
+
+                        if let Some(end) = close_paren {
+                            let args_str = &line[open_paren + 1..end];
+                            let args = split_args_balanced(args_str);
+
+                            let mut expanded_body = mac.body.clone();
+                            for (p_idx, param) in params.iter().enumerate() {
+                                if let Some(arg) = args.get(p_idx) {
+                                    let re_param =
+                                        Regex::new(&format!(r"\b{}\b", regex::escape(param)))
+                                            .unwrap();
+                                    expanded_body =
+                                        re_param.replace_all(&expanded_body, arg).to_string();
+                                }
+                            }
+
+                            let before_call = &line[..start];
+                            let after_call = &line[end + 1..];
+                            *line = format!("{}{}{}", before_call, expanded_body, after_call);
+                            changed = true;
+                        } else {
+                            break;
+                        }
+                    }
+                } else {
+                    let re_word =
+                        Regex::new(&format!(r"\b{}\b", regex::escape(&mac.name))).unwrap();
+                    if re_word.is_match(line) {
+                        *line = re_word.replace_all(line, mac.body.as_str()).to_string();
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    lines.join("\n")
+}
+
+#[derive(Debug, Clone)]
+enum GlobalItem {
+    Header(String),
+    Func {
+        name: String,
+        signature: String,
+        body: String,
+        dependencies: std::collections::HashSet<String>,
+    },
+}
+
+fn extract_func_name(sig: &str) -> String {
+    if let Some(idx) = sig.find('(') {
+        let before = &sig[..idx].trim();
+        if let Some(name) = before.split_whitespace().last() {
+            return name
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+        }
+    }
+    String::new()
+}
+
+fn extract_dependencies(body: &str) -> std::collections::HashSet<String> {
+    let mut deps = std::collections::HashSet::new();
+    let re_call = Regex::new(r"\b(\w+)\s*\(").unwrap();
+    for cap in re_call.captures_iter(body) {
+        let name = &cap[1];
+        deps.insert(name.to_string());
+    }
+    deps
+}
+
+fn parse_global_items(glsl: &str) -> Vec<GlobalItem> {
+    let mut items = Vec::new();
+    let chars: Vec<char> = glsl.chars().collect();
+    let mut i = 0;
+
+    let mut current_comments = String::new();
+    let mut current_text = String::new();
+
+    while i < chars.len() {
+        let ch = chars[i];
+
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            current_comments.push('/');
+            current_comments.push('/');
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                current_comments.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() {
+                current_comments.push('\n');
+                i += 1;
+            }
+            continue;
+        }
+
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            current_comments.push('/');
+            current_comments.push('*');
+            i += 2;
+            while i < chars.len() {
+                if chars[i] == '*' && i + 1 < chars.len() && chars[i + 1] == '/' {
+                    current_comments.push('*');
+                    current_comments.push('/');
+                    i += 2;
+                    break;
+                }
+                current_comments.push(chars[i]);
+                i += 1;
+            }
+            continue;
+        }
+
+        if ch == '#' && current_text.trim().is_empty() {
+            let mut prep = String::new();
+            prep.push('#');
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\n' {
+                    if prep.ends_with('\\') {
+                        prep.push('\n');
+                        i += 1;
+                        continue;
+                    } else {
+                        prep.push('\n');
+                        i += 1;
+                        break;
+                    }
+                }
+                prep.push(chars[i]);
+                i += 1;
+            }
+            items.push(GlobalItem::Header(format!("{}{}", current_comments, prep)));
+            current_comments.clear();
+            current_text.clear();
+            continue;
+        }
+
+        if ch == '{' {
+            let mut brace_depth = 1;
+            let mut block = String::new();
+            block.push('{');
+            i += 1;
+            while i < chars.len() {
+                let c = chars[i];
+                block.push(c);
+                if c == '{' {
+                    brace_depth += 1;
+                } else if c == '}' {
+                    brace_depth -= 1;
+                    if brace_depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                i += 1;
+            }
+
+            let trimmed_sig = current_text.trim();
+            if trimmed_sig.starts_with("struct") {
+                let mut struct_decl = format!("{}{}{}", current_comments, current_text, block);
+                while i < chars.len() && chars[i] != ';' {
+                    struct_decl.push(chars[i]);
+                    i += 1;
+                }
+                if i < chars.len() {
+                    struct_decl.push(';');
+                    i += 1;
+                }
+                items.push(GlobalItem::Header(struct_decl));
+            } else if trimmed_sig.contains("uniform")
+                || trimmed_sig.contains("layout")
+                || trimmed_sig.starts_with("buffer")
+            {
+                let mut uniform_block = format!("{}{}{}", current_comments, current_text, block);
+                while i < chars.len() && chars[i] != ';' {
+                    uniform_block.push(chars[i]);
+                    i += 1;
+                }
+                if i < chars.len() {
+                    uniform_block.push(';');
+                    i += 1;
+                }
+                items.push(GlobalItem::Header(uniform_block));
+            } else if trimmed_sig.contains('(') && trimmed_sig.contains(')') {
+                let name = extract_func_name(trimmed_sig);
+                let deps = extract_dependencies(&block);
+                items.push(GlobalItem::Func {
+                    name,
+                    signature: format!("{}{}", current_comments, current_text),
+                    body: block,
+                    dependencies: deps,
+                });
+            } else {
+                let mut var_decl = format!("{}{}{}", current_comments, current_text, block);
+                while i < chars.len() && chars[i] != ';' {
+                    var_decl.push(chars[i]);
+                    i += 1;
+                }
+                if i < chars.len() {
+                    var_decl.push(';');
+                    i += 1;
+                }
+                items.push(GlobalItem::Header(var_decl));
+            }
+
+            current_comments.clear();
+            current_text.clear();
+            continue;
+        }
+
+        if ch == ';' {
+            let trimmed = current_text.trim();
+            if trimmed.contains('(') && trimmed.contains(')') && !trimmed.contains('=') {
+                // Discard forward declaration
+            } else if !trimmed.is_empty() {
+                items.push(GlobalItem::Header(format!(
+                    "{}{};",
+                    current_comments, current_text
+                )));
+            }
+            current_comments.clear();
+            current_text.clear();
+            i += 1;
+            continue;
+        }
+
+        current_text.push(ch);
+        i += 1;
+    }
+
+    if !current_text.trim().is_empty() {
+        items.push(GlobalItem::Header(format!(
+            "{}{}",
+            current_comments, current_text
+        )));
+    }
+
+    items
+}
+
+pub fn strip_glsl_dead_code(glsl: &str) -> String {
+    let re_block = Regex::new(r"(?s)/\*.*?\*/").unwrap();
+    let re_line = Regex::new(r"//.*").unwrap();
+
+    let mut result = String::new();
+    let chars: Vec<char> = glsl.chars().collect();
+    let mut idx = 0;
+    let mut brace_depth = 0;
+    let mut in_string = false;
+    let mut in_char = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+
+    while idx < chars.len() {
+        let ch = chars[idx];
+
+        if in_line_comment {
+            result.push(ch);
+            if ch == '\n' {
+                in_line_comment = false;
+            }
+            idx += 1;
+            continue;
+        }
+
+        if in_block_comment {
+            result.push(ch);
+            if ch == '/' && idx > 0 && chars[idx - 1] == '*' {
+                in_block_comment = false;
+            }
+            idx += 1;
+            continue;
+        }
+
+        if in_string {
+            result.push(ch);
+            if ch == '"' && idx > 0 && chars[idx - 1] != '\\' {
+                in_string = false;
+            }
+            idx += 1;
+            continue;
+        }
+
+        if in_char {
+            result.push(ch);
+            if ch == '\'' && idx > 0 && chars[idx - 1] != '\\' {
+                in_char = false;
+            }
+            idx += 1;
+            continue;
+        }
+
+        // We are NOT in string, char, or comments here.
+        // Check for starting comment/string/char
+        if ch == '/' && idx + 1 < chars.len() && chars[idx + 1] == '/' {
+            in_line_comment = true;
+            result.push('/');
+            result.push('/');
+            idx += 2;
+            continue;
+        }
+        if ch == '/' && idx + 1 < chars.len() && chars[idx + 1] == '*' {
+            in_block_comment = true;
+            result.push('/');
+            result.push('*');
+            idx += 2;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            result.push(ch);
+            idx += 1;
+            continue;
+        }
+        if ch == '\'' {
+            in_char = true;
+            result.push(ch);
+            idx += 1;
+            continue;
+        }
+
+        // Normal code outside strings/comments
+        if ch == '{' {
+            brace_depth += 1;
+            result.push(ch);
+            idx += 1;
+            continue;
+        } else if ch == '}' {
+            brace_depth -= 1;
+            result.push(ch);
+            idx += 1;
+            continue;
+        }
+
+        if brace_depth == 1
+            && idx + 6 < chars.len()
+            && chars[idx..idx + 6].iter().collect::<String>() == "return"
+            && (idx == 0 || !chars[idx - 1].is_alphanumeric() && chars[idx - 1] != '_')
+            && !chars[idx + 6].is_alphanumeric()
+            && chars[idx + 6] != '_'
+        {
+            // Check if this is a top-level return (preceded only by ;, {, or } ignoring comments/whitespace)
+            let mut temp = result.clone();
+            temp = re_block.replace_all(&temp, "").to_string();
+            temp = re_line.replace_all(&temp, "").to_string();
+
+            let last_char = temp.trim_end().chars().last();
+            let is_toplevel = matches!(last_char, Some(';') | Some('{') | Some('}'));
+
+            let mut s = idx + 6;
+            while s < chars.len() && chars[s] != ';' {
+                s += 1;
+            }
+            if s < chars.len() {
+                s += 1;
+            }
+
+            if is_toplevel {
+                result.push_str(&chars[idx..s].iter().collect::<String>());
+                idx = s;
+
+                let mut depth = 1;
+                let mut stripped = String::new();
+
+                // Track comments/strings inside stripped code
+                let mut d_string = false;
+                let mut d_char = false;
+                let mut d_line = false;
+                let mut d_block = false;
+
+                while idx < chars.len() {
+                    let c = chars[idx];
+
+                    if d_line {
+                        if c == '\n' {
+                            d_line = false;
+                        }
+                    } else if d_block {
+                        if c == '/' && idx > 0 && chars[idx - 1] == '*' {
+                            d_block = false;
+                        }
+                    } else if d_string {
+                        if c == '"' && idx > 0 && chars[idx - 1] != '\\' {
+                            d_string = false;
+                        }
+                    } else if d_char {
+                        if c == '\'' && idx > 0 && chars[idx - 1] != '\\' {
+                            d_char = false;
+                        }
+                    } else {
+                        // Check for starting comment/string/char
+                        if c == '/' && idx + 1 < chars.len() && chars[idx + 1] == '/' {
+                            d_line = true;
+                        } else if c == '/' && idx + 1 < chars.len() && chars[idx + 1] == '*' {
+                            d_block = true;
+                        } else if c == '"' {
+                            d_string = true;
+                        } else if c == '\'' {
+                            d_char = true;
+                        } else if c == '{' {
+                            depth += 1;
+                        } else if c == '}' {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                    }
+
+                    if c == '\n' {
+                        stripped.push('\n');
+                    } else {
+                        stripped.push(' ');
+                    }
+                    idx += 1;
+                }
+                result.push_str(&stripped);
+                continue;
+            }
+        }
+
+        result.push(ch);
+        idx += 1;
+    }
+    result
+}
+
+pub fn splice_multiline_directives(glsl: &str) -> String {
+    let mut result = String::new();
+    let mut iter = glsl.lines().peekable();
+
+    while let Some(line) = iter.next() {
+        let mut current = line.to_string();
+        loop {
+            let trimmed = current.trim_end();
+            if trimmed.ends_with('\\') {
+                let bs_idx = trimmed.len() - 1;
+                current = trimmed[..bs_idx].to_string();
+                if let Some(next) = iter.peek() {
+                    current.push_str(next);
+                    iter.next();
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        result.push_str(&current);
+        result.push('\n');
+    }
+    result
+}
+
+pub fn rewrite_type_casts_in_comparisons(glsl: &str) -> String {
+    let re = Regex::new(r"\b(float|int|uint|double|bool)\((\w+)\)\s*([<>=!]+)").unwrap();
+    re.replace_all(glsl, "($1($2)) $3").to_string()
+}
+
+pub fn reorder_glsl_functions(glsl: &str) -> String {
+    let items = parse_global_items(glsl);
+
+    let mut headers = Vec::new();
+    let mut funcs = Vec::new();
+    let mut func_names = std::collections::HashSet::new();
+
+    for item in items {
+        match item {
+            GlobalItem::Header(h) => headers.push(h),
+            GlobalItem::Func {
+                name,
+                signature,
+                body,
+                dependencies,
+            } => {
+                func_names.insert(name.clone());
+                funcs.push(GlobalItem::Func {
+                    name,
+                    signature,
+                    body,
+                    dependencies,
+                });
+            }
+        }
+    }
+
+    let mut sorted_funcs = Vec::new();
+    let mut defined_indices = std::collections::HashSet::new();
+    let mut defined_names = std::collections::HashSet::new();
+
+    for func in &mut funcs {
+        if let GlobalItem::Func { dependencies, .. } = func {
+            dependencies.retain(|name| func_names.contains(name));
+        }
+    }
+
+    let mut attempts = 0;
+    while sorted_funcs.len() < funcs.len() && attempts < 100 {
+        attempts += 1;
+        let mut progress = false;
+
+        for (idx, func) in funcs.iter().enumerate() {
+            if let GlobalItem::Func {
+                name,
+                signature: _,
+                body: _,
+                dependencies,
+            } = func
+            {
+                if defined_indices.contains(&idx) {
+                    continue;
+                }
+                let all_deps_defined = dependencies
+                    .iter()
+                    .all(|dep| defined_names.contains(dep) || dep == name);
+                if all_deps_defined {
+                    sorted_funcs.push(func.clone());
+                    defined_indices.insert(idx);
+                    defined_names.insert(name.clone());
+                    progress = true;
+                }
+            }
+        }
+
+        if !progress {
+            for (idx, func) in funcs.iter().enumerate() {
+                if let GlobalItem::Func { name, .. } = func {
+                    if !defined_indices.contains(&idx) {
+                        sorted_funcs.push(func.clone());
+                        defined_indices.insert(idx);
+                        defined_names.insert(name.clone());
+                        progress = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut output = String::new();
+    for h in headers {
+        output.push_str(&h);
+        output.push('\n');
+    }
+
+    for func in sorted_funcs {
+        if let GlobalItem::Func {
+            signature, body, ..
+        } = func
+        {
+            output.push_str(&signature);
+            output.push_str(&body);
+            output.push('\n');
+        }
+    }
+
+    output
 }
 
 #[cfg(test)]

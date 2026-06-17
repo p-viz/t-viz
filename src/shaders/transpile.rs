@@ -639,7 +639,7 @@ fn eval_preprocessor_expression(
         }
     } else {
         let trimmed = rewritten.trim();
-        if trimmed == "0" { false } else { true }
+        trimmed != "0"
     }
 }
 
@@ -674,8 +674,8 @@ pub fn preprocess_conditional_directives(glsl: &str) -> String {
             }
         }
 
-        if trimmed.starts_with('#') {
-            let mut parts = trimmed[1..].split_whitespace();
+        if let Some(stripped) = trimmed.strip_prefix('#') {
+            let mut parts = stripped.split_whitespace();
             if let Some(directive) = parts.next() {
                 match directive {
                     "ifdef" => {
@@ -1437,7 +1437,7 @@ fn tokenize_glsl(glsl: &str) -> Vec<String> {
         }
         if ch == '/' && chars.peek() == Some(&'/') {
             chars.next();
-            while let Some(c) = chars.next() {
+            for c in chars.by_ref() {
                 if c == '\n' {
                     break;
                 }
@@ -1465,16 +1465,6 @@ fn tokenize_glsl(glsl: &str) -> Vec<String> {
                 }
             }
             tokens.push(word);
-        } else if ch == '%'
-            || ch == '{'
-            || ch == '}'
-            || ch == '('
-            || ch == ')'
-            || ch == ';'
-            || ch == ','
-            || ch == '='
-        {
-            tokens.push(ch.to_string());
         } else {
             tokens.push(ch.to_string());
         }
@@ -1509,7 +1499,7 @@ fn track_variable_types(glsl: &str) -> VarTypeTracker {
                 if name
                     .chars()
                     .next()
-                    .map_or(false, |c| c.is_alphabetic() || c == '_')
+                    .is_some_and(|c| c.is_alphabetic() || c == '_')
                     && !types.contains(&name.as_str())
                 {
                     tracker.insert(name, &ty);
@@ -1556,15 +1546,12 @@ pub fn rewrite_vector_modulo(glsl: &str) -> String {
     while i < chars.len() {
         if chars[i] == '%' {
             let mut search = i;
-            let mut spaces = 0;
             while search > 0 && chars[search - 1].is_whitespace() {
                 search -= 1;
-                spaces += 1;
             }
 
             if search > 0 {
                 let mut lhs_type = None;
-                let mut lhs_start = search;
 
                 if chars[search - 1] == ')' {
                     let mut depth = 1;
@@ -1598,7 +1585,6 @@ pub fn rewrite_vector_modulo(glsl: &str) -> String {
                             "ivec2" | "ivec3" | "ivec4" | "uvec2" | "uvec3" | "uvec4"
                         ) {
                             lhs_type = Some(cname);
-                            lhs_start = name_start;
                         }
                     }
                 } else if chars[search - 1].is_alphanumeric() || chars[search - 1] == '_' {
@@ -1612,22 +1598,20 @@ pub fn rewrite_vector_modulo(glsl: &str) -> String {
                     }
                     let full_name: String = chars[name_end..search].iter().collect();
                     let parts: Vec<&str> = full_name.split('.').collect();
-                    if let Some(base_name) = parts.first() {
-                        if let Some(ty) = tracker.get(base_name) {
-                            if matches!(
-                                ty.as_str(),
-                                "ivec2" | "ivec3" | "ivec4" | "uvec2" | "uvec3" | "uvec4"
-                            ) {
-                                if parts.len() > 1 {
-                                    let swizzle = parts[1];
-                                    let size = swizzle.len();
-                                    let prefix = if ty.starts_with('i') { "ivec" } else { "uvec" };
-                                    lhs_type = Some(format!("{}{}", prefix, size));
-                                } else {
-                                    lhs_type = Some(ty.clone());
-                                }
-                                lhs_start = name_end;
-                            }
+                    if let Some(base_name) = parts.first()
+                        && let Some(ty) = tracker.get(base_name)
+                        && matches!(
+                            ty.as_str(),
+                            "ivec2" | "ivec3" | "ivec4" | "uvec2" | "uvec3" | "uvec4"
+                        )
+                    {
+                        if parts.len() > 1 {
+                            let swizzle = parts[1];
+                            let size = swizzle.len();
+                            let prefix = if ty.starts_with('i') { "ivec" } else { "uvec" };
+                            lhs_type = Some(format!("{}{}", prefix, size));
+                        } else {
+                            lhs_type = Some(ty.clone());
                         }
                     }
                 }
@@ -1675,7 +1659,7 @@ pub fn rewrite_vector_modulo(glsl: &str) -> String {
                         || rhs_expr_trimmed.starts_with("uvec")
                         || tracker
                             .get(rhs_expr_trimmed)
-                            .map_or(false, |t| t.contains("vec"));
+                            .is_some_and(|t| t.contains("vec"));
 
                     if !is_rhs_vector {
                         let lhs_str: String = chars[i..r_search].iter().collect();
@@ -2009,32 +1993,13 @@ fn parse_global_items(glsl: &str) -> Vec<GlobalItem> {
             }
 
             let trimmed_sig = current_text.trim();
-            if trimmed_sig.starts_with("struct") {
-                let mut struct_decl = format!("{}{}{}", current_comments, current_text, block);
-                while i < chars.len() && chars[i] != ';' {
-                    struct_decl.push(chars[i]);
-                    i += 1;
-                }
-                if i < chars.len() {
-                    struct_decl.push(';');
-                    i += 1;
-                }
-                items.push(GlobalItem::Header(struct_decl));
-            } else if trimmed_sig.contains("uniform")
-                || trimmed_sig.contains("layout")
-                || trimmed_sig.starts_with("buffer")
-            {
-                let mut uniform_block = format!("{}{}{}", current_comments, current_text, block);
-                while i < chars.len() && chars[i] != ';' {
-                    uniform_block.push(chars[i]);
-                    i += 1;
-                }
-                if i < chars.len() {
-                    uniform_block.push(';');
-                    i += 1;
-                }
-                items.push(GlobalItem::Header(uniform_block));
-            } else if trimmed_sig.contains('(') && trimmed_sig.contains(')') {
+            let is_func = trimmed_sig.contains('(')
+                && trimmed_sig.contains(')')
+                && !trimmed_sig.contains("layout")
+                && !trimmed_sig.contains("uniform")
+                && !trimmed_sig.contains("buffer")
+                && !trimmed_sig.contains("struct");
+            if is_func {
                 let name = extract_func_name(trimmed_sig);
                 let deps = extract_dependencies(&block);
                 items.push(GlobalItem::Func {
@@ -2044,16 +2009,16 @@ fn parse_global_items(glsl: &str) -> Vec<GlobalItem> {
                     dependencies: deps,
                 });
             } else {
-                let mut var_decl = format!("{}{}{}", current_comments, current_text, block);
+                let mut header_decl = format!("{}{}{}", current_comments, current_text, block);
                 while i < chars.len() && chars[i] != ';' {
-                    var_decl.push(chars[i]);
+                    header_decl.push(chars[i]);
                     i += 1;
                 }
                 if i < chars.len() {
-                    var_decl.push(';');
+                    header_decl.push(';');
                     i += 1;
                 }
-                items.push(GlobalItem::Header(var_decl));
+                items.push(GlobalItem::Header(header_decl));
             }
 
             current_comments.clear();
@@ -2448,14 +2413,13 @@ pub fn reorder_glsl_functions(glsl: &str) -> String {
 
         if !progress {
             for (idx, func) in funcs.iter().enumerate() {
-                if let GlobalItem::Func { name, .. } = func {
-                    if !defined_indices.contains(&idx) {
-                        sorted_funcs.push(func.clone());
-                        defined_indices.insert(idx);
-                        defined_names.insert(name.clone());
-                        progress = true;
-                        break;
-                    }
+                if let GlobalItem::Func { name, .. } = func
+                    && !defined_indices.contains(&idx)
+                {
+                    sorted_funcs.push(func.clone());
+                    defined_indices.insert(idx);
+                    defined_names.insert(name.clone());
+                    break;
                 }
             }
         }
@@ -2566,5 +2530,15 @@ mod tests {
             glsl_to_wgsl(glsl).is_ok(),
             "Naga 29 should accept valid GLSL 440"
         );
+    }
+
+    #[test]
+    fn test_parse_global_items_semicolon() {
+        let glsl = "layout(binding = 0) uniform AudioBlock {\n    float bass;\n};\nvoid main() {}";
+        let parsed = parse_global_items(glsl);
+        println!("PARSED: {:?}", parsed);
+        let reordered = reorder_glsl_functions(glsl);
+        println!("REORDERED:\n{}", reordered);
+        assert!(reordered.contains("};"), "Semicolon was stripped!");
     }
 }

@@ -769,17 +769,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         });
 
         fn find_files(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
-            if dir.is_dir() {
-                if let Ok(entries) = std::fs::read_dir(dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if path.is_dir() {
-                            find_files(&path, files);
-                        } else {
-                            let ext = path.extension().and_then(|s| s.to_str());
-                            if ext == Some("glsl") || ext == Some("json") {
-                                files.push(path);
-                            }
+            if dir.is_dir()
+                && let Ok(entries) = std::fs::read_dir(dir)
+            {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        find_files(&path, files);
+                    } else {
+                        let ext = path.extension().and_then(|s| s.to_str());
+                        if ext == Some("glsl") || ext == Some("json") {
+                            files.push(path);
                         }
                     }
                 }

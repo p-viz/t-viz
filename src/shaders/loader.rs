@@ -14,9 +14,6 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
         .unwrap_or("unknown")
         .to_string();
 
-    let isf_metadata;
-    let shadertoy_metadata;
-
     if format == ShaderFormat::GlslShaderToy {
         #[derive(serde::Deserialize)]
         struct ShaderToyJson {
@@ -83,7 +80,7 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
             }
         }
 
-        shadertoy_metadata = Some(super::ShaderToyMetadata {
+        let shadertoy_metadata = Some(super::ShaderToyMetadata {
             audio_channel,
             passes: json_data.renderpass,
         });
@@ -114,7 +111,7 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
         });
     }
 
-    isf_metadata = match super::isf::extract_isf_block(&content) {
+    let isf_metadata = match super::isf::extract_isf_block(&content) {
         Some(json_str) => match super::isf::deserialize_isf(&json_str) {
             Ok(metadata) => Some(metadata),
             Err(e) => {

@@ -313,3 +313,71 @@ impl VisualEffect for SpectrogramEffect {
         Some(&self.render_graph)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::RenderConfig;
+
+    #[test]
+    fn test_spectrogram_name() {
+        let effect = SpectrogramEffect::new();
+        assert_eq!(effect.name(), "Spectrogram");
+    }
+
+    #[test]
+    fn test_spectrogram_gpu_init() {
+        let has_gpu = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                flags: wgpu::InstanceFlags::default(),
+                memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+                backend_options: wgpu::BackendOptions::default(),
+                display: None,
+            });
+            instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .is_ok()
+        });
+
+        if !has_gpu {
+            return;
+        }
+
+        let (device, _queue) = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                flags: wgpu::InstanceFlags::default(),
+                memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+                backend_options: wgpu::BackendOptions::default(),
+                display: None,
+            });
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .unwrap();
+            adapter
+                .request_device(&wgpu::DeviceDescriptor::default())
+                .await
+                .unwrap()
+        });
+
+        let config = RenderConfig {
+            width: 80,
+            height: 80,
+            grid_width: 10,
+            grid_height: 10,
+            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            transition_speed: crate::renderer::TransitionSpeed::Standard,
+            grid_refresh_rate: 60,
+            enable_profiling: false,
+        };
+
+        let mut effect = SpectrogramEffect::new();
+        effect.init(&device, &config);
+        assert!(effect.uniform_buffer.is_some());
+        assert!(effect.texture.is_some());
+        assert!(effect.texture_view.is_some());
+    }
+}

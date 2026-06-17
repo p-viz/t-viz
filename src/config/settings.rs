@@ -94,3 +94,42 @@ pub fn parse_toggle(s: &str) -> Result<Toggle, String> {
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_toggle_valid_on() {
+        let ok_cases = ["on", "ON", "true", "True", "yes", "YES", "1"];
+        for s in ok_cases {
+            assert_eq!(parse_toggle(s), Ok(Toggle::On));
+        }
+    }
+
+    #[test]
+    fn test_parse_toggle_valid_off() {
+        let ok_cases = ["off", "OFF", "false", "False", "no", "NO", "0"];
+        for s in ok_cases {
+            assert_eq!(parse_toggle(s), Ok(Toggle::Off));
+        }
+    }
+
+    #[test]
+    fn test_parse_toggle_invalid() {
+        let err_cases = ["on_not", "yesyes", "2", "maybe", ""];
+        for s in err_cases {
+            assert!(parse_toggle(s).is_err());
+        }
+    }
+
+    #[test]
+    fn test_toggle_display_and_helpers() {
+        assert_eq!(Toggle::On.is_on(), true);
+        assert_eq!(Toggle::Off.is_on(), false);
+        assert_eq!(format!("{}", Toggle::On), "on");
+        assert_eq!(format!("{}", Toggle::Off), "off");
+        assert_eq!("on".parse::<Toggle>(), Ok(Toggle::On));
+        assert_eq!("off".parse::<Toggle>(), Ok(Toggle::Off));
+    }
+}

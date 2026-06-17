@@ -39,33 +39,17 @@ mod tests {
 
     #[test]
     fn test_seek_target_construction() {
-        let target = SeekTarget {
-            position: Duration::from_secs(30),
-        };
-        assert_eq!(target.position, Duration::from_secs(30));
-    }
+        // Test basic, zero, large, and sub-second duration construction
+        let cases = [
+            Duration::from_secs(30),
+            Duration::ZERO,
+            Duration::from_secs(999_999),
+            Duration::from_millis(1500),
+        ];
 
-    #[test]
-    fn test_seek_target_zero() {
-        let target = SeekTarget {
-            position: Duration::ZERO,
-        };
-        assert_eq!(target.position, Duration::ZERO);
-    }
-
-    #[test]
-    fn test_seek_target_large() {
-        let target = SeekTarget {
-            position: Duration::from_secs(999_999),
-        };
-        assert_eq!(target.position, Duration::from_secs(999_999));
-    }
-
-    #[test]
-    fn test_seek_target_millis() {
-        let target = SeekTarget {
-            position: Duration::from_millis(1500),
-        };
-        assert_eq!(target.position, Duration::from_secs_f64(1.5));
+        for &pos in &cases {
+            let target = SeekTarget { position: pos };
+            assert_eq!(target.position, pos);
+        }
     }
 }

@@ -478,4 +478,135 @@ mod tests {
         assert_eq!(res4, Some("track1.mp3".to_string()));
         assert_eq!(state.playlist.current_track_index, 0);
     }
+
+    #[test]
+    fn test_state_transitions_and_visualization() {
+        let mut state = EngineState::new();
+        assert_eq!(state.core.app_state, AppState::Loading);
+        assert!(!state.is_visualizing());
+
+        state.transition(AppState::Playing);
+        assert_eq!(state.core.app_state, AppState::Playing);
+        assert!(state.is_visualizing());
+
+        state.transition(AppState::Paused);
+        assert_eq!(state.core.app_state, AppState::Paused);
+        assert!(state.is_visualizing());
+
+        state.transition(AppState::Quitting);
+        assert_eq!(state.core.app_state, AppState::Quitting);
+        assert!(!state.is_visualizing());
+
+        // Demo mode overrides app_state visualization check
+        state.core.is_demo = true;
+        assert!(state.is_visualizing());
+    }
+
+    #[test]
+    fn test_playlist_advancement_and_repeat_modes() {
+        let mut state = EngineState::new();
+        state.set_playlist(vec![
+            "A.mp3".to_string(),
+            "B.mp3".to_string(),
+        ]);
+        assert_eq!(state.playlist.repeat_mode, RepeatMode::Off);
+
+        // Advance to next
+        assert_eq!(state.next_track(), Some("B.mp3".to_string()));
+        // Since we are at the end, next_track under RepeatMode::Off should be None
+        assert_eq!(state.next_track(), None);
+
+        // RepeatAll
+        state.cycle_repeat();
+        assert_eq!(state.playlist.repeat_mode, RepeatMode::RepeatAll);
+        // Resets index wrapping
+        assert_eq!(state.next_track(), Some("A.mp3".to_string()));
+        assert_eq!(state.next_track(), Some("B.mp3".to_string()));
+        assert_eq!(state.next_track(), Some("A.mp3".to_string()));
+
+        // RepeatOne
+        state.cycle_repeat();
+        assert_eq!(state.playlist.repeat_mode, RepeatMode::RepeatOne);
+        assert_eq!(state.next_track(), Some("A.mp3".to_string()));
+        assert_eq!(state.next_track(), Some("A.mp3".to_string()));
+
+        // Cycle back to Off
+        state.cycle_repeat();
+        assert_eq!(state.playlist.repeat_mode, RepeatMode::Off);
+    }
+
+    #[test]
+    fn test_playlist_shuffle() {
+        let mut state = EngineState::new();
+        state.set_playlist(vec![
+            "A.mp3".to_string(),
+            "B.mp3".to_string(),
+            "C.mp3".to_string(),
+        ]);
+        assert!(!state.playlist.shuffle);
+
+        state.toggle_shuffle();
+        assert!(state.playlist.shuffle);
+        assert_eq!(state.playlist.shuffle_order.len(), 3);
+
+        // Ensure shuffle_order contains exactly the indexes 0, 1, 2
+        let mut sorted_order = state.playlist.shuffle_order.clone();
+        sorted_order.sort();
+        assert_eq!(sorted_order, vec![0, 1, 2]);
+
+        state.toggle_shuffle();
+        assert!(!state.playlist.shuffle);
+        assert!(state.playlist.shuffle_order.is_empty());
+    }
+
+    #[test]
+    fn test_preset_cycling_modes() {
+        let mut state = EngineState::new();
+        state.preset.total_presets = 3;
+        state.preset.current_preset = 0;
+
+        // Sequential cycling
+        state.cycle_preset();
+        assert_eq!(state.preset.current_preset, 1);
+        state.cycle_preset();
+        assert_eq!(state.preset.current_preset, 2);
+        state.cycle_preset();
+        assert_eq!(state.preset.current_preset, 0);
+
+        // Preset shuffle cycling
+        assert!(!state.preset.preset_shuffle);
+        state.toggle_preset_shuffle();
+        assert!(state.preset.preset_shuffle);
+        assert_eq!(state.preset.preset_shuffle_order.len(), 3);
+
+        // Test cycle with shuffle and cycling backward
+        state.cycle_preset_with_shuffle();
+        let current = state.preset.current_preset;
+        assert!(current < 3);
+
+        state.cycle_preset_prev_with_shuffle();
+        assert!(state.preset.current_preset < 3);
+
+        // Preset repeat mode cycle
+        assert_eq!(state.preset.preset_repeat_mode, PresetRepeatMode::Sequential);
+        state.cycle_preset_repeat();
+        assert_eq!(state.preset.preset_repeat_mode, PresetRepeatMode::Off);
+        state.cycle_preset_repeat();
+        assert_eq!(state.preset.preset_repeat_mode, PresetRepeatMode::Sequential);
+    }
+
+    #[test]
+    fn test_ui_info_bar_cycling() {
+        let mut state = EngineState::new();
+        assert_eq!(state.ui.info_mode, InfoBarMode::Minimal);
+
+        state.cycle_info_mode();
+        assert_eq!(state.ui.info_mode, InfoBarMode::Full);
+
+        state.cycle_info_mode();
+        assert_eq!(state.ui.info_mode, InfoBarMode::Hidden);
+
+        state.cycle_info_mode();
+        assert_eq!(state.ui.info_mode, InfoBarMode::Minimal);
+    }
 }

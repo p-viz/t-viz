@@ -1243,6 +1243,7 @@ impl Drop for AudioPlayer {
         if let Some(handle) = self.decode_handle.take() {
             let _ = handle.join();
         }
+        self.stop();
     }
 }
 
@@ -1430,5 +1431,60 @@ mod tests {
             !player.paused_ack.load(Ordering::Relaxed),
             "stop() must clear paused_ack"
         );
+    }
+
+    #[test]
+    fn test_loopback_and_mic_capture() {
+        use crate::audio::AudioEngine;
+
+        // Test Loopback Capture
+        let mut engine = AudioEngine::new();
+        let res_loopback = engine.start_loopback();
+        match res_loopback {
+            Ok(()) => {
+                assert!(engine.is_playing(), "Engine should be marked as playing for loopback");
+                engine.stop();
+                assert!(!engine.is_playing(), "Engine should not be playing after stop");
+            }
+            Err(e) => {
+                // Headless/CI environments may not have audio devices or pactl/parec
+                assert!(
+                    matches!(
+                        e,
+                        PlayerError::NoDevice
+                            | PlayerError::BuildStream(_)
+                            | PlayerError::PlayStream(_)
+                            | PlayerError::Config(_)
+                    ),
+                    "Unexpected loopback error: {:?}",
+                    e
+                );
+            }
+        }
+
+        // Test Mic Capture
+        let mut engine = AudioEngine::new();
+        let res_mic = engine.start_mic_input();
+        match res_mic {
+            Ok(()) => {
+                assert!(engine.is_playing(), "Engine should be marked as playing for mic input");
+                engine.stop();
+                assert!(!engine.is_playing(), "Engine should not be playing after stop");
+            }
+            Err(e) => {
+                // Headless/CI environments may not have audio devices or pactl/parec
+                assert!(
+                    matches!(
+                        e,
+                        PlayerError::NoDevice
+                            | PlayerError::BuildStream(_)
+                            | PlayerError::PlayStream(_)
+                            | PlayerError::Config(_)
+                    ),
+                    "Unexpected mic error: {:?}",
+                    e
+                );
+            }
+        }
     }
 }

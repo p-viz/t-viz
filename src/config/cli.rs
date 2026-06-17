@@ -79,3 +79,31 @@ pub struct Cli {
     #[arg(long, default_value = "off", value_parser = parse_toggle)]
     pub mic: Toggle,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_sensitivity_presets() {
+        assert_eq!(parse_sensitivity("very-low"), Ok(0.1));
+        assert_eq!(parse_sensitivity("very_low"), Ok(0.1));
+        assert_eq!(parse_sensitivity("low"), Ok(0.5));
+        assert_eq!(parse_sensitivity("default"), Ok(1.0));
+        assert_eq!(parse_sensitivity("high"), Ok(2.0));
+    }
+
+    #[test]
+    fn test_parse_sensitivity_numeric() {
+        assert_eq!(parse_sensitivity("1.5"), Ok(1.5));
+        assert_eq!(parse_sensitivity("0.0"), Ok(0.0));
+        assert_eq!(parse_sensitivity("-1.0"), Ok(-1.0));
+    }
+
+    #[test]
+    fn test_parse_sensitivity_invalid() {
+        assert!(parse_sensitivity("invalid").is_err());
+        assert!(parse_sensitivity("").is_err());
+        assert!(parse_sensitivity("default-extra").is_err());
+    }
+}

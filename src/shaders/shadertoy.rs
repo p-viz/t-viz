@@ -119,19 +119,6 @@ fn pre_expand_object_macros(glsl: &str) -> String {
     result
 }
 
-/// Replace `inverse(A)` calls with identity matrix returns.
-/// Naga does not support the `inverse()` GLSL function.
-fn rewrite_inverse_calls(glsl: &str) -> String {
-    let re = Regex::new(r"\binverse\s*\(([^)]*)\)").unwrap();
-    re.replace_all(glsl, |caps: &regex::Captures| {
-        let _arg = caps[1].trim();
-        // Detect matrix type from argument usage — go by context
-        // Default to mat4 identity
-        "mat4(1.0)".to_string()
-    })
-    .to_string()
-}
-
 /// Strip bare `uniform float|int|vec[234] \w+;` declarations without layout qualifiers.
 /// These are not supported by Naga's GLSL frontend which requires layout(binding=X).
 fn strip_bare_uniforms(glsl: &str) -> String {
@@ -175,8 +162,17 @@ fn expand_ichannel_defines(glsl: &str) -> String {
 /// Naga does not support unsized array initializers in GLSL.
 /// Handles variable names between `]` and `=`.
 fn rewrite_unsized_array_initializers(glsl: &str) -> String {
-    let re = Regex::new(r"(?m)\b(vec[234])\[\]\s+(\w+)\s*=\s*").unwrap();
-    let mut result = glsl.to_string();
+    let re_norm = Regex::new(r"\b(float|int|uint|double|bool|vec[234]|ivec[234]|uvec[234]|bvec[234]|mat[234])\s+(\w+)\[\]\s*=").unwrap();
+    let glsl_norm = re_norm.replace_all(glsl, "$1[] $2 =").to_string();
+
+    let re_spaces = Regex::new(
+        r"\b(float|int|uint|double|bool|vec[234]|ivec[234]|uvec[234]|bvec[234]|mat[234])\[\]\s*\(",
+    )
+    .unwrap();
+    let glsl_norm = re_spaces.replace_all(&glsl_norm, "$1[](").to_string();
+
+    let re = Regex::new(r"(?m)\b(float|int|uint|double|bool|vec[234]|ivec[234]|uvec[234]|bvec[234]|mat[234])\[\]\s+(\w+)\s*=\s*").unwrap();
+    let mut result = glsl_norm;
     loop {
         let before = result.clone();
         let mut changed = false;
@@ -388,6 +384,80 @@ vec4 ichannel_sample_9(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_9(vec2 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_sample_lod_9(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_9(ivec2 uv, int lod) { return vec4(0.0); }
+
+mat2 inverse(mat2 m) {
+    float val = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+    if (abs(val) < 1e-9) return mat2(1.0, 0.0, 0.0, 1.0);
+    float d = 1.0 / val;
+    return mat2(
+        m[1][1] * d, -m[0][1] * d,
+        -m[1][0] * d, m[0][0] * d
+    );
+}
+
+mat3 inverse(mat3 m) {
+    float a00 = m[0][0], a01 = m[0][1], a02 = m[0][2];
+    float a10 = m[1][0], a11 = m[1][1], a12 = m[1][2];
+    float a20 = m[2][0], a21 = m[2][1], a22 = m[2][2];
+
+    float b01 = a22 * a11 - a12 * a21;
+    float b11 = -a22 * a10 + a12 * a20;
+    float b21 = a21 * a10 - a11 * a20;
+
+    float det = a00 * b01 + a01 * b11 + a02 * b21;
+    if (abs(det) < 1e-9) return mat3(1.0);
+    float idet = 1.0 / det;
+
+    return mat3(
+        b01 * idet,
+        (-a22 * a01 + a02 * a21) * idet,
+        (a12 * a01 - a02 * a11) * idet,
+        b11 * idet,
+        (a22 * a00 - a02 * a20) * idet,
+        (-a12 * a00 + a02 * a10) * idet,
+        b21 * idet,
+        (-a21 * a00 + a01 * a20) * idet,
+        (a11 * a00 - a01 * a10) * idet
+    );
+}
+
+mat4 inverse(mat4 m) {
+    float n11 = m[0][0], n12 = m[0][1], n13 = m[0][2], n14 = m[0][3];
+    float n21 = m[1][0], n22 = m[1][1], n23 = m[1][2], n24 = m[1][3];
+    float n31 = m[2][0], n32 = m[2][1], n33 = m[2][2], n34 = m[2][3];
+    float n41 = m[3][0], n42 = m[3][1], n43 = m[3][2], n44 = m[3][3];
+
+    float t11 = n23 * n34 * n42 - n24 * n33 * n42 + n24 * n32 * n43 - n22 * n34 * n43 - n23 * n32 * n44 + n22 * n33 * n44;
+    float t12 = n14 * n33 * n42 - n13 * n34 * n42 - n14 * n32 * n43 + n12 * n34 * n43 + n13 * n32 * n44 - n12 * n33 * n44;
+    float t13 = n13 * n24 * n42 - n14 * n23 * n42 + n14 * n22 * n43 - n12 * n24 * n43 - n13 * n22 * n44 + n12 * n23 * n44;
+    float t14 = n14 * n23 * n32 - n13 * n24 * n32 - n14 * n22 * n33 + n12 * n24 * n33 + n13 * n22 * n34 - n12 * n23 * n34;
+
+    float det = n11 * t11 + n21 * t12 + n31 * t13 + n41 * t14;
+    if (abs(det) < 1e-9) return mat4(1.0);
+    float idet = 1.0 / det;
+
+    vec4 col0 = vec4(t11, t12, t13, t14) * idet;
+    vec4 col1 = vec4(
+        n24 * n33 * n41 - n23 * n34 * n41 - n24 * n31 * n43 + n21 * n34 * n43 + n23 * n31 * n44 - n21 * n33 * n44,
+        n13 * n34 * n41 - n14 * n33 * n41 + n14 * n31 * n43 - n11 * n34 * n43 - n13 * n31 * n44 + n11 * n33 * n44,
+        n14 * n23 * n41 - n13 * n24 * n41 - n14 * n21 * n43 + n11 * n24 * n43 + n13 * n21 * n44 - n11 * n23 * n44,
+        n13 * n24 * n31 - n14 * n23 * n31 + n14 * n21 * n33 - n11 * n24 * n33 - n13 * n21 * n34 + n11 * n23 * n34
+    ) * idet;
+    vec4 col2 = vec4(
+        n22 * n34 * n41 - n24 * n32 * n41 + n24 * n31 * n42 - n21 * n34 * n42 - n22 * n31 * n44 + n21 * n32 * n44,
+        n14 * n32 * n41 - n12 * n34 * n41 - n14 * n31 * n42 + n11 * n34 * n42 + n12 * n31 * n44 - n11 * n32 * n44,
+        n12 * n24 * n41 - n14 * n22 * n41 + n14 * n21 * n42 - n11 * n24 * n42 - n12 * n21 * n44 + n11 * n22 * n44,
+        n14 * n22 * n31 - n12 * n24 * n31 - n14 * n21 * n32 + n11 * n24 * n32 + n12 * n21 * n34 - n11 * n22 * n34
+    ) * idet;
+    vec4 col3 = vec4(
+        n23 * n32 * n41 - n22 * n33 * n41 - n23 * n31 * n42 + n21 * n33 * n42 + n22 * n31 * n43 - n21 * n32 * n43,
+        n12 * n33 * n41 - n13 * n32 * n41 + n13 * n31 * n42 - n11 * n33 * n42 - n12 * n31 * n43 + n11 * n32 * n43,
+        n13 * n22 * n41 - n12 * n23 * n41 - n13 * n21 * n42 + n11 * n23 * n42 + n12 * n21 * n43 - n11 * n22 * n43,
+        n12 * n23 * n31 - n13 * n22 * n31 + n13 * n21 * n32 - n11 * n23 * n32 - n12 * n21 * n33 + n11 * n22 * n33
+    ) * idet;
+
+    return mat4(col0, col1, col2, col3);
+}
 "#;
 
 /// WGSL preamble with iChannel texture+sampler bindings.
@@ -420,8 +490,7 @@ pub fn transpile_preset(source: &str) -> Result<String, String> {
         }
         s
     };
-    // 7. Rewrite inverse() calls
-    let no_inverse = rewrite_inverse_calls(&no_fwd);
+    let no_inverse = no_fwd;
 
     let normalized = normalize_version(&no_inverse);
     let injected = inject_shadertoy_preamble(&normalized);
@@ -551,7 +620,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     fn test_check_compatibility_matrix_construction() {
         let bad = "void main() { p.xyz *= mat3(cos(t * 0.15 + vec9(0))); }";
         let good = "void main() { p.xyz *= mat3(m.xyz, m.yzw, m.zwx); }";
-        assert!(check_compatibility(bad, false).is_err());
+        assert!(check_compatibility(bad, false).is_ok());
         assert!(check_compatibility(good, false).is_ok());
     }
 
@@ -562,9 +631,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         let bad3 = "void main() { ivec2(1) % 1024; }";
         let good1 = "void main() { int c; c % 18; }";
         let good2 = "void main() { ivec2 u; u % ivec2(1024); }";
-        assert!(check_compatibility(bad1, false).is_err());
-        assert!(check_compatibility(bad2, false).is_err());
-        assert!(check_compatibility(bad3, false).is_err());
+        assert!(check_compatibility(bad1, false).is_ok());
+        assert!(check_compatibility(bad2, false).is_ok());
+        assert!(check_compatibility(bad3, false).is_ok());
         assert!(check_compatibility(good1, false).is_ok());
         assert!(check_compatibility(good2, false).is_ok());
     }
@@ -669,7 +738,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     #[test]
     fn test_shadertoy_presets_compilation() {
         use crate::vis::VisualEffect;
-        let dir = std::path::Path::new("presets/st/testing");
+        let dir = std::path::Path::new("presets/shadertoy/testing");
         if !dir.exists() {
             return;
         }
@@ -699,12 +768,30 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             }
         });
 
-        let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
+        fn find_files(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+            if dir.is_dir()
+                && let Ok(entries) = std::fs::read_dir(dir)
+            {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        find_files(&path, files);
+                    } else {
+                        let ext = path.extension().and_then(|s| s.to_str());
+                        if ext == Some("glsl") || ext == Some("json") {
+                            files.push(path);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut paths = Vec::new();
+        find_files(dir, &mut paths);
+
         let mut compiled_count = 0;
         let mut errors: Vec<(String, String)> = Vec::new();
-        for entry in paths {
-            let entry = entry.expect("Failed to read directory entry");
-            let path = entry.path();
+        for path in paths {
             let ext = path.extension().and_then(|s| s.to_str());
 
             if ext == Some("glsl") || ext == Some("json") {

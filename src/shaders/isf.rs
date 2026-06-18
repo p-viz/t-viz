@@ -149,6 +149,7 @@ pub fn generate_uniform_struct(params: &[IsfParam]) -> String {
 }
 
 const ISF_PREAMBLE_VARS: &str = r#"// ISF preamble variables and helper macros
+float dot(float x, float y) { return x * y; }
 #define gl_FragCoord vec4(gl_FragCoord.x * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
 #define RENDERSIZE (resolution.y > 0.0 ? resolution * (1080.0 / resolution.y) : resolution)
 #define TIME time
@@ -177,34 +178,74 @@ const ISF_PREAMBLE_VARS: &str = r#"// ISF preamble variables and helper macros
 
 // iChannel helper function placeholders for Naga transpiler compatibility
 vec4 ichannel_sample_0(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_0(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_0(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_0(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_0(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_0(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_0(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_1(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_1(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_1(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_1(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_2(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_2(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_2(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_2(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_3(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_3(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_3(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_3(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_4(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_4(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_4(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_4(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_5(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_5(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_5(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_5(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_6(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_6(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_6(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_6(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_7(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_7(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_7(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_7(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_8(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_8(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_8(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_8(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_9(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_9(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_9(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_9(ivec2 uv, int lod) { return vec4(0.0); }
 "#;
 

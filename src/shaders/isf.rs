@@ -150,30 +150,22 @@ pub fn generate_uniform_struct(params: &[IsfParam]) -> String {
 
 const ISF_PREAMBLE_VARS: &str = r#"// ISF preamble variables and helper macros
 float dot(float x, float y) { return x * y; }
-#define gl_FragCoord vec4(gl_FragCoord.x * (_isf_audio_block.resolution.y > 0.0 ? 1080.0 / _isf_audio_block.resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (_isf_audio_block.resolution.y > 0.0 ? 1080.0 / _isf_audio_block.resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
-#define RENDERSIZE (_isf_audio_block.resolution.y > 0.0 ? _isf_audio_block.resolution * (1080.0 / _isf_audio_block.resolution.y) : _isf_audio_block.resolution)
-#define TIME _isf_audio_block.time
-#define TIMEDELTA _isf_audio_block.delta_time
-#define FRAMEINDEX int(_isf_audio_block.time * 60.0)
-#define DATE vec4(_isf_audio_block.iDate_x, _isf_audio_block.iDate_y, _isf_audio_block.iDate_z, _isf_audio_block.iDate_w)
+#define gl_FragCoord vec4(gl_FragCoord.x * (_isf_audio_block._isf_resolution.y > 0.0 ? 1080.0 / _isf_audio_block._isf_resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (_isf_audio_block._isf_resolution.y > 0.0 ? 1080.0 / _isf_audio_block._isf_resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
+vec2 RENDERSIZE;
+#define TIME _isf_audio_block._isf_time
+#define TIMEDELTA _isf_audio_block._isf_delta_time
+#define FRAMEINDEX int(_isf_audio_block._isf_time * 60.0)
+vec4 DATE;
 #define isf_FragNormCoord (gl_FragCoord.xy / RENDERSIZE)
 #define vv_FragNormCoord isf_FragNormCoord
 #define gl_FragColor fragColor
 
-#define bass _isf_audio_block.bass
-#define mid _isf_audio_block.mid
-#define treble _isf_audio_block.treble
-#define total_energy _isf_audio_block.total_energy
-#define spectral_flux _isf_audio_block.spectral_flux
-#define beat _isf_audio_block.beat
-#define iAudioLevel_x _isf_audio_block.iAudioLevel_x
-#define iAudioLevel_y _isf_audio_block.iAudioLevel_y
-#define iAudio_total _isf_audio_block.iAudio_total
-#define iChannelResolution _isf_audio_block.iChannelResolution
-#define iMouse _isf_audio_block.iMouse
-#define iMouseButton _isf_audio_block.iMouseButton
-#define iSampleRate _isf_audio_block.iSampleRate
-#define rand_frame _isf_audio_block.rand_frame
+#define u_bass _isf_audio_block._isf_bass
+#define u_mid _isf_audio_block._isf_mid
+#define u_treble _isf_audio_block._isf_treble
+#define u_energy _isf_audio_block._isf_total_energy
+#define u_spectral_flux _isf_audio_block._isf_spectral_flux
+#define u_beat _isf_audio_block._isf_beat
 
 // ISF pixel fetching functions
 #define IMG_THIS_PIXEL(img) texture(img, gl_FragCoord.xy / RENDERSIZE)
@@ -314,7 +306,7 @@ fn expand_isf_macros(source: &str) -> String {
                         "this" => {
                             let img = args_str.trim();
                             result.push_str(&format!(
-                                "texture({}, gl_FragCoord.xy / resolution)",
+                                "texture({}, gl_FragCoord.xy / RENDERSIZE)",
                                 img
                             ));
                         }
@@ -332,7 +324,7 @@ fn expand_isf_macros(source: &str) -> String {
                             if let Some(comma_pos) = args_str.find(',') {
                                 let img = args_str[..comma_pos].trim();
                                 let uv = args_str[comma_pos + 1..].trim();
-                                result.push_str(&format!("texture({}, {} / resolution)", img, uv));
+                                result.push_str(&format!("texture({}, {} / RENDERSIZE)", img, uv));
                             } else {
                                 result
                                     .push_str(&format!("texture({}, vec2(0.5))", args_str.trim()));
@@ -503,50 +495,54 @@ pub fn transpile_isf_pass(
         }
     }
 
-    let replacement = format!("void main() {{\n{}", assignments);
+    let mut initial_assignments = String::new();
+    initial_assignments.push_str("    RENDERSIZE = _isf_audio_block._isf_resolution.y > 0.0 ? _isf_audio_block._isf_resolution * (1080.0 / _isf_audio_block._isf_resolution.y) : _isf_audio_block._isf_resolution;\n");
+    initial_assignments.push_str("    DATE = vec4(_isf_audio_block._isf_iDate_x, _isf_audio_block._isf_iDate_y, _isf_audio_block._isf_iDate_z, _isf_audio_block._isf_iDate_w);\n");
+
+    let replacement = format!("void main() {{\n{}{}", initial_assignments, assignments);
     clean_source = RE_MAIN.replace(&clean_source, &replacement).to_string();
 
     // Ensure all control paths in non-void functions return a value
     clean_source = ensure_all_paths_return(&clean_source);
 
-    // 5. Inject ISF preamble
-    let isf_preamble = format!(
+    // Let's inject uniforms struct generated from input metadata
+    let struct_str = generate_uniform_struct(&metadata.inputs);
+
+    // 5. Inject ISF preamble with IsfUniformBlock placed BEFORE macros to prevent name collisions
+    let full_source = format!(
         "#version 440 core\n\
-        layout(location = 0) out vec4 fragColor;\n\
-        \n\
+        layout(location = 0) out vec4 fragColor;\n\n\
+        {}\n\n\
         layout(binding = 0) uniform AudioBlock {{\n\
-            float bass;\n\
-            float mid;\n\
-            float treble;\n\
-            float total_energy;\n\
-            float spectral_flux;\n\
-            int beat;\n\
-            float time;\n\
-            float delta_time;\n\
-            vec2 resolution;\n\
-            float iAudioLevel_x;\n\
-            float iAudioLevel_y;\n\
-            float iAudio_total;\n\
-            float iDate_x;\n\
-            float iDate_y;\n\
-            float iDate_z;\n\
-            float iDate_w;\n\
-            vec4 iChannelResolution[10];\n\
-            vec4 iMouse;\n\
-            int iMouseButton;\n\
-            float iSampleRate;\n\
+            float _isf_bass;\n\
+            float _isf_mid;\n\
+            float _isf_treble;\n\
+            float _isf_total_energy;\n\
+            float _isf_spectral_flux;\n\
+            int _isf_beat;\n\
+            float _isf_time;\n\
+            float _isf_delta_time;\n\
+            vec2 _isf_resolution;\n\
+            float _isf_iAudioLevel_x;\n\
+            float _isf_iAudioLevel_y;\n\
+            float _isf_iAudio_total;\n\
+            float _isf_iDate_x;\n\
+            float _isf_iDate_y;\n\
+            float _isf_iDate_z;\n\
+            float _isf_iDate_w;\n\
+            vec4 _isf_iChannelResolution[10];\n\
+            vec4 _isf_iMouse;\n\
+            int _isf_iMouseButton;\n\
+            float _isf_iSampleRate;\n\
             vec2 _pad;\n\
-            vec4 rand_frame;\n\
+            vec4 _isf_rand_frame;\n\
         }} _isf_audio_block;\n\n\
         #define PASSINDEX {}\n\
         {}\n\
+        {}\n\n\
         {}",
-        pass_index, ISF_PREAMBLE_VARS, bool_defines
+        struct_str, pass_index, ISF_PREAMBLE_VARS, bool_defines, clean_source
     );
-
-    // Let's inject uniforms struct generated from input metadata
-    let struct_str = generate_uniform_struct(&metadata.inputs);
-    let full_source = format!("{}\n{}\n\n{}", isf_preamble, struct_str, clean_source);
 
     // 6. Preprocess for Naga (strips sampler2D, replaces texture() calls on iChannel variables)
     let preprocessed = preprocess_for_naga(&full_source);
@@ -812,6 +808,7 @@ void main() {}"#;
             let entry = entry.expect("Failed to read directory entry");
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("fs") {
+                println!("TEST PROCESSING ISF FILE: {:?}", path);
                 let content = match std::fs::read_to_string(&path) {
                     Ok(c) => c,
                     Err(e) => {
@@ -826,8 +823,27 @@ void main() {}"#;
                         continue;
                     }
                 };
-                if let Err(e) = deserialize_isf(&metadata_str) {
-                    errors.push((path.display().to_string(), format!("metadata: {}", e)));
+                let metadata = deserialize_isf(&metadata_str).unwrap();
+                let pass_count = metadata.passes.len();
+                let mut cpu_failed = false;
+                if pass_count > 0 {
+                    for i in 0..pass_count {
+                        if let Err(e) = transpile_isf_pass(&content, &metadata, i) {
+                            errors.push((
+                                path.display().to_string(),
+                                format!("CPU transpile pass {}: {}", i, e),
+                            ));
+                            cpu_failed = true;
+                        }
+                    }
+                } else {
+                    if let Err(e) = transpile_isf(&content, &metadata) {
+                        errors.push((path.display().to_string(), format!("CPU transpile: {}", e)));
+                        cpu_failed = true;
+                    }
+                }
+
+                if cpu_failed {
                     continue;
                 }
 
@@ -945,5 +961,186 @@ void main() {
 
         let wgsl_pass1 = transpile_isf_pass(isf_src, &metadata, 1).unwrap();
         assert!(wgsl_pass1.contains("fn fs_main("));
+    }
+
+    #[test]
+    fn test_print_preprocessed() {
+        let path = std::path::Path::new("presets/isf/testing/70tiesMaelstrom.fs");
+        let source = std::fs::read_to_string(path).unwrap();
+        let metadata_str = extract_isf_block(&source).unwrap();
+        let metadata = deserialize_isf(&metadata_str).unwrap();
+
+        // 1. Normalize version directive
+        let normalized = normalize_version(&source);
+
+        // Expand ISF macros (IMG_THIS_PIXEL, IMG_NORM_PIXEL, IMG_PIXEL) to standard texture calls
+        let expanded = expand_isf_macros(&normalized);
+
+        // Rewrite swizzle operator assignments (e.g., p.xz *= rot → p.xz = p.xz * rot)
+        let expanded = rewrite_swizzle_operators(&expanded);
+
+        // Rename 'smooth' function to avoid GLSL reserved keyword conflict
+        let expanded = expanded
+            .replace("smooth(", "smoothFunc(")
+            .replace("smooth (", "smoothFunc (");
+
+        // 2. Map ISF image/texture/buffer inputs to iChannel variables in the source text
+        let has_audio_input = metadata
+            .inputs
+            .iter()
+            .any(|p| p.type_ == "audio" || p.type_ == "audioFFT");
+        let mut next_channel = if has_audio_input { 2 } else { 1 };
+        let mut mapped_first_image = false;
+        let mut replacements = Vec::new();
+
+        for param in &metadata.inputs {
+            match param.type_.as_str() {
+                "image" | "audio" | "audioFFT" | "texture" => {
+                    let channel_num = if param.type_ == "audio" {
+                        0
+                    } else if param.type_ == "audioFFT" {
+                        1
+                    } else {
+                        if !has_audio_input && !mapped_first_image {
+                            mapped_first_image = true;
+                            0
+                        } else {
+                            let ch = next_channel.min(9);
+                            next_channel += 1;
+                            ch
+                        }
+                    };
+                    replacements.push((param.name.clone(), format!("iChannel{}", channel_num)));
+                }
+                _ => {}
+            }
+        }
+
+        for pass in &metadata.passes {
+            if let Some(ref target) = pass.target {
+                let ch = next_channel.min(9);
+                next_channel += 1;
+                replacements.push((target.clone(), format!("iChannel{}", ch)));
+            }
+        }
+
+        // 3. Strip ISF metadata block from source (so Naga preprocessor doesn't get confused)
+        let mut clean_source = expanded;
+        clean_source = RE_ISF.replace(&clean_source, "").to_string();
+        clean_source = RE_SHADERDATA.replace(&clean_source, "").to_string();
+
+        // Apply the replacements with word boundaries to map variables to iChannel variables
+        for (old_name, new_name) in replacements {
+            let re = Regex::new(&format!(r"\b{}\b", old_name)).unwrap();
+            clean_source = re.replace_all(&clean_source, &new_name).to_string();
+        }
+
+        // Sanitize ISF input names that contain spaces (e.g., "Ring amount" -> "Ring_amount")
+        for param in &metadata.inputs {
+            if param.name.contains(' ') {
+                let safe_name = param.name.replace(' ', "_");
+                let re = Regex::new(&format!(r"\b{}\b", regex::escape(&param.name))).unwrap();
+                clean_source = re.replace_all(&clean_source, &safe_name).to_string();
+            }
+        }
+
+        // Strip standalone uniforms that don't have layout bindings
+        clean_source = RE_UNIFORM
+            .replace_all(&clean_source, |caps: &regex::Captures| {
+                let type_ = &caps[1];
+                let name = &caps[2];
+                let default_val = match type_ {
+                    "float" | "double" => "0.0",
+                    "int" | "uint" => "0",
+                    "bool" => "false",
+                    "vec2" => "vec2(0.0)",
+                    "vec3" => "vec3(0.0)",
+                    "vec4" => "vec4(0.0)",
+                    "ivec2" => "ivec2(0)",
+                    "ivec3" => "ivec3(0)",
+                    "ivec4" => "ivec4(0)",
+                    _ => "0.0",
+                };
+                format!("{} {} = {};\n", type_, name, default_val)
+            })
+            .to_string();
+
+        // 4. Strip input variable declarations (varying / in)
+        clean_source = RE_INPUTS.replace_all(&clean_source, "").to_string();
+
+        // Extract and move non-constant global initializers to main()
+        let (mut clean_source, assignments) = extract_and_move_global_initializers(&clean_source);
+
+        // Map boolean variables inside IsfUniformBlock (which are int in WebGPU) to global defines
+        let mut bool_defines = String::new();
+        for param in &metadata.inputs {
+            if param.type_ == "bool" {
+                let safe_name = param.name.replace(' ', "_");
+                bool_defines.push_str(&format!(
+                    "#define {} (_isf_bool_{} != 0)\n",
+                    safe_name, safe_name
+                ));
+            }
+        }
+
+        let mut initial_assignments = String::new();
+        initial_assignments.push_str("    RENDERSIZE = _isf_audio_block._isf_resolution.y > 0.0 ? _isf_audio_block._isf_resolution * (1080.0 / _isf_audio_block._isf_resolution.y) : _isf_audio_block._isf_resolution;\n");
+        initial_assignments.push_str("    DATE = vec4(_isf_audio_block._isf_iDate_x, _isf_audio_block._isf_iDate_y, _isf_audio_block._isf_iDate_z, _isf_audio_block._isf_iDate_w);\n");
+
+        let replacement = format!("void main() {{\n{}{}", initial_assignments, assignments);
+        clean_source = RE_MAIN.replace(&clean_source, &replacement).to_string();
+
+        // Ensure all control paths in non-void functions return a value
+        clean_source = ensure_all_paths_return(&clean_source);
+
+        // Let's inject uniforms struct generated from input metadata
+        let struct_str = generate_uniform_struct(&metadata.inputs);
+
+        // 5. Inject ISF preamble with IsfUniformBlock placed BEFORE macros to prevent name collisions
+        let full_source = format!(
+            "#version 440 core\n\
+            layout(location = 0) out vec4 fragColor;\n\n\
+            {}\n\n\
+            layout(binding = 0) uniform AudioBlock {{\n\
+                float _isf_bass;\n\
+                float _isf_mid;\n\
+                float _isf_treble;\n\
+                float _isf_total_energy;\n\
+                float _isf_spectral_flux;\n\
+                int _isf_beat;\n\
+                float _isf_time;\n\
+                float _isf_delta_time;\n\
+                vec2 _isf_resolution;\n\
+                float _isf_iAudioLevel_x;\n\
+                float _isf_iAudioLevel_y;\n\
+                float _isf_iAudio_total;\n\
+                float _isf_iDate_x;\n\
+                float _isf_iDate_y;\n\
+                float _isf_iDate_z;\n\
+                float _isf_iDate_w;\n\
+                vec4 _isf_iChannelResolution[10];\n\
+                vec4 _isf_iMouse;\n\
+                int _isf_iMouseButton;\n\
+                float _isf_iSampleRate;\n\
+                vec2 _pad;\n\
+                vec4 _isf_rand_frame;\n\
+            }} _isf_audio_block;\n\n\
+            #define PASSINDEX 0\n\
+            {}\n\
+            {}\n\n\
+            {}",
+            struct_str, ISF_PREAMBLE_VARS, bool_defines, clean_source
+        );
+
+        // 6. Preprocess for Naga (strips sampler2D, replaces texture() calls on iChannel variables)
+        let preprocessed = preprocess_for_naga(&full_source);
+
+        std::fs::write("test_preprocessed.glsl", &preprocessed).unwrap();
+        match glsl_to_wgsl(&preprocessed) {
+            Ok(_) => {}
+            Err(e) => {
+                panic!("NAGA COMPILATION FAILED: {}", e);
+            }
+        }
     }
 }

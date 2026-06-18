@@ -75,7 +75,7 @@ pub const WGSL_ICANAL_PREAMBLE: &str = r#"// iChannel bindings (injected after G
 // ── Static regexes (compiled once per process lifetime) ──
 
 static RE_AMOD_SWIZZLE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^([ \t]*)([^ \t=\n][^=\n]*)\s*=\s*amod\(([^,]+),([^,]+),([^,]+),\s*(\w+)\.(\w+)\)\s*;")
+    Regex::new(r"(?m)^([ \t]*)([^ \t=\n][^=\n]*)\s*=\s*amod\(([^,]+),([^,]+),([^,]+),\s*([a-zA-Z_]\w*)\.([a-zA-Z]+)\)\s*;")
         .expect("RE_AMOD_SWIZZLE: valid amod swizzle pattern")
 });
 
@@ -782,6 +782,22 @@ pub fn preprocess_for_naga(glsl: &str) -> String {
     // 0b. Remove redundant 'const in' parameter qualifiers
     let re_const_in = Regex::new(r"\bconst\s+in\s+").unwrap();
     result = re_const_in.replace_all(&result, "const ").to_string();
+
+    // 0c. Normalize trailing-dot float literals (e.g. 1. -> 1.0) to avoid Naga parser issues
+    let re_trailing_dot_char = Regex::new(r"\b(\d+)\.([^\d])").unwrap();
+    result = re_trailing_dot_char
+        .replace_all(&result, "$1.0$2")
+        .to_string();
+    let re_trailing_dot_eol = Regex::new(r"(?m)\b(\d+)\.$").unwrap();
+    result = re_trailing_dot_eol.replace_all(&result, "$1.0").to_string();
+
+    // 0d. Normalize leading-dot float literals (e.g. .4 -> 0.4) to avoid Naga parser issues
+    let re_leading_dot_char = Regex::new(r"([^\w])\.(\d+)").unwrap();
+    result = re_leading_dot_char
+        .replace_all(&result, "${1}0.$2")
+        .to_string();
+    let re_leading_dot_bol = Regex::new(r"(?m)^\.(\d+)").unwrap();
+    result = re_leading_dot_bol.replace_all(&result, "0.$1").to_string();
 
     // 1. Resolve macro redefinitions first
     result = resolve_macro_redefinitions(&result);
@@ -1823,7 +1839,7 @@ pub fn expand_glsl_macros(glsl: &str) -> String {
     let mut active_macros: Vec<MacroDef> = Vec::new();
     let mut output_lines = Vec::new();
 
-    let re_func_macro = Regex::new(r"^\s*#\s*define\s+(\w+)\s*\(([^)]*)\)\s*(.*)$").unwrap();
+    let re_func_macro = Regex::new(r"^\s*#\s*define\s+(\w+)\(([^)]*)\)\s*(.*)$").unwrap();
     let re_obj_macro = Regex::new(r"^\s*#\s*define\s+(\w+)(?:\s+(.*))?$").unwrap();
     let re_undef = Regex::new(r"^\s*#\s*undef\s+(\w+)\b").unwrap();
 

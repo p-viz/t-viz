@@ -1,3 +1,0 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
-     Running unittests src/lib.rs (target/debug/deps/t_viz-ae9d6d6edee0f191)
-error: test failed, to rerun pass `--lib`

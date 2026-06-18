@@ -160,12 +160,12 @@ vec4 DATE;
 #define vv_FragNormCoord isf_FragNormCoord
 #define gl_FragColor fragColor
 
-#define u_bass _isf_audio_block._isf_bass
-#define u_mid _isf_audio_block._isf_mid
-#define u_treble _isf_audio_block._isf_treble
-#define u_energy _isf_audio_block._isf_total_energy
-#define u_spectral_flux _isf_audio_block._isf_spectral_flux
-#define u_beat _isf_audio_block._isf_beat
+float u_bass;
+float u_mid;
+float u_treble;
+float u_energy;
+float u_spectral_flux;
+int u_beat;
 
 // ISF pixel fetching functions
 #define IMG_THIS_PIXEL(img) texture(img, gl_FragCoord.xy / RENDERSIZE)
@@ -498,6 +498,12 @@ pub fn transpile_isf_pass(
     let mut initial_assignments = String::new();
     initial_assignments.push_str("    RENDERSIZE = _isf_audio_block._isf_resolution.y > 0.0 ? _isf_audio_block._isf_resolution * (1080.0 / _isf_audio_block._isf_resolution.y) : _isf_audio_block._isf_resolution;\n");
     initial_assignments.push_str("    DATE = vec4(_isf_audio_block._isf_iDate_x, _isf_audio_block._isf_iDate_y, _isf_audio_block._isf_iDate_z, _isf_audio_block._isf_iDate_w);\n");
+    initial_assignments.push_str("    u_bass = _isf_audio_block._isf_bass;\n");
+    initial_assignments.push_str("    u_mid = _isf_audio_block._isf_mid;\n");
+    initial_assignments.push_str("    u_treble = _isf_audio_block._isf_treble;\n");
+    initial_assignments.push_str("    u_energy = _isf_audio_block._isf_total_energy;\n");
+    initial_assignments.push_str("    u_spectral_flux = _isf_audio_block._isf_spectral_flux;\n");
+    initial_assignments.push_str("    u_beat = _isf_audio_block._isf_beat;\n");
 
     let replacement = format!("void main() {{\n{}{}", initial_assignments, assignments);
     clean_source = RE_MAIN.replace(&clean_source, &replacement).to_string();

@@ -54,8 +54,40 @@ impl Settings {
     /// Load settings from a TOML file
     pub fn from_file(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let content = std::fs::read_to_string(path)?;
-        let settings: Settings = toml::from_str(&content)?;
+        let settings: Settings = match toml::from_str(&content) {
+            Ok(s) => s,
+            Err(e) => {
+                // Fallback: normalize Windows backslash paths to forward slashes.
+                // TOML treats \m, \u, \s etc. as invalid escape sequences,
+                // causing parse failures on Windows paths like "D:\music".
+                let normalized = content.replace('\\', "/");
+                match toml::from_str::<Settings>(&normalized) {
+                    Ok(s) => {
+                        tracing::warn!(
+                            "Config file at {} contained backslash path separators. \
+                             Use single-quoted strings or forward slashes for paths, \
+                             e.g. `media = 'C:/music'` instead of `media = \"C:\\music\"`",
+                            path.display()
+                        );
+                        s.normalize_paths()
+                    }
+                    Err(_) => {
+                        tracing::error!("Failed to parse config file at {}: {}", path.display(), e);
+                        return Err(e.into());
+                    }
+                }
+            }
+        };
         Ok(settings)
+    }
+
+    /// Normalize backslash path separators to forward slashes in path fields
+    fn normalize_paths(self) -> Self {
+        Settings {
+            media: self.media.map(|s| s.replace('\\', "/")),
+            preset: self.preset.map(|s| s.replace('\\', "/")),
+            ..self
+        }
     }
 
     /// Find config file: next to binary as "config.toml", or custom path

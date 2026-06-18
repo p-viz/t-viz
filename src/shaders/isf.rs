@@ -150,16 +150,30 @@ pub fn generate_uniform_struct(params: &[IsfParam]) -> String {
 
 const ISF_PREAMBLE_VARS: &str = r#"// ISF preamble variables and helper macros
 float dot(float x, float y) { return x * y; }
-#define gl_FragCoord vec4(gl_FragCoord.x * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
-#define RENDERSIZE (resolution.y > 0.0 ? resolution * (1080.0 / resolution.y) : resolution)
-#define TIME time
-#define TIMEDELTA delta_time
-#define iTime time
-#define FRAMEINDEX int(time * 60.0)
-#define DATE vec4(iDate_x, iDate_y, iDate_z, iDate_w)
+#define gl_FragCoord vec4(gl_FragCoord.x * (_isf_audio_block.resolution.y > 0.0 ? 1080.0 / _isf_audio_block.resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (_isf_audio_block.resolution.y > 0.0 ? 1080.0 / _isf_audio_block.resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
+#define RENDERSIZE (_isf_audio_block.resolution.y > 0.0 ? _isf_audio_block.resolution * (1080.0 / _isf_audio_block.resolution.y) : _isf_audio_block.resolution)
+#define TIME _isf_audio_block.time
+#define TIMEDELTA _isf_audio_block.delta_time
+#define FRAMEINDEX int(_isf_audio_block.time * 60.0)
+#define DATE vec4(_isf_audio_block.iDate_x, _isf_audio_block.iDate_y, _isf_audio_block.iDate_z, _isf_audio_block.iDate_w)
 #define isf_FragNormCoord (gl_FragCoord.xy / RENDERSIZE)
 #define vv_FragNormCoord isf_FragNormCoord
 #define gl_FragColor fragColor
+
+#define bass _isf_audio_block.bass
+#define mid _isf_audio_block.mid
+#define treble _isf_audio_block.treble
+#define total_energy _isf_audio_block.total_energy
+#define spectral_flux _isf_audio_block.spectral_flux
+#define beat _isf_audio_block.beat
+#define iAudioLevel_x _isf_audio_block.iAudioLevel_x
+#define iAudioLevel_y _isf_audio_block.iAudioLevel_y
+#define iAudio_total _isf_audio_block.iAudio_total
+#define iChannelResolution _isf_audio_block.iChannelResolution
+#define iMouse _isf_audio_block.iMouse
+#define iMouseButton _isf_audio_block.iMouseButton
+#define iSampleRate _isf_audio_block.iSampleRate
+#define rand_frame _isf_audio_block.rand_frame
 
 // ISF pixel fetching functions
 #define IMG_THIS_PIXEL(img) texture(img, gl_FragCoord.xy / RENDERSIZE)
@@ -523,7 +537,7 @@ pub fn transpile_isf_pass(
             float iSampleRate;\n\
             vec2 _pad;\n\
             vec4 rand_frame;\n\
-        }};\n\n\
+        }} _isf_audio_block;\n\n\
         #define PASSINDEX {}\n\
         {}\n\
         {}",

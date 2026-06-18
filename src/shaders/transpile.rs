@@ -2683,6 +2683,99 @@ mod tests {
         );
     }
 
+    // ── Shared infrastructure tests (moved from shadertoy.rs) ──
+
+    #[test]
+    fn test_normalize_version() {
+        let es300 = normalize_version("#version 300 es\nvoid main() {}");
+        assert!(es300.contains("#version 440 core"));
+
+        let desktop = normalize_version("#version 450 core\nvoid main() {}");
+        assert!(desktop.contains("#version 440 core"));
+
+        let no_directive = normalize_version("void main() {}");
+        assert_eq!(no_directive, "void main() {}");
+    }
+
+    #[test]
+    fn test_check_compatibility() {
+        let clean = "#version 440 core\nvoid main() {}";
+        assert!(check_compatibility(clean, false).is_ok());
+
+        let with_channel = "#version 440 core\nuniform sampler2D iChannel0;\nvoid main() {}";
+        assert!(check_compatibility(with_channel, false).is_ok());
+
+        let with_sampler = "#version 440 core\nuniform sampler2D mySampler;\nvoid main() {}";
+        assert!(check_compatibility(with_sampler, false).is_ok());
+
+        let with_texture = "#version 440 core\nvoid main() { texture(s, v); }";
+        assert!(check_compatibility(with_texture, false).is_ok());
+
+        let es300 = "#version 300 es\nprecision mediump float;\nvoid main() {}";
+        assert!(check_compatibility(es300, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_swizzle_operator() {
+        let bad1 = "void main() { p.xz *= rot1; }";
+        let bad2 = "void main() { v.xy += offset; }";
+        let bad3 = "void main() { color.rgb /= divisor; }";
+        assert!(check_compatibility(bad1, false).is_ok());
+        assert!(check_compatibility(bad2, false).is_ok());
+        assert!(check_compatibility(bad3, false).is_ok());
+        assert!(check_compatibility(bad1, true).is_ok());
+        assert!(check_compatibility(bad2, true).is_ok());
+        assert!(check_compatibility(bad3, true).is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_matrix_construction() {
+        let bad = "void main() { p.xyz *= mat3(cos(t * 0.15 + vec9(0))); }";
+        let good = "void main() { p.xyz *= mat3(m.xyz, m.yzw, m.zwx); }";
+        assert!(check_compatibility(bad, false).is_ok());
+        assert!(check_compatibility(good, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_compatibility_scalar_vector_modulo() {
+        let bad1 = "void main() { ivec2 u; u % 1024; }";
+        let bad2 = "void main() { vec2 uv; uv % 2; }";
+        let bad3 = "void main() { ivec2(1) % 1024; }";
+        let good1 = "void main() { int c; c % 18; }";
+        let good2 = "void main() { ivec2 u; u % ivec2(1024); }";
+        assert!(check_compatibility(bad1, false).is_ok());
+        assert!(check_compatibility(bad2, false).is_ok());
+        assert!(check_compatibility(bad3, false).is_ok());
+        assert!(check_compatibility(good1, false).is_ok());
+        assert!(check_compatibility(good2, false).is_ok());
+    }
+
+    #[test]
+    fn test_detect_ichannel() {
+        let src = "void main() { vec4 c = texture(iChannel0, uv); }";
+        assert_eq!(detect_ichannel_references(src), vec![0]);
+
+        let src2 = "void main() {
+            vec4 a = texture(iChannel0, uv);
+            vec4 b = texture(iChannel2, uv);
+            vec4 c = texture(iChannel5, uv);
+        }";
+        assert_eq!(detect_ichannel_references(src2), vec![0, 2, 5]);
+
+        let src3 = "void main() { fragColor = vec4(1.0); }";
+        assert_eq!(detect_ichannel_references(src3), Vec::<usize>::new());
+
+        let src4 = "void main() {
+            texture(iChannel0, uv);
+            texture(iChannel0, uv);
+            texture(iChannel1, uv);
+        }";
+        assert_eq!(detect_ichannel_references(src4), vec![0, 1]);
+
+        let src5 = "void main() { texture(iChannel10, uv); }";
+        assert_eq!(detect_ichannel_references(src5), Vec::<usize>::new());
+    }
+
     #[test]
     fn test_parse_global_items_semicolon() {
         let glsl = "layout(binding = 0) uniform AudioBlock {\n    float bass;\n};\nvoid main() {}";

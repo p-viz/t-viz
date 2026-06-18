@@ -743,6 +743,11 @@ void main() {}"#;
             return;
         }
 
+        let log_dir = std::path::Path::new("presets/debugging/tests/isf_presets_compilation");
+        let _ = std::fs::create_dir_all(log_dir);
+        let _ = std::fs::remove_dir_all(log_dir);
+        let _ = std::fs::create_dir_all(log_dir);
+
         // Initialize wgpu device for verification
         let (device, queue, has_gpu) = pollster::block_on(async {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -865,6 +870,60 @@ void main() {}"#;
                     continue;
                 }
 
+                // Write preprocessed output for debugging
+                let normalized = normalize_version(&content);
+                let expanded = expand_isf_macros(&normalized);
+                let expanded = rewrite_swizzle_operators(&expanded);
+                let expanded = expanded
+                    .replace("smooth(", "smoothFunc(")
+                    .replace("smooth (", "smoothFunc (");
+                let mut clean_source = expanded;
+                clean_source = RE_ISF.replace(&clean_source, "").to_string();
+                clean_source = RE_SHADERDATA.replace(&clean_source, "").to_string();
+                for param in &metadata.inputs {
+                    if param.type_ == "image"
+                        || param.type_ == "audio"
+                        || param.type_ == "audioFFT"
+                        || param.type_ == "texture"
+                    {
+                        let ch = if param.type_ == "audio" { 0 } else { 1 };
+                        let re = Regex::new(&format!(r"\b{}\b", param.name)).unwrap();
+                        clean_source = re
+                            .replace_all(&clean_source, &format!("iChannel{}", ch))
+                            .to_string();
+                    }
+                }
+                clean_source = RE_UNIFORM
+                    .replace_all(&clean_source, |caps: &regex::Captures| {
+                        let type_ = &caps[1];
+                        let name = &caps[2];
+                        let default_val = match type_ {
+                            "float" | "double" => "0.0",
+                            "int" | "uint" => "0",
+                            "bool" => "false",
+                            "vec2" => "vec2(0.0)",
+                            "vec3" => "vec3(0.0)",
+                            "vec4" => "vec4(0.0)",
+                            "ivec2" => "ivec2(0)",
+                            "ivec3" => "ivec3(0)",
+                            "ivec4" => "ivec4(0)",
+                            _ => "0.0",
+                        };
+                        format!("{} {} = {};\n", type_, name, default_val)
+                    })
+                    .to_string();
+                let full_source = format!(
+                    "#version 440 core\nlayout(location = 0) out vec4 fragColor;\n\n{}",
+                    clean_source
+                );
+                let preprocessed = preprocess_for_naga(&full_source);
+                let log_name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("unknown");
+                let log_path = log_dir.join(format!("{}.glsl", log_name));
+                let _ = std::fs::write(&log_path, &preprocessed);
+
                 if let (true, Some(dev), Some(q)) = (has_gpu, device.as_ref(), queue.as_ref()) {
                     let mut shader_source = match crate::shaders::loader::read_shader_source(&path)
                     {
@@ -927,6 +986,14 @@ void main() {}"#;
         for (name, reason) in &errors {
             eprintln!("ISF preset FAIL: {} -> {}", name, reason);
         }
+        if !errors.is_empty() {
+            let error_log_path = log_dir.join("errors.log");
+            let error_log: String = errors
+                .iter()
+                .map(|(name, reason)| format!("FAIL: {} -> {}\n", name, reason))
+                .collect();
+            let _ = std::fs::write(&error_log_path, &error_log);
+        }
         assert!(
             errors.is_empty(),
             "{} ISF preset(s) failed compilation",
@@ -971,242 +1038,5 @@ void main() {
 
         let wgsl_pass1 = transpile_isf_pass(isf_src, &metadata, 1).unwrap();
         assert!(wgsl_pass1.contains("fn fs_main("));
-    }
-
-    #[test]
-    fn test_print_preprocessed() {
-        let dir = std::path::Path::new("presets/debugging/isf");
-        if !dir.exists() {
-            return;
-        }
-
-        let mut test_files: Vec<std::path::PathBuf> = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let ext = path.extension().and_then(|s| s.to_str());
-                    if ext == Some("zip") || ext == Some("fs") {
-                        test_files.push(path);
-                    }
-                }
-            }
-        }
-        if test_files.is_empty() {
-            return;
-        }
-
-        for path in &test_files {
-            let source = if path.extension().and_then(|s| s.to_str()) == Some("zip") {
-                match crate::shaders::zip_loader::read_zip_entry(path, ".fs") {
-                    Ok((_name, content)) => content,
-                    Err(e) => {
-                        eprintln!("SKIP {:?}: {}", path, e);
-                        continue;
-                    }
-                }
-            } else {
-                match std::fs::read_to_string(path) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        eprintln!("SKIP {:?}: {}", path, e);
-                        continue;
-                    }
-                }
-            };
-
-            let metadata_str = match extract_isf_block(&source) {
-                Some(m) => m,
-                None => {
-                    eprintln!("SKIP {:?}: no ISF block found", path);
-                    continue;
-                }
-            };
-            let metadata = match deserialize_isf(&metadata_str) {
-                Ok(m) => m,
-                Err(e) => {
-                    eprintln!("SKIP {:?}: {}", path, e);
-                    continue;
-                }
-            };
-
-            // 1. Normalize version directive
-            let normalized = normalize_version(&source);
-
-            // Expand ISF macros (IMG_THIS_PIXEL, IMG_NORM_PIXEL, IMG_PIXEL) to standard texture calls
-            let expanded = expand_isf_macros(&normalized);
-
-            // Rewrite swizzle operator assignments (e.g., p.xz *= rot → p.xz = p.xz * rot)
-            let expanded = rewrite_swizzle_operators(&expanded);
-
-            // Rename 'smooth' function to avoid GLSL reserved keyword conflict
-            let expanded = expanded
-                .replace("smooth(", "smoothFunc(")
-                .replace("smooth (", "smoothFunc (");
-
-            // 2. Map ISF image/texture/buffer inputs to iChannel variables in the source text
-            let has_audio_input = metadata
-                .inputs
-                .iter()
-                .any(|p| p.type_ == "audio" || p.type_ == "audioFFT");
-            let mut next_channel = if has_audio_input { 2 } else { 1 };
-            let mut mapped_first_image = false;
-            let mut replacements = Vec::new();
-
-            for param in &metadata.inputs {
-                match param.type_.as_str() {
-                    "image" | "audio" | "audioFFT" | "texture" => {
-                        let channel_num = if param.type_ == "audio" {
-                            0
-                        } else if param.type_ == "audioFFT" {
-                            1
-                        } else {
-                            if !has_audio_input && !mapped_first_image {
-                                mapped_first_image = true;
-                                0
-                            } else {
-                                let ch = next_channel.min(9);
-                                next_channel += 1;
-                                ch
-                            }
-                        };
-                        replacements.push((param.name.clone(), format!("iChannel{}", channel_num)));
-                    }
-                    _ => {}
-                }
-            }
-
-            for pass in &metadata.passes {
-                if let Some(ref target) = pass.target {
-                    let ch = next_channel.min(9);
-                    next_channel += 1;
-                    replacements.push((target.clone(), format!("iChannel{}", ch)));
-                }
-            }
-
-            // 3. Strip ISF metadata block from source (so Naga preprocessor doesn't get confused)
-            let mut clean_source = expanded;
-            clean_source = RE_ISF.replace(&clean_source, "").to_string();
-            clean_source = RE_SHADERDATA.replace(&clean_source, "").to_string();
-
-            // Apply the replacements with word boundaries to map variables to iChannel variables
-            for (old_name, new_name) in replacements {
-                let re = Regex::new(&format!(r"\b{}\b", old_name)).unwrap();
-                clean_source = re.replace_all(&clean_source, &new_name).to_string();
-            }
-
-            // Sanitize ISF input names that contain spaces (e.g., "Ring amount" -> "Ring_amount")
-            for param in &metadata.inputs {
-                if param.name.contains(' ') {
-                    let safe_name = param.name.replace(' ', "_");
-                    let re = Regex::new(&format!(r"\b{}\b", regex::escape(&param.name))).unwrap();
-                    clean_source = re.replace_all(&clean_source, &safe_name).to_string();
-                }
-            }
-
-            // Strip standalone uniforms that don't have layout bindings
-            clean_source = RE_UNIFORM
-                .replace_all(&clean_source, |caps: &regex::Captures| {
-                    let type_ = &caps[1];
-                    let name = &caps[2];
-                    let default_val = match type_ {
-                        "float" | "double" => "0.0",
-                        "int" | "uint" => "0",
-                        "bool" => "false",
-                        "vec2" => "vec2(0.0)",
-                        "vec3" => "vec3(0.0)",
-                        "vec4" => "vec4(0.0)",
-                        "ivec2" => "ivec2(0)",
-                        "ivec3" => "ivec3(0)",
-                        "ivec4" => "ivec4(0)",
-                        _ => "0.0",
-                    };
-                    format!("{} {} = {};\n", type_, name, default_val)
-                })
-                .to_string();
-
-            // 4. Strip input variable declarations (varying / in)
-            clean_source = RE_INPUTS.replace_all(&clean_source, "").to_string();
-
-            // Extract and move non-constant global initializers to main()
-            let (mut clean_source, assignments) =
-                extract_and_move_global_initializers(&clean_source);
-
-            // Map boolean variables inside IsfUniformBlock (which are int in WebGPU) to global defines
-            let mut bool_defines = String::new();
-            for param in &metadata.inputs {
-                if param.type_ == "bool" {
-                    let safe_name = param.name.replace(' ', "_");
-                    bool_defines.push_str(&format!(
-                        "#define {} (_isf_bool_{} != 0)\n",
-                        safe_name, safe_name
-                    ));
-                }
-            }
-
-            let mut initial_assignments = String::new();
-            initial_assignments.push_str("    RENDERSIZE = _isf_audio_block._isf_resolution.y > 0.0 ? _isf_audio_block._isf_resolution * (1080.0 / _isf_audio_block._isf_resolution.y) : _isf_audio_block._isf_resolution;\n");
-            initial_assignments.push_str("    DATE = vec4(_isf_audio_block._isf_iDate_x, _isf_audio_block._isf_iDate_y, _isf_audio_block._isf_iDate_z, _isf_audio_block._isf_iDate_w);\n");
-
-            let replacement = format!("void main() {{\n{}{}", initial_assignments, assignments);
-            clean_source = RE_MAIN.replace(&clean_source, &replacement).to_string();
-
-            // Ensure all control paths in non-void functions return a value
-            clean_source = ensure_all_paths_return(&clean_source);
-
-            // Let's inject uniforms struct generated from input metadata
-            let struct_str = generate_uniform_struct(&metadata.inputs);
-
-            // 5. Inject ISF preamble with IsfUniformBlock placed BEFORE macros to prevent name collisions
-            let full_source = format!(
-                "#version 440 core\n\
-                layout(location = 0) out vec4 fragColor;\n\n\
-                {}\n\n\
-                layout(binding = 0) uniform AudioBlock {{\n\
-                    float _isf_bass;\n\
-                    float _isf_mid;\n\
-                    float _isf_treble;\n\
-                    float _isf_total_energy;\n\
-                    float _isf_spectral_flux;\n\
-                    int _isf_beat;\n\
-                    float _isf_time;\n\
-                    float _isf_delta_time;\n\
-                    vec2 _isf_resolution;\n\
-                    float _isf_iAudioLevel_x;\n\
-                    float _isf_iAudioLevel_y;\n\
-                    float _isf_iAudio_total;\n\
-                    float _isf_iDate_x;\n\
-                    float _isf_iDate_y;\n\
-                    float _isf_iDate_z;\n\
-                    float _isf_iDate_w;\n\
-                    vec4 _isf_iChannelResolution[10];\n\
-                    vec4 _isf_iMouse;\n\
-                    int _isf_iMouseButton;\n\
-                    float _isf_iSampleRate;\n\
-                    vec2 _pad;\n\
-                    vec4 _isf_rand_frame;\n\
-                }} _isf_audio_block;\n\n\
-                #define PASSINDEX 0\n\
-                {}\n\
-                {}\n\n\
-                {}",
-                struct_str, ISF_PREAMBLE_VARS, bool_defines, clean_source
-            );
-
-            // 6. Preprocess for Naga (strips sampler2D, replaces texture() calls on iChannel variables)
-            let preprocessed = preprocess_for_naga(&full_source);
-
-            std::fs::write(
-                "presets/debugging/tests/isf-print-preprocessed/test_preprocessed.glsl",
-                &preprocessed,
-            )
-            .unwrap();
-            match glsl_to_wgsl(&preprocessed) {
-                Ok(_) => {}
-                Err(e) => {
-                    panic!("NAGA COMPILATION FAILED: {}: {}", path.display(), e);
-                }
-            }
-        }
     }
 }

@@ -71,13 +71,18 @@ static RE_UNIFORM: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static RE_INPUTS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^\s*(varying|in)\s+[^;]+;\s*\n?")
+    Regex::new(r"(?m)^\s*(varying|in)\s+[^;\n]+;\s*\n?")
         .expect("RE_INPUTS: valid varying/in declaration pattern")
 });
 
 static RE_MAIN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)\bvoid\s+main\s*\(\s*[^)]*\)\s*\{")
         .expect("RE_MAIN: valid void main function pattern")
+});
+
+static RE_SWIZZLE_OP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(\w+\.(?:xy|xz|yz|xyz|rgb|xyzw))\s*(\*=|\+=|-=|/=)\s*([^;]+)")
+        .expect("RE_SWIZZLE_OP: valid swizzle operator assignment pattern")
 });
 
 /// Extract the SHADERDATA block or standard ISF metadata block from GLSL shader source.
@@ -115,12 +120,13 @@ pub fn generate_uniform_struct(params: &[IsfParam]) -> String {
     let mut fields = String::new();
 
     for param in params {
+        let safe_name = param.name.replace(' ', "_");
         match param.type_.as_str() {
-            "float" => fields.push_str(&format!("    float {};\n", param.name)),
-            "integer" | "long" => fields.push_str(&format!("    int {};\n", param.name)),
-            "color" => fields.push_str(&format!("    vec4 {};\n", param.name)),
-            "point2D" => fields.push_str(&format!("    vec2 {};\n", param.name)),
-            "bool" => fields.push_str(&format!("    int _isf_bool_{};\n", param.name)),
+            "float" => fields.push_str(&format!("    float {};\n", safe_name)),
+            "integer" | "long" => fields.push_str(&format!("    int {};\n", safe_name)),
+            "color" => fields.push_str(&format!("    vec4 {};\n", safe_name)),
+            "point2D" => fields.push_str(&format!("    vec2 {};\n", safe_name)),
+            "bool" => fields.push_str(&format!("    int _isf_bool_{};\n", safe_name)),
             "image" | "audio" | "audioFFT" | "texture" => {
                 // Skip texture/image params — handled as samplers separately
                 continue;
@@ -146,6 +152,8 @@ const ISF_PREAMBLE_VARS: &str = r#"// ISF preamble variables and helper macros
 #define gl_FragCoord vec4(gl_FragCoord.x * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
 #define RENDERSIZE (resolution.y > 0.0 ? resolution * (1080.0 / resolution.y) : resolution)
 #define TIME time
+#define TIMEDELTA delta_time
+#define iTime time
 #define FRAMEINDEX int(time * 60.0)
 #define DATE vec4(iDate_x, iDate_y, iDate_z, iDate_w)
 #define isf_FragNormCoord (gl_FragCoord.xy / RENDERSIZE)
@@ -298,6 +306,26 @@ pub fn transpile_isf(source: &str, metadata: &IsfMetadata) -> Result<String, Str
     transpile_isf_pass(source, metadata, default_pass_idx)
 }
 
+/// Rewrite swizzle operator assignments to explicit assignments.
+/// e.g., `p.xz *= rot` → `p.xz = p.xz * rot`
+fn rewrite_swizzle_operators(source: &str) -> String {
+    RE_SWIZZLE_OP
+        .replace_all(source, |caps: &regex::Captures| {
+            let target = &caps[1];
+            let op = &caps[2];
+            let expr = &caps[3].trim();
+            let binary_op = match op {
+                "*=" => "*",
+                "+=" => "+",
+                "-=" => "-",
+                "/=" => "/",
+                _ => unreachable!(),
+            };
+            format!("{} = {} {} ({})", target, target, binary_op, expr)
+        })
+        .to_string()
+}
+
 pub fn transpile_isf_pass(
     source: &str,
     metadata: &IsfMetadata,
@@ -308,6 +336,15 @@ pub fn transpile_isf_pass(
 
     // Expand ISF macros (IMG_THIS_PIXEL, IMG_NORM_PIXEL, IMG_PIXEL) to standard texture calls
     let expanded = expand_isf_macros(&normalized);
+
+    // Rewrite swizzle operator assignments (e.g., p.xz *= rot → p.xz = p.xz * rot)
+    let expanded = rewrite_swizzle_operators(&expanded);
+
+    // Rename 'smooth' function to avoid GLSL reserved keyword conflict
+    // 'smooth' is an interpolation qualifier that Naga treats as a keyword
+    let expanded = expanded
+        .replace("smooth(", "smoothFunc(")
+        .replace("smooth (", "smoothFunc (");
 
     // 2. Map ISF image/texture/buffer inputs to iChannel variables in the source text
     let has_audio_input = metadata
@@ -360,6 +397,15 @@ pub fn transpile_isf_pass(
         clean_source = re.replace_all(&clean_source, &new_name).to_string();
     }
 
+    // Sanitize ISF input names that contain spaces (e.g., "Ring amount" -> "Ring_amount")
+    for param in &metadata.inputs {
+        if param.name.contains(' ') {
+            let safe_name = param.name.replace(' ', "_");
+            let re = Regex::new(&format!(r"\b{}\b", regex::escape(&param.name))).unwrap();
+            clean_source = re.replace_all(&clean_source, &safe_name).to_string();
+        }
+    }
+
     // Strip standalone uniforms that don't have layout bindings
     // and replace them with standard global variable declarations.
     // This allows them to compile with Naga.
@@ -394,9 +440,10 @@ pub fn transpile_isf_pass(
     let mut bool_defines = String::new();
     for param in &metadata.inputs {
         if param.type_ == "bool" {
+            let safe_name = param.name.replace(' ', "_");
             bool_defines.push_str(&format!(
                 "#define {} (_isf_bool_{} != 0)\n",
-                param.name, param.name
+                safe_name, safe_name
             ));
         }
     }

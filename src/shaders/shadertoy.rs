@@ -608,12 +608,12 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         let bad1 = "void main() { p.xz *= rot1; }";
         let bad2 = "void main() { v.xy += offset; }";
         let bad3 = "void main() { color.rgb /= divisor; }";
-        assert!(check_compatibility(bad1, true).is_err());
-        assert!(check_compatibility(bad2, true).is_err());
-        assert!(check_compatibility(bad3, true).is_err());
         assert!(check_compatibility(bad1, false).is_ok());
         assert!(check_compatibility(bad2, false).is_ok());
         assert!(check_compatibility(bad3, false).is_ok());
+        assert!(check_compatibility(bad1, true).is_ok());
+        assert!(check_compatibility(bad2, true).is_ok());
+        assert!(check_compatibility(bad3, true).is_ok());
     }
 
     #[test]

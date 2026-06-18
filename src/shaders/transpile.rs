@@ -110,6 +110,7 @@ static RE_ICHANNEL_REF: LazyLock<Regex> = LazyLock::new(|| {
 
 // ── Compatibility-check regexes (moved from shadertoy.rs) ──
 
+#[allow(dead_code)]
 static RE_SWIZZLE_OP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"\b\w+\.(xy|xz|yz|xyz|rgb|xyzw|xz)\s*(\*=|\+=|-=|/=)"#)
         .expect("RE_SWIZZLE_OP: valid swizzle operator assignment pattern")
@@ -177,13 +178,7 @@ pub fn find_uniform_block_span(glsl_source: &str) -> Option<(usize, usize)> {
 }
 
 pub fn check_compatibility(glsl_source: &str, is_isf: bool) -> Result<(), Diagnostic> {
-    if is_isf && let Some(mat) = RE_SWIZZLE_OP.find(glsl_source) {
-        return Err(Diagnostic {
-                feature: "Swizzle Operator Assignment".to_string(),
-                description: "In-place operator assignment to swizzles (e.g., p.xz *= rot) is not supported. Use explicit temporary assignments or scalar arithmetic instead.".to_string(),
-                span: Some((mat.start(), mat.end())),
-            });
-    }
+    let _ = (glsl_source, is_isf);
     Ok(())
 }
 
@@ -960,9 +955,6 @@ pub fn ensure_all_paths_return(source: &str) -> String {
     }
 
     let mut current_func: Option<FuncInfo> = None;
-    let mut discard_mode = false;
-    let mut in_conditional = false;
-    let mut last_word = String::new();
 
     while i < chars.len() {
         if in_line_comment {
@@ -977,21 +969,6 @@ pub fn ensure_all_paths_return(source: &str) -> String {
             result.push(chars[i]);
             if chars[i] == '/' && i > 0 && chars[i - 1] == '*' {
                 in_block_comment = false;
-            }
-            i += 1;
-            continue;
-        }
-
-        if discard_mode {
-            if chars[i] == '{' {
-                brace_level += 1;
-            } else if chars[i] == '}' {
-                brace_level -= 1;
-                if brace_level == 0 {
-                    discard_mode = false;
-                    current_func = None;
-                    result.push('}');
-                }
             }
             i += 1;
             continue;
@@ -1012,30 +989,6 @@ pub fn ensure_all_paths_return(source: &str) -> String {
             continue;
         }
 
-        // Track words for conditional return check
-        if brace_level == 1 {
-            if chars[i].is_alphanumeric() || chars[i] == '_' {
-                last_word.push(chars[i]);
-            } else {
-                if !last_word.is_empty() {
-                    if last_word == "if"
-                        || last_word == "for"
-                        || last_word == "while"
-                        || last_word == "else"
-                    {
-                        in_conditional = true;
-                    }
-                    if last_word == "return" && current_func.is_some() && !in_conditional {
-                        discard_mode = true;
-                    }
-                    last_word.clear();
-                }
-                if chars[i] == ';' {
-                    in_conditional = false;
-                }
-            }
-        }
-
         if chars[i] == '{' {
             if brace_level == 0
                 && let Some(func_type) = find_function_return_type(&chars[..i])
@@ -1053,7 +1006,6 @@ pub fn ensure_all_paths_return(source: &str) -> String {
 
         if chars[i] == '}' {
             brace_level -= 1;
-            in_conditional = false;
             if brace_level == 0
                 && let Some(ref func) = current_func
             {

@@ -3,74 +3,64 @@
 
 
 /*{
-  "DESCRIPTION": "plasmaglobe",
-  "CREDIT": "nimitz",
-  "CATEGORIES": [
-    "LiCHTPiRATEN"
-  ],
-  "INPUTS": [
-    {
-      "NAME": "image",
-      "TYPE": "image"
-    },
-    {
-      "NAME": "time",
-      "LABEL": "time",
-      "TYPE": "float",
-      "MIN": 0,
-      "MAX": 20,
-      "DEFAULT": 1.1
-    },
-    {
-      "NAME": "pos",
-      "TYPE": "point2D",
-      "DEFAULT": [
-        0,
-        0
-      ],
-      "MIN": [
-        0,
-        0
-      ],
-      "MAX": [
-        1,
-        1
-      ]
-    },
-    {
-      "NAME": "NUM_RAYS",
-      "LABEL": "NUM_RAYS",
-      "TYPE": "float",
-      "MIN": 0,
-      "MAX": 20,
-      "DEFAULT": 13
-    },
-    {
-      "NAME": "VOLUMETRIC_STEPS",
-      "LABEL": "VOLUMETRIC_STEPS",
-      "TYPE": "float",
-      "MIN": 0,
-      "MAX": 20,
-      "DEFAULT": 19
-    },
-    {
-      "NAME": "MAX_ITER",
-      "LABEL": "MAX_ITER",
-      "TYPE": "float",
-      "MIN": 0,
-      "MAX": 50,
-      "DEFAULT": 35
-    },
-    {
-      "NAME": "FAR",
-      "LABEL": "FAR",
-      "TYPE": "float",
-      "MIN": 0,
-      "MAX": 10,
-      "DEFAULT": 6
-    }
-  ]
-}*/
+ "DESCRIPTION": "plasmaglobe",
+ "CREDIT": "nimitz",
+ "CATEGORIES": ["LiCHTPiRATEN"],
+ "INPUTS": [
+{
+ "NAME": "image",
+ "TYPE": "image"
+ },
+ {
+ "NAME": "time",
+ "LABEL": "time",
+ "TYPE": "float",
+ "MIN": 0.0,
+ "MAX": 20.0,
+ "DEFAULT": 1.1
+ },
+  {
+            
+            "NAME": "pos",
+            "TYPE": "point2D",
+              "DEFAULT": [0.0,0.0],
+            "MIN": [0.0,0.0],
+            "MAX": [1.0,1.0]
+        },
+ {
+ "NAME": "NUM_RAYS",
+ "LABEL": "NUM_RAYS",
+ "TYPE": "float",
+ "MIN": 0.0,
+ "MAX": 20.0,
+ "DEFAULT": 13.0
+ },
+ {
+ "NAME": "VOLUMETRIC_STEPS",
+ "LABEL": "VOLUMETRIC_STEPS",
+ "TYPE": "float",
+ "MIN": 0.0,
+ "MAX": 20.0,
+ "DEFAULT": 19.0
+ },
+ {
+ "NAME": "MAX_ITER",
+ "LABEL": "MAX_ITER",
+ "TYPE": "float",
+ "MIN": 0.0,
+ "MAX": 50.0,
+ "DEFAULT": 35.0
+ },
+ {
+ "NAME": "FAR",
+ "LABEL": "FAR",
+ "TYPE": "float",
+ "MIN": 0.0,
+ "MAX": 10.0,
+ "DEFAULT": 6.0
+ }
+ ]
+ }*/
 #define NUM_RAYS 13.
 
 #define VOLUMETRIC_STEPS 19

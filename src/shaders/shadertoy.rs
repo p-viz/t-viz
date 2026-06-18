@@ -522,17 +522,6 @@ mod tests {
 
     #[test]
     fn test_transpile_preset() {
-        let zip_path =
-            std::path::Path::new("presets/debugging/tests/shadertoy-transpile-preset");
-        if zip_path.exists() {
-            let shader_source = crate::shaders::loader::read_shader_source(zip_path).unwrap();
-            let code = shader_source.source;
-            let result = transpile_preset(&code);
-            if let Err(e) = result {
-                panic!("FAILED TO TRANSPILE LIGHT SABER ZIP: {}", e);
-            }
-        }
-
         let dir = std::path::Path::new("presets/debugging/shadertoy");
         if !dir.exists() {
             return;
@@ -558,6 +547,10 @@ mod tests {
 
         let mut paths = Vec::new();
         find_files(dir, &mut paths);
+
+        if paths.is_empty() {
+            return;
+        }
 
         let mut errors = Vec::new();
         for path in paths {

@@ -1620,7 +1620,7 @@ mod tests {
         // per_vertex_* keys. This test parses a known preset that uses
         // per_pixel_* and verifies the new routing captures them, while
         // per_vertex_eqs (now containing only per_vertex_*) is empty.
-        let path = Path::new("presets/milk/testing/MilkDrop2077.0001.milk");
+        let path = Path::new("presets/debugging/tests/milkdrop2077/MilkDrop2077.0001.milk");
         if !path.exists() {
             return;
         }
@@ -1644,7 +1644,7 @@ mod tests {
         // D-02: presets that don't use per_pixel_* must have an empty
         // per_pixel_eqs field (verifying the new routing does NOT collect
         // from per_vertex_* into the per_pixel slot).
-        let path = Path::new("presets/milk/testing/MilkDrop2077.0005.milk");
+        let path = Path::new("presets/debugging/tests/milkdrop2077/MilkDrop2077.0005.milk");
         if !path.exists() {
             return;
         }
@@ -1673,7 +1673,7 @@ void main() {
 
     #[test]
     fn test_milk_presets_compilation() {
-        let dir = Path::new("presets/milk/testing");
+        let dir = Path::new("presets/debugging/milkdrop");
         if !dir.exists() {
             return;
         }
@@ -1888,7 +1888,7 @@ void main() {
     // ── MilkDrop2077 integration tests (moved from tests/milkdrop_2077.rs) ──
 
     fn md_presets_dir() -> PathBuf {
-        PathBuf::from("presets/milk/testing")
+        PathBuf::from("presets/debugging/tests/milkdrop2077")
     }
 
     fn md_load_preset(name: &str) -> super::MilkDropPreset {
@@ -2348,7 +2348,7 @@ void main() {
     fn test_uat_presets_verification() {
         // 1. Verify 300-beatdetect-bassmidtreb.milk
         let preset_300_path =
-            std::path::Path::new("presets/milk/testing/300-beatdetect-bassmidtreb.milk");
+            std::path::Path::new("presets/debugging/tests/milkdrop2077/300-beatdetect-bassmidtreb.milk");
         if preset_300_path.exists() {
             let preset = super::parse_milk_file(preset_300_path).unwrap();
 
@@ -2370,7 +2370,7 @@ void main() {
         }
 
         // 2. Verify MilkDropEqualizer1OG.milk
-        let preset_10g_path = std::path::Path::new("presets/milk/passed/MilkDropEqualizer1OG.milk");
+        let preset_10g_path = std::path::Path::new("presets/debugging/tests/milkdrop2077/MilkDropEqualizer1OG.milk");
         if preset_10g_path.exists() {
             let preset = super::parse_milk_file(preset_10g_path).unwrap();
             // Assert it has a custom warp shader (so it skips the video echo node)

@@ -821,8 +821,7 @@ void main() {}"#;
                     _ => match std::fs::read_to_string(&path) {
                         Ok(c) => c,
                         Err(e) => {
-                            errors
-                                .push((path.display().to_string(), format!("read: {}", e)));
+                            errors.push((path.display().to_string(), format!("read: {}", e)));
                             continue;
                         }
                     },
@@ -976,7 +975,7 @@ void main() {
 
     #[test]
     fn test_print_preprocessed() {
-        let dir = std::path::Path::new("presets/debugging/tests/isf-print-preprocessed");
+        let dir = std::path::Path::new("presets/debugging/isf");
         if !dir.exists() {
             return;
         }
@@ -1071,8 +1070,7 @@ void main() {
                                 ch
                             }
                         };
-                        replacements
-                            .push((param.name.clone(), format!("iChannel{}", channel_num)));
+                        replacements.push((param.name.clone(), format!("iChannel{}", channel_num)));
                     }
                     _ => {}
                 }
@@ -1101,8 +1099,7 @@ void main() {
             for param in &metadata.inputs {
                 if param.name.contains(' ') {
                     let safe_name = param.name.replace(' ', "_");
-                    let re =
-                        Regex::new(&format!(r"\b{}\b", regex::escape(&param.name))).unwrap();
+                    let re = Regex::new(&format!(r"\b{}\b", regex::escape(&param.name))).unwrap();
                     clean_source = re.replace_all(&clean_source, &safe_name).to_string();
                 }
             }
@@ -1199,7 +1196,11 @@ void main() {
             // 6. Preprocess for Naga (strips sampler2D, replaces texture() calls on iChannel variables)
             let preprocessed = preprocess_for_naga(&full_source);
 
-            std::fs::write("test_preprocessed.glsl", &preprocessed).unwrap();
+            std::fs::write(
+                "presets/debugging/tests/isf-print-preprocessed/test_preprocessed.glsl",
+                &preprocessed,
+            )
+            .unwrap();
             match glsl_to_wgsl(&preprocessed) {
                 Ok(_) => {}
                 Err(e) => {

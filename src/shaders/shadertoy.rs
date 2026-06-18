@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn test_transpile_preset() {
         let zip_path =
-            std::path::Path::new("presets/shadertoy/fpiaggio - TL  Light saber fight.zip");
+            std::path::Path::new("presets/debugging/tests/shadertoy-transpile-preset");
         if zip_path.exists() {
             let shader_source = crate::shaders::loader::read_shader_source(zip_path).unwrap();
             let code = shader_source.source;
@@ -533,7 +533,7 @@ mod tests {
             }
         }
 
-        let dir = std::path::Path::new("presets/shadertoy/testing");
+        let dir = std::path::Path::new("presets/debugging/shadertoy");
         if !dir.exists() {
             return;
         }
@@ -548,7 +548,7 @@ mod tests {
                         find_files(&path, files);
                     } else {
                         let ext = path.extension().and_then(|s| s.to_str());
-                        if ext == Some("glsl") || ext == Some("json") {
+                        if ext == Some("json") || ext == Some("zip") {
                             files.push(path);
                         }
                     }
@@ -820,7 +820,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     #[test]
     fn test_shadertoy_presets_compilation() {
         use crate::vis::VisualEffect;
-        let dir = std::path::Path::new("presets/shadertoy/testing");
+        let dir = std::path::Path::new("presets/shadertoy");
         if !dir.exists() {
             return;
         }
@@ -860,7 +860,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                         find_files(&path, files);
                     } else {
                         let ext = path.extension().and_then(|s| s.to_str());
-                        if ext == Some("glsl") || ext == Some("json") {
+                        if ext == Some("json") || ext == Some("zip") {
                             files.push(path);
                         }
                     }
@@ -876,7 +876,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         for path in paths {
             let ext = path.extension().and_then(|s| s.to_str());
 
-            if ext == Some("glsl") || ext == Some("json") {
+            if ext == Some("json") || ext == Some("zip") {
                 let mut shader_source = match super::super::loader::read_shader_source(&path) {
                     Ok(s) => s,
                     Err(e) => {

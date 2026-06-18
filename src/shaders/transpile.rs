@@ -1672,7 +1672,10 @@ pub fn resolve_macro_redefinitions(glsl: &str) -> String {
 struct MacroDef {
     name: String,
     params: Option<Vec<String>>,
+    param_regexes: Option<Vec<Regex>>,
     body: String,
+    re_call: Option<Regex>,
+    re_word: Regex,
 }
 
 pub fn expand_glsl_macros(glsl: &str) -> String {
@@ -1707,10 +1710,23 @@ pub fn expand_glsl_macros(glsl: &str) -> String {
                     clean_lines.push(line.to_string());
                     continue;
                 }
+
+                // Precompile regexes for function-like macro:
+                let re_call = Regex::new(&format!(r"\b{}\s*\(", regex::escape(&name))).unwrap();
+                let re_word = Regex::new(&format!(r"\b{}\b", regex::escape(&name))).unwrap();
+                let mut param_regexes = Vec::new();
+                for param in &params {
+                    param_regexes
+                        .push(Regex::new(&format!(r"\b{}\b", regex::escape(param))).unwrap());
+                }
+
                 macros.push(MacroDef {
                     name,
                     params: Some(params),
+                    param_regexes: Some(param_regexes),
                     body,
+                    re_call: Some(re_call),
+                    re_word,
                 });
             } else if let Some(cap) = re_obj_macro.captures(line) {
                 let name = cap[1].to_string();
@@ -1739,10 +1755,16 @@ pub fn expand_glsl_macros(glsl: &str) -> String {
                     clean_lines.push(line.to_string());
                     continue;
                 }
+
+                let re_word = Regex::new(&format!(r"\b{}\b", regex::escape(&name))).unwrap();
+
                 macros.push(MacroDef {
                     name,
                     params: None,
+                    param_regexes: None,
                     body,
+                    re_call: None,
+                    re_word,
                 });
             }
         }
@@ -1758,9 +1780,8 @@ pub fn expand_glsl_macros(glsl: &str) -> String {
                 if line.trim().starts_with('#') {
                     continue;
                 }
-                if let Some(ref params) = mac.params {
-                    let re_call =
-                        Regex::new(&format!(r"\b{}\s*\(", regex::escape(&mac.name))).unwrap();
+                if mac.params.is_some() {
+                    let re_call = mac.re_call.as_ref().unwrap();
                     while let Some(m) = re_call.find(line) {
                         let start = m.start();
                         let open_paren = start
@@ -1786,13 +1807,12 @@ pub fn expand_glsl_macros(glsl: &str) -> String {
                             let args = split_args_balanced(args_str);
 
                             let mut expanded_body = mac.body.clone();
-                            for (p_idx, param) in params.iter().enumerate() {
-                                if let Some(arg) = args.get(p_idx) {
-                                    let re_param =
-                                        Regex::new(&format!(r"\b{}\b", regex::escape(param)))
-                                            .unwrap();
-                                    expanded_body =
-                                        re_param.replace_all(&expanded_body, arg).to_string();
+                            if let Some(ref param_regexes) = mac.param_regexes {
+                                for (p_idx, re_param) in param_regexes.iter().enumerate() {
+                                    if let Some(arg) = args.get(p_idx) {
+                                        expanded_body =
+                                            re_param.replace_all(&expanded_body, arg).to_string();
+                                    }
                                 }
                             }
 
@@ -1805,8 +1825,7 @@ pub fn expand_glsl_macros(glsl: &str) -> String {
                         }
                     }
                 } else {
-                    let re_word =
-                        Regex::new(&format!(r"\b{}\b", regex::escape(&mac.name))).unwrap();
+                    let re_word = &mac.re_word;
                     if re_word.is_match(line) {
                         *line = re_word.replace_all(line, mac.body.as_str()).to_string();
                         changed = true;

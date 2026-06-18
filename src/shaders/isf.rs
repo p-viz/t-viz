@@ -718,6 +718,38 @@ void main() {}"#;
             }
         });
 
+        let render_config = crate::renderer::RenderConfig {
+            width: 800,
+            height: 600,
+            grid_width: 80,
+            grid_height: 24,
+            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            transition_speed: crate::renderer::TransitionSpeed::Standard,
+            grid_refresh_rate: 60,
+            enable_profiling: false,
+        };
+
+        let (render_target, intermediate_target, audio_texture, feedback_target) =
+            if let (true, Some(dev)) = (has_gpu, device.as_ref()) {
+                (
+                    Some(crate::renderer::texture::create_render_texture(
+                        dev,
+                        &render_config,
+                    )),
+                    Some(crate::renderer::texture::create_render_texture(
+                        dev,
+                        &render_config,
+                    )),
+                    Some(crate::renderer::texture::create_audio_texture(dev)),
+                    Some(crate::renderer::texture::create_render_texture(
+                        dev,
+                        &render_config,
+                    )),
+                )
+            } else {
+                (None, None, None, None)
+            };
+
         let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
         let mut compiled_count = 0;
         let mut errors: Vec<(String, String)> = Vec::new();
@@ -753,16 +785,6 @@ void main() {}"#;
                 }
 
                 if let (true, Some(dev), Some(q)) = (has_gpu, device.as_ref(), queue.as_ref()) {
-                    let render_config = crate::renderer::RenderConfig {
-                        width: 800,
-                        height: 600,
-                        grid_width: 80,
-                        grid_height: 24,
-                        texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                        transition_speed: crate::renderer::TransitionSpeed::Standard,
-                        grid_refresh_rate: 60,
-                        enable_profiling: false,
-                    };
                     let mut shader_source = match crate::shaders::loader::read_shader_source(&path)
                     {
                         Ok(s) => s,
@@ -788,39 +810,27 @@ void main() {}"#;
 
                             effect.update(q, &features, 1.0, 0.016, (800, 600));
 
-                            let render_target = crate::renderer::texture::create_render_texture(
-                                dev,
-                                &render_config,
-                            );
-                            let intermediate_target =
-                                crate::renderer::texture::create_render_texture(
-                                    dev,
-                                    &render_config,
-                                );
                             let mut encoder =
                                 dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                                     label: None,
                                 });
 
-                            let audio_texture = crate::renderer::texture::create_audio_texture(dev);
-                            let feedback_target = crate::renderer::texture::create_render_texture(
-                                dev,
-                                &render_config,
-                            );
-                            effect.bind_textures(
-                                dev,
-                                &audio_texture.view,
-                                &audio_texture.view,
-                                &audio_texture.view,
-                                &feedback_target.view,
-                                &intermediate_target.view,
-                            );
-                            effect.render(
-                                &mut encoder,
-                                &render_target.view,
-                                Some(&intermediate_target.view),
-                                Some(&feedback_target.view),
-                            );
+                            if let (Some(rt), Some(it), Some(at), Some(ft)) = (
+                                render_target.as_ref(),
+                                intermediate_target.as_ref(),
+                                audio_texture.as_ref(),
+                                feedback_target.as_ref(),
+                            ) {
+                                effect.bind_textures(
+                                    dev, &at.view, &at.view, &at.view, &ft.view, &it.view,
+                                );
+                                effect.render(
+                                    &mut encoder,
+                                    &rt.view,
+                                    Some(&it.view),
+                                    Some(&ft.view),
+                                );
+                            }
                         }
                         Err(e) => {
                             errors.push((path.display().to_string(), format!("compile: {}", e)));

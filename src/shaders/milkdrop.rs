@@ -1620,7 +1620,7 @@ mod tests {
         // per_vertex_* keys. This test parses a known preset that uses
         // per_pixel_* and verifies the new routing captures them, while
         // per_vertex_eqs (now containing only per_vertex_*) is empty.
-        let path = Path::new("presets/milk/testing/MilkDrop2077.0001.milk");
+        let path = Path::new("presets/debugging/tests/milkdrop2077/MilkDrop2077.0001.milk");
         if !path.exists() {
             return;
         }
@@ -1644,7 +1644,7 @@ mod tests {
         // D-02: presets that don't use per_pixel_* must have an empty
         // per_pixel_eqs field (verifying the new routing does NOT collect
         // from per_vertex_* into the per_pixel slot).
-        let path = Path::new("presets/milk/testing/MilkDrop2077.0005.milk");
+        let path = Path::new("presets/debugging/tests/milkdrop2077/MilkDrop2077.0005.milk");
         if !path.exists() {
             return;
         }
@@ -1673,10 +1673,14 @@ void main() {
 
     #[test]
     fn test_milk_presets_compilation() {
-        let dir = Path::new("presets/milk/testing");
+        let dir = Path::new("presets/debugging/milkdrop");
         if !dir.exists() {
             return;
         }
+
+        let log_dir = Path::new("presets/debugging/tests/milk_presets_compilation");
+        let _ = std::fs::remove_dir_all(log_dir);
+        let _ = std::fs::create_dir_all(log_dir);
 
         let (device, queue, has_gpu) = pollster::block_on(async {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -1736,12 +1740,32 @@ void main() {
                     grid_refresh_rate: 60,
                     enable_profiling: false,
                 };
+
                 let mut effect = match crate::shaders::loader::load_shader_as_effect(
                     &mut shader_source,
                     dev,
                     &render_config,
                 ) {
-                    Ok(e) => e,
+                    Ok(e) => {
+                        // Write compiled WGSL for debugging
+                        let stem = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("unknown");
+                        if let Some(ref wgsl) = shader_source.cached_warp_wgsl {
+                            let log_path = log_dir.join(format!("{}_warp.wgsl", stem));
+                            let _ = std::fs::write(&log_path, wgsl);
+                        }
+                        if let Some(ref wgsl) = shader_source.cached_comp_wgsl {
+                            let log_path = log_dir.join(format!("{}_comp.wgsl", stem));
+                            let _ = std::fs::write(&log_path, wgsl);
+                        }
+                        if let Some(ref wgsl) = shader_source.cached_per_pixel_wgsl {
+                            let log_path = log_dir.join(format!("{}_per_pixel.wgsl", stem));
+                            let _ = std::fs::write(&log_path, wgsl);
+                        }
+                        e
+                    }
                     Err(e) => {
                         errors.push((path.display().to_string(), format!("compile: {}", e)));
                         continue;
@@ -1788,6 +1812,15 @@ void main() {
         }
         for (name, reason) in &errors {
             eprintln!("MilkDrop preset FAIL: {} -> {}", name, reason);
+        }
+        // Write error log for failed presets
+        if !errors.is_empty() {
+            let error_log_path = log_dir.join("errors.log");
+            let error_log: String = errors
+                .iter()
+                .map(|(name, reason)| format!("FAIL: {} -> {}\n", name, reason))
+                .collect();
+            let _ = std::fs::write(&error_log_path, &error_log);
         }
         assert!(
             errors.is_empty(),
@@ -1888,7 +1921,7 @@ void main() {
     // ── MilkDrop2077 integration tests (moved from tests/milkdrop_2077.rs) ──
 
     fn md_presets_dir() -> PathBuf {
-        PathBuf::from("presets/milk/testing")
+        PathBuf::from("presets/debugging/tests/milkdrop2077")
     }
 
     fn md_load_preset(name: &str) -> super::MilkDropPreset {
@@ -2347,8 +2380,9 @@ void main() {
     #[test]
     fn test_uat_presets_verification() {
         // 1. Verify 300-beatdetect-bassmidtreb.milk
-        let preset_300_path =
-            std::path::Path::new("presets/milk/testing/300-beatdetect-bassmidtreb.milk");
+        let preset_300_path = std::path::Path::new(
+            "presets/debugging/tests/milkdrop2077/300-beatdetect-bassmidtreb.milk",
+        );
         if preset_300_path.exists() {
             let preset = super::parse_milk_file(preset_300_path).unwrap();
 
@@ -2370,7 +2404,8 @@ void main() {
         }
 
         // 2. Verify MilkDropEqualizer1OG.milk
-        let preset_10g_path = std::path::Path::new("presets/milk/passed/MilkDropEqualizer1OG.milk");
+        let preset_10g_path =
+            std::path::Path::new("presets/debugging/tests/milkdrop2077/MilkDropEqualizer1OG.milk");
         if preset_10g_path.exists() {
             let preset = super::parse_milk_file(preset_10g_path).unwrap();
             // Assert it has a custom warp shader (so it skips the video echo node)

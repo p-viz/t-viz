@@ -71,13 +71,18 @@ static RE_UNIFORM: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static RE_INPUTS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^\s*(varying|in)\s+[^;]+;\s*\n?")
+    Regex::new(r"(?m)^\s*(varying|in)\s+[^;\n]+;\s*\n?")
         .expect("RE_INPUTS: valid varying/in declaration pattern")
 });
 
 static RE_MAIN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)\bvoid\s+main\s*\(\s*[^)]*\)\s*\{")
         .expect("RE_MAIN: valid void main function pattern")
+});
+
+static RE_SWIZZLE_OP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(\w+\.(?:xy|xz|yz|xyz|rgb|xyzw))\s*(\*=|\+=|-=|/=)\s*([^;]+)")
+        .expect("RE_SWIZZLE_OP: valid swizzle operator assignment pattern")
 });
 
 /// Extract the SHADERDATA block or standard ISF metadata block from GLSL shader source.
@@ -115,12 +120,13 @@ pub fn generate_uniform_struct(params: &[IsfParam]) -> String {
     let mut fields = String::new();
 
     for param in params {
+        let safe_name = param.name.replace(' ', "_");
         match param.type_.as_str() {
-            "float" => fields.push_str(&format!("    float {};\n", param.name)),
-            "integer" | "long" => fields.push_str(&format!("    int {};\n", param.name)),
-            "color" => fields.push_str(&format!("    vec4 {};\n", param.name)),
-            "point2D" => fields.push_str(&format!("    vec2 {};\n", param.name)),
-            "bool" => fields.push_str(&format!("    int _isf_bool_{};\n", param.name)),
+            "float" => fields.push_str(&format!("    float {};\n", safe_name)),
+            "integer" | "long" => fields.push_str(&format!("    int {};\n", safe_name)),
+            "color" => fields.push_str(&format!("    vec4 {};\n", safe_name)),
+            "point2D" => fields.push_str(&format!("    vec2 {};\n", safe_name)),
+            "bool" => fields.push_str(&format!("    int _isf_bool_{};\n", safe_name)),
             "image" | "audio" | "audioFFT" | "texture" => {
                 // Skip texture/image params — handled as samplers separately
                 continue;
@@ -143,14 +149,23 @@ pub fn generate_uniform_struct(params: &[IsfParam]) -> String {
 }
 
 const ISF_PREAMBLE_VARS: &str = r#"// ISF preamble variables and helper macros
-#define gl_FragCoord vec4(gl_FragCoord.x * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
-#define RENDERSIZE (resolution.y > 0.0 ? resolution * (1080.0 / resolution.y) : resolution)
-#define TIME time
-#define FRAMEINDEX int(time * 60.0)
-#define DATE vec4(iDate_x, iDate_y, iDate_z, iDate_w)
+float dot(float x, float y) { return x * y; }
+#define gl_FragCoord vec4(gl_FragCoord.x * (_isf_audio_block._isf_resolution.y > 0.0 ? 1080.0 / _isf_audio_block._isf_resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (_isf_audio_block._isf_resolution.y > 0.0 ? 1080.0 / _isf_audio_block._isf_resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
+vec2 RENDERSIZE;
+#define TIME _isf_audio_block._isf_time
+#define TIMEDELTA _isf_audio_block._isf_delta_time
+#define FRAMEINDEX int(_isf_audio_block._isf_time * 60.0)
+vec4 DATE;
 #define isf_FragNormCoord (gl_FragCoord.xy / RENDERSIZE)
 #define vv_FragNormCoord isf_FragNormCoord
 #define gl_FragColor fragColor
+
+float u_bass;
+float u_mid;
+float u_treble;
+float u_energy;
+float u_spectral_flux;
+int u_beat;
 
 // ISF pixel fetching functions
 #define IMG_THIS_PIXEL(img) texture(img, gl_FragCoord.xy / RENDERSIZE)
@@ -169,34 +184,74 @@ const ISF_PREAMBLE_VARS: &str = r#"// ISF preamble variables and helper macros
 
 // iChannel helper function placeholders for Naga transpiler compatibility
 vec4 ichannel_sample_0(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_0(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_0(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_0(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_0(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_0(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_0(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_1(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_1(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_1(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_1(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_1(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_2(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_2(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_2(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_2(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_2(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_3(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_3(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_3(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_3(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_3(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_4(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_4(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_4(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_4(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_4(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_5(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_5(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_5(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_5(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_5(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_6(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_6(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_6(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_6(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_6(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_7(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_7(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_7(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_7(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_7(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_8(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_8(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_8(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_8(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_8(ivec2 uv, int lod) { return vec4(0.0); }
 vec4 ichannel_sample_9(vec2 uv) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec3 uv) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec2 uv, float bias) { return vec4(0.0); }
+vec4 ichannel_sample_9(vec3 uv, float bias) { return vec4(0.0); }
 vec4 ichannel_sample_lod_9(vec2 uv, float lod) { return vec4(0.0); }
+vec4 ichannel_sample_lod_9(vec3 uv, float lod) { return vec4(0.0); }
 vec4 ichannel_texel_fetch_9(ivec2 uv, int lod) { return vec4(0.0); }
 "#;
 
@@ -251,7 +306,7 @@ fn expand_isf_macros(source: &str) -> String {
                         "this" => {
                             let img = args_str.trim();
                             result.push_str(&format!(
-                                "texture({}, gl_FragCoord.xy / resolution)",
+                                "texture({}, gl_FragCoord.xy / RENDERSIZE)",
                                 img
                             ));
                         }
@@ -269,7 +324,7 @@ fn expand_isf_macros(source: &str) -> String {
                             if let Some(comma_pos) = args_str.find(',') {
                                 let img = args_str[..comma_pos].trim();
                                 let uv = args_str[comma_pos + 1..].trim();
-                                result.push_str(&format!("texture({}, {} / resolution)", img, uv));
+                                result.push_str(&format!("texture({}, {} / RENDERSIZE)", img, uv));
                             } else {
                                 result
                                     .push_str(&format!("texture({}, vec2(0.5))", args_str.trim()));
@@ -298,6 +353,26 @@ pub fn transpile_isf(source: &str, metadata: &IsfMetadata) -> Result<String, Str
     transpile_isf_pass(source, metadata, default_pass_idx)
 }
 
+/// Rewrite swizzle operator assignments to explicit assignments.
+/// e.g., `p.xz *= rot` → `p.xz = p.xz * rot`
+fn rewrite_swizzle_operators(source: &str) -> String {
+    RE_SWIZZLE_OP
+        .replace_all(source, |caps: &regex::Captures| {
+            let target = &caps[1];
+            let op = &caps[2];
+            let expr = &caps[3].trim();
+            let binary_op = match op {
+                "*=" => "*",
+                "+=" => "+",
+                "-=" => "-",
+                "/=" => "/",
+                _ => unreachable!(),
+            };
+            format!("{} = {} {} ({})", target, target, binary_op, expr)
+        })
+        .to_string()
+}
+
 pub fn transpile_isf_pass(
     source: &str,
     metadata: &IsfMetadata,
@@ -308,6 +383,15 @@ pub fn transpile_isf_pass(
 
     // Expand ISF macros (IMG_THIS_PIXEL, IMG_NORM_PIXEL, IMG_PIXEL) to standard texture calls
     let expanded = expand_isf_macros(&normalized);
+
+    // Rewrite swizzle operator assignments (e.g., p.xz *= rot → p.xz = p.xz * rot)
+    let expanded = rewrite_swizzle_operators(&expanded);
+
+    // Rename 'smooth' function to avoid GLSL reserved keyword conflict
+    // 'smooth' is an interpolation qualifier that Naga treats as a keyword
+    let expanded = expanded
+        .replace("smooth(", "smoothFunc(")
+        .replace("smooth (", "smoothFunc (");
 
     // 2. Map ISF image/texture/buffer inputs to iChannel variables in the source text
     let has_audio_input = metadata
@@ -360,6 +444,15 @@ pub fn transpile_isf_pass(
         clean_source = re.replace_all(&clean_source, &new_name).to_string();
     }
 
+    // Sanitize ISF input names that contain spaces (e.g., "Ring amount" -> "Ring_amount")
+    for param in &metadata.inputs {
+        if param.name.contains(' ') {
+            let safe_name = param.name.replace(' ', "_");
+            let re = Regex::new(&format!(r"\b{}\b", regex::escape(&param.name))).unwrap();
+            clean_source = re.replace_all(&clean_source, &safe_name).to_string();
+        }
+    }
+
     // Strip standalone uniforms that don't have layout bindings
     // and replace them with standard global variable declarations.
     // This allows them to compile with Naga.
@@ -394,57 +487,68 @@ pub fn transpile_isf_pass(
     let mut bool_defines = String::new();
     for param in &metadata.inputs {
         if param.type_ == "bool" {
+            let safe_name = param.name.replace(' ', "_");
             bool_defines.push_str(&format!(
                 "#define {} (_isf_bool_{} != 0)\n",
-                param.name, param.name
+                safe_name, safe_name
             ));
         }
     }
 
-    let replacement = format!("void main() {{\n{}", assignments);
+    let mut initial_assignments = String::new();
+    initial_assignments.push_str("    RENDERSIZE = _isf_audio_block._isf_resolution.y > 0.0 ? _isf_audio_block._isf_resolution * (1080.0 / _isf_audio_block._isf_resolution.y) : _isf_audio_block._isf_resolution;\n");
+    initial_assignments.push_str("    DATE = vec4(_isf_audio_block._isf_iDate_x, _isf_audio_block._isf_iDate_y, _isf_audio_block._isf_iDate_z, _isf_audio_block._isf_iDate_w);\n");
+    initial_assignments.push_str("    u_bass = _isf_audio_block._isf_bass;\n");
+    initial_assignments.push_str("    u_mid = _isf_audio_block._isf_mid;\n");
+    initial_assignments.push_str("    u_treble = _isf_audio_block._isf_treble;\n");
+    initial_assignments.push_str("    u_energy = _isf_audio_block._isf_total_energy;\n");
+    initial_assignments.push_str("    u_spectral_flux = _isf_audio_block._isf_spectral_flux;\n");
+    initial_assignments.push_str("    u_beat = _isf_audio_block._isf_beat;\n");
+
+    let replacement = format!("void main() {{\n{}{}", initial_assignments, assignments);
     clean_source = RE_MAIN.replace(&clean_source, &replacement).to_string();
 
     // Ensure all control paths in non-void functions return a value
     clean_source = ensure_all_paths_return(&clean_source);
 
-    // 5. Inject ISF preamble
-    let isf_preamble = format!(
-        "#version 440 core\n\
-        layout(location = 0) out vec4 fragColor;\n\
-        \n\
-        layout(binding = 0) uniform AudioBlock {{\n\
-            float bass;\n\
-            float mid;\n\
-            float treble;\n\
-            float total_energy;\n\
-            float spectral_flux;\n\
-            int beat;\n\
-            float time;\n\
-            float delta_time;\n\
-            vec2 resolution;\n\
-            float iAudioLevel_x;\n\
-            float iAudioLevel_y;\n\
-            float iAudio_total;\n\
-            float iDate_x;\n\
-            float iDate_y;\n\
-            float iDate_z;\n\
-            float iDate_w;\n\
-            vec4 iChannelResolution[10];\n\
-            vec4 iMouse;\n\
-            int iMouseButton;\n\
-            float iSampleRate;\n\
-            vec2 _pad;\n\
-            vec4 rand_frame;\n\
-        }};\n\n\
-        #define PASSINDEX {}\n\
-        {}\n\
-        {}",
-        pass_index, ISF_PREAMBLE_VARS, bool_defines
-    );
-
     // Let's inject uniforms struct generated from input metadata
     let struct_str = generate_uniform_struct(&metadata.inputs);
-    let full_source = format!("{}\n{}\n\n{}", isf_preamble, struct_str, clean_source);
+
+    // 5. Inject ISF preamble with IsfUniformBlock placed BEFORE macros to prevent name collisions
+    let full_source = format!(
+        "#version 440 core\n\
+        layout(location = 0) out vec4 fragColor;\n\n\
+        {}\n\n\
+        layout(binding = 0) uniform AudioBlock {{\n\
+            float _isf_bass;\n\
+            float _isf_mid;\n\
+            float _isf_treble;\n\
+            float _isf_total_energy;\n\
+            float _isf_spectral_flux;\n\
+            int _isf_beat;\n\
+            float _isf_time;\n\
+            float _isf_delta_time;\n\
+            vec2 _isf_resolution;\n\
+            float _isf_iAudioLevel_x;\n\
+            float _isf_iAudioLevel_y;\n\
+            float _isf_iAudio_total;\n\
+            float _isf_iDate_x;\n\
+            float _isf_iDate_y;\n\
+            float _isf_iDate_z;\n\
+            float _isf_iDate_w;\n\
+            vec4 _isf_iChannelResolution[10];\n\
+            vec4 _isf_iMouse;\n\
+            int _isf_iMouseButton;\n\
+            float _isf_iSampleRate;\n\
+            vec2 _pad;\n\
+            vec4 _isf_rand_frame;\n\
+        }} _isf_audio_block;\n\n\
+        #define PASSINDEX {}\n\
+        {}\n\
+        {}\n\n\
+        {}",
+        struct_str, pass_index, ISF_PREAMBLE_VARS, bool_defines, clean_source
+    );
 
     // 6. Preprocess for Naga (strips sampler2D, replaces texture() calls on iChannel variables)
     let preprocessed = preprocess_for_naga(&full_source);
@@ -640,10 +744,15 @@ void main() {}"#;
 
     #[test]
     fn test_isf_presets_compilation() {
-        let dir = std::path::Path::new("presets/isf/testing");
+        let dir = std::path::Path::new("presets/debugging/isf");
         if !dir.exists() {
             return;
         }
+
+        let log_dir = std::path::Path::new("presets/debugging/tests/isf_presets_compilation");
+        let _ = std::fs::create_dir_all(log_dir);
+        let _ = std::fs::remove_dir_all(log_dir);
+        let _ = std::fs::create_dir_all(log_dir);
 
         // Initialize wgpu device for verification
         let (device, queue, has_gpu) = pollster::block_on(async {
@@ -671,19 +780,62 @@ void main() {}"#;
             }
         });
 
+        let render_config = crate::renderer::RenderConfig {
+            width: 800,
+            height: 600,
+            grid_width: 80,
+            grid_height: 24,
+            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            transition_speed: crate::renderer::TransitionSpeed::Standard,
+            grid_refresh_rate: 60,
+            enable_profiling: false,
+        };
+
+        let (render_target, intermediate_target, audio_texture, feedback_target) =
+            if let (true, Some(dev)) = (has_gpu, device.as_ref()) {
+                (
+                    Some(crate::renderer::texture::create_render_texture(
+                        dev,
+                        &render_config,
+                    )),
+                    Some(crate::renderer::texture::create_render_texture(
+                        dev,
+                        &render_config,
+                    )),
+                    Some(crate::renderer::texture::create_audio_texture(dev)),
+                    Some(crate::renderer::texture::create_render_texture(
+                        dev,
+                        &render_config,
+                    )),
+                )
+            } else {
+                (None, None, None, None)
+            };
+
         let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
         let mut compiled_count = 0;
         let mut errors: Vec<(String, String)> = Vec::new();
         for entry in paths {
             let entry = entry.expect("Failed to read directory entry");
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("fs") {
-                let content = match std::fs::read_to_string(&path) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        errors.push((path.display().to_string(), format!("read: {}", e)));
-                        continue;
-                    }
+            let ext = path.extension().and_then(|s| s.to_str());
+            if ext == Some("fs") || ext == Some("zip") {
+                println!("TEST PROCESSING ISF FILE: {:?}", path);
+                let content = match ext {
+                    Some("zip") => match crate::shaders::zip_loader::read_zip_entry(&path, ".fs") {
+                        Ok((_name, c)) => c,
+                        Err(e) => {
+                            errors.push((path.display().to_string(), format!("zip read: {}", e)));
+                            continue;
+                        }
+                    },
+                    _ => match std::fs::read_to_string(&path) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            errors.push((path.display().to_string(), format!("read: {}", e)));
+                            continue;
+                        }
+                    },
                 };
                 let metadata_str = match extract_isf_block(&content) {
                     Some(m) => m,
@@ -692,8 +844,27 @@ void main() {}"#;
                         continue;
                     }
                 };
-                if let Err(e) = deserialize_isf(&metadata_str) {
-                    errors.push((path.display().to_string(), format!("metadata: {}", e)));
+                let metadata = deserialize_isf(&metadata_str).unwrap();
+                let pass_count = metadata.passes.len();
+                let mut cpu_failed = false;
+                if pass_count > 0 {
+                    for i in 0..pass_count {
+                        if let Err(e) = transpile_isf_pass(&content, &metadata, i) {
+                            errors.push((
+                                path.display().to_string(),
+                                format!("CPU transpile pass {}: {}", i, e),
+                            ));
+                            cpu_failed = true;
+                        }
+                    }
+                } else {
+                    if let Err(e) = transpile_isf(&content, &metadata) {
+                        errors.push((path.display().to_string(), format!("CPU transpile: {}", e)));
+                        cpu_failed = true;
+                    }
+                }
+
+                if cpu_failed {
                     continue;
                 }
 
@@ -705,17 +876,61 @@ void main() {}"#;
                     continue;
                 }
 
+                // Write preprocessed output for debugging
+                let normalized = normalize_version(&content);
+                let expanded = expand_isf_macros(&normalized);
+                let expanded = rewrite_swizzle_operators(&expanded);
+                let expanded = expanded
+                    .replace("smooth(", "smoothFunc(")
+                    .replace("smooth (", "smoothFunc (");
+                let mut clean_source = expanded;
+                clean_source = RE_ISF.replace(&clean_source, "").to_string();
+                clean_source = RE_SHADERDATA.replace(&clean_source, "").to_string();
+                for param in &metadata.inputs {
+                    if param.type_ == "image"
+                        || param.type_ == "audio"
+                        || param.type_ == "audioFFT"
+                        || param.type_ == "texture"
+                    {
+                        let ch = if param.type_ == "audio" { 0 } else { 1 };
+                        let re = Regex::new(&format!(r"\b{}\b", param.name)).unwrap();
+                        clean_source = re
+                            .replace_all(&clean_source, &format!("iChannel{}", ch))
+                            .to_string();
+                    }
+                }
+                clean_source = RE_UNIFORM
+                    .replace_all(&clean_source, |caps: &regex::Captures| {
+                        let type_ = &caps[1];
+                        let name = &caps[2];
+                        let default_val = match type_ {
+                            "float" | "double" => "0.0",
+                            "int" | "uint" => "0",
+                            "bool" => "false",
+                            "vec2" => "vec2(0.0)",
+                            "vec3" => "vec3(0.0)",
+                            "vec4" => "vec4(0.0)",
+                            "ivec2" => "ivec2(0)",
+                            "ivec3" => "ivec3(0)",
+                            "ivec4" => "ivec4(0)",
+                            _ => "0.0",
+                        };
+                        format!("{} {} = {};\n", type_, name, default_val)
+                    })
+                    .to_string();
+                let full_source = format!(
+                    "#version 440 core\nlayout(location = 0) out vec4 fragColor;\n\n{}",
+                    clean_source
+                );
+                let preprocessed = preprocess_for_naga(&full_source);
+                let log_name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("unknown");
+                let log_path = log_dir.join(format!("{}.glsl", log_name));
+                let _ = std::fs::write(&log_path, &preprocessed);
+
                 if let (true, Some(dev), Some(q)) = (has_gpu, device.as_ref(), queue.as_ref()) {
-                    let render_config = crate::renderer::RenderConfig {
-                        width: 800,
-                        height: 600,
-                        grid_width: 80,
-                        grid_height: 24,
-                        texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                        transition_speed: crate::renderer::TransitionSpeed::Standard,
-                        grid_refresh_rate: 60,
-                        enable_profiling: false,
-                    };
                     let mut shader_source = match crate::shaders::loader::read_shader_source(&path)
                     {
                         Ok(s) => s,
@@ -741,39 +956,27 @@ void main() {}"#;
 
                             effect.update(q, &features, 1.0, 0.016, (800, 600));
 
-                            let render_target = crate::renderer::texture::create_render_texture(
-                                dev,
-                                &render_config,
-                            );
-                            let intermediate_target =
-                                crate::renderer::texture::create_render_texture(
-                                    dev,
-                                    &render_config,
-                                );
                             let mut encoder =
                                 dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                                     label: None,
                                 });
 
-                            let audio_texture = crate::renderer::texture::create_audio_texture(dev);
-                            let feedback_target = crate::renderer::texture::create_render_texture(
-                                dev,
-                                &render_config,
-                            );
-                            effect.bind_textures(
-                                dev,
-                                &audio_texture.view,
-                                &audio_texture.view,
-                                &audio_texture.view,
-                                &feedback_target.view,
-                                &intermediate_target.view,
-                            );
-                            effect.render(
-                                &mut encoder,
-                                &render_target.view,
-                                Some(&intermediate_target.view),
-                                Some(&feedback_target.view),
-                            );
+                            if let (Some(rt), Some(it), Some(at), Some(ft)) = (
+                                render_target.as_ref(),
+                                intermediate_target.as_ref(),
+                                audio_texture.as_ref(),
+                                feedback_target.as_ref(),
+                            ) {
+                                effect.bind_textures(
+                                    dev, &at.view, &at.view, &at.view, &ft.view, &it.view,
+                                );
+                                effect.render(
+                                    &mut encoder,
+                                    &rt.view,
+                                    Some(&it.view),
+                                    Some(&ft.view),
+                                );
+                            }
                         }
                         Err(e) => {
                             errors.push((path.display().to_string(), format!("compile: {}", e)));
@@ -788,6 +991,14 @@ void main() {}"#;
         }
         for (name, reason) in &errors {
             eprintln!("ISF preset FAIL: {} -> {}", name, reason);
+        }
+        if !errors.is_empty() {
+            let error_log_path = log_dir.join("errors.log");
+            let error_log: String = errors
+                .iter()
+                .map(|(name, reason)| format!("FAIL: {} -> {}\n", name, reason))
+                .collect();
+            let _ = std::fs::write(&error_log_path, &error_log);
         }
         assert!(
             errors.is_empty(),

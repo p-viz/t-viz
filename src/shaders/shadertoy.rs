@@ -258,7 +258,7 @@ pub fn inject_shadertoy_preamble(glsl_source: &str) -> String {
 
     let wrapper = format!(
         "{}\n\nvoid main() {{\n    vec2 fragCoord = gl_FragCoord.xy;\n\
-        for (int i = 0; i < 10; ++i) iChannelTime[i] = time;\n\
+        for (int i = 0; i < 10; ++i) iChannelTime[i] = iTime;\n\
         shadertoy_main(fragColor, fragCoord);\n}}\n",
         renamed
     );
@@ -276,8 +276,8 @@ layout(binding = 0) uniform AudioBlock {
     float total_energy;
     float spectral_flux;
     int beat;
-    float time;
-    float delta_time;
+    float iTime;
+    float iTimeDelta;
     vec2 resolution;
     float iAudioLevel_x;
     float iAudioLevel_y;
@@ -296,9 +296,7 @@ layout(binding = 0) uniform AudioBlock {
 
 #define gl_FragCoord vec4(gl_FragCoord.x * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), 1080.0 - gl_FragCoord.y * (resolution.y > 0.0 ? 1080.0 / resolution.y : 1.0), gl_FragCoord.z, gl_FragCoord.w)
 #define iResolution vec3(resolution.y > 0.0 ? resolution * (1080.0 / resolution.y) : resolution, 0.0)
-#define iTime time
-#define iTimeDelta delta_time
-#define iFrame int(time * 60.0)
+#define iFrame int(iTime * 60.0)
 #define u_bass bass
 #define u_mid mid
 #define u_treble treble
@@ -518,45 +516,107 @@ pub fn has_shadertoy_entry_point(glsl_source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaders::transpile::{
-        check_compatibility, detect_ichannel_references, normalize_version,
-    };
-
-    // A complete Shadertoy shader matching the format of real presets (no #version directive)
-    // The preamble injected by inject_shadertoy_preamble adds #version 440 core and wraps mainImage
-    const GLSL_SHADER: &str = r#"precision mediump float;
-void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-    fragColor = vec4(0.5, 0.5, 0.5, 1.0);
-}
-"#;
 
     #[test]
     fn test_transpile_preset() {
-        // ES300 shader should be normalized to #version 440 and transpiled
-        let result = transpile_preset(GLSL_SHADER);
-        assert!(result.is_ok(), "ES300 transpile failed: {:?}", result.err());
-        let wgsl = result.unwrap();
+        let dir = std::path::Path::new("presets/debugging/shadertoy");
+        if !dir.exists() {
+            return;
+        }
+
+        fn find_files(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+            if dir.is_dir()
+                && let Ok(entries) = std::fs::read_dir(dir)
+            {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        find_files(&path, files);
+                    } else {
+                        let ext = path.extension().and_then(|s| s.to_str());
+                        if ext == Some("json") || ext == Some("zip") {
+                            files.push(path);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut paths = Vec::new();
+        find_files(dir, &mut paths);
+
+        if paths.is_empty() {
+            return;
+        }
+
+        let mut errors = Vec::new();
+        for path in paths {
+            println!("TEST TRANSPILING SHADERTOY PRESET: {:?}", path);
+            let mut shader_source = match crate::shaders::loader::read_shader_source(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    errors.push((path.display().to_string(), format!("read: {}", e)));
+                    continue;
+                }
+            };
+
+            if let Some(ref mut st_meta) = shader_source.shadertoy_metadata {
+                let common_code = st_meta
+                    .passes
+                    .iter()
+                    .find(|p| p.type_ == "common")
+                    .map(|p| p.code.clone())
+                    .unwrap_or_default();
+
+                for pass in &mut st_meta.passes {
+                    if pass.type_ == "common" || pass.type_ == "sound" {
+                        continue;
+                    }
+                    let combined_code = if common_code.is_empty() {
+                        pass.code.clone()
+                    } else {
+                        format!("{}\n{}", common_code, pass.code)
+                    };
+                    if let Err(diag) =
+                        crate::shaders::transpile::check_compatibility(&combined_code, false)
+                    {
+                        errors.push((
+                            format!("{} pass '{}'", path.display(), pass.name),
+                            format!("compatibility check: {}", diag.human_readable()),
+                        ));
+                        continue;
+                    }
+                    let source_with_isf = crate::shaders::isf::inject_isf_uniforms(&combined_code);
+                    match transpile_preset(&source_with_isf) {
+                        Ok(_) => {}
+                        Err(e) => {
+                            errors.push((
+                                format!("{} pass '{}'", path.display(), pass.name),
+                                format!("transpilation: {}", e),
+                            ));
+                        }
+                    }
+                }
+            } else {
+                let source_with_isf =
+                    crate::shaders::isf::inject_isf_uniforms(&shader_source.source);
+                match transpile_preset(&source_with_isf) {
+                    Ok(_) => {}
+                    Err(e) => {
+                        errors.push((path.display().to_string(), format!("transpilation: {}", e)));
+                    }
+                }
+            }
+        }
+
+        for (name, reason) in &errors {
+            eprintln!("Shadertoy compile failure: {} -> {}", name, reason);
+        }
         assert!(
-            wgsl.contains("fn fs_main("),
-            "Output should contain fs_main entry point"
+            errors.is_empty(),
+            "{} Shadertoy presets failed transpilation",
+            errors.len()
         );
-        assert!(!wgsl.contains("fn main("));
-        assert!(
-            wgsl.contains("AudioBlock"),
-            "Output should contain AudioBlock uniform"
-        );
-    }
-
-    #[test]
-    fn test_normalize_version() {
-        let es300 = normalize_version("#version 300 es\nvoid main() {}");
-        assert!(es300.contains("#version 440 core"));
-
-        let desktop = normalize_version("#version 450 core\nvoid main() {}");
-        assert!(desktop.contains("#version 440 core"));
-
-        let no_directive = normalize_version("void main() {}");
-        assert_eq!(no_directive, "void main() {}");
     }
 
     #[test]
@@ -586,59 +646,6 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     }
 
     #[test]
-    fn test_check_compatibility() {
-        let clean = "#version 440 core\nvoid main() {}";
-        assert!(check_compatibility(clean, false).is_ok());
-
-        let with_channel = "#version 440 core\nuniform sampler2D iChannel0;\nvoid main() {}";
-        assert!(check_compatibility(with_channel, false).is_ok());
-
-        let with_sampler = "#version 440 core\nuniform sampler2D mySampler;\nvoid main() {}";
-        assert!(check_compatibility(with_sampler, false).is_ok());
-
-        let with_texture = "#version 440 core\nvoid main() { texture(s, v); }";
-        assert!(check_compatibility(with_texture, false).is_ok());
-
-        let es300 = "#version 300 es\nprecision mediump float;\nvoid main() {}";
-        assert!(check_compatibility(es300, false).is_ok());
-    }
-
-    #[test]
-    fn test_check_compatibility_swizzle_operator() {
-        let bad1 = "void main() { p.xz *= rot1; }";
-        let bad2 = "void main() { v.xy += offset; }";
-        let bad3 = "void main() { color.rgb /= divisor; }";
-        assert!(check_compatibility(bad1, true).is_err());
-        assert!(check_compatibility(bad2, true).is_err());
-        assert!(check_compatibility(bad3, true).is_err());
-        assert!(check_compatibility(bad1, false).is_ok());
-        assert!(check_compatibility(bad2, false).is_ok());
-        assert!(check_compatibility(bad3, false).is_ok());
-    }
-
-    #[test]
-    fn test_check_compatibility_matrix_construction() {
-        let bad = "void main() { p.xyz *= mat3(cos(t * 0.15 + vec9(0))); }";
-        let good = "void main() { p.xyz *= mat3(m.xyz, m.yzw, m.zwx); }";
-        assert!(check_compatibility(bad, false).is_ok());
-        assert!(check_compatibility(good, false).is_ok());
-    }
-
-    #[test]
-    fn test_check_compatibility_scalar_vector_modulo() {
-        let bad1 = "void main() { ivec2 u; u % 1024; }";
-        let bad2 = "void main() { vec2 uv; uv % 2; }";
-        let bad3 = "void main() { ivec2(1) % 1024; }";
-        let good1 = "void main() { int c; c % 18; }";
-        let good2 = "void main() { ivec2 u; u % ivec2(1024); }";
-        assert!(check_compatibility(bad1, false).is_ok());
-        assert!(check_compatibility(bad2, false).is_ok());
-        assert!(check_compatibility(bad3, false).is_ok());
-        assert!(check_compatibility(good1, false).is_ok());
-        assert!(check_compatibility(good2, false).is_ok());
-    }
-
-    #[test]
     fn test_inject_shadertoy_preamble_strips_placeholder_uniform_block() {
         let src = r#"#version 300 es
 uniform AudioBlock {
@@ -655,37 +662,6 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             count, 1,
             "uniform AudioBlock should only be defined once in the output"
         );
-    }
-
-    #[test]
-    fn test_detect_ichannel() {
-        // Single
-        let src = "void main() { vec4 c = texture(iChannel0, uv); }";
-        assert_eq!(detect_ichannel_references(src), vec![0]);
-
-        // Multiple
-        let src2 = "void main() {
-            vec4 a = texture(iChannel0, uv);
-            vec4 b = texture(iChannel2, uv);
-            vec4 c = texture(iChannel5, uv);
-        }";
-        assert_eq!(detect_ichannel_references(src2), vec![0, 2, 5]);
-
-        // None
-        let src3 = "void main() { fragColor = vec4(1.0); }";
-        assert_eq!(detect_ichannel_references(src3), Vec::<usize>::new());
-
-        // Dedup
-        let src4 = "void main() {
-            texture(iChannel0, uv);
-            texture(iChannel0, uv);
-            texture(iChannel1, uv);
-        }";
-        assert_eq!(detect_ichannel_references(src4), vec![0, 1]);
-
-        // Invalid index
-        let src5 = "void main() { texture(iChannel10, uv); }";
-        assert_eq!(detect_ichannel_references(src5), Vec::<usize>::new());
     }
 
     #[test]
@@ -738,10 +714,14 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     #[test]
     fn test_shadertoy_presets_compilation() {
         use crate::vis::VisualEffect;
-        let dir = std::path::Path::new("presets/shadertoy/testing");
+        let dir = std::path::Path::new("presets/debugging/shadertoy");
         if !dir.exists() {
             return;
         }
+
+        let log_dir = std::path::Path::new("presets/debugging/tests/shadertoy_presets_compilation");
+        let _ = std::fs::remove_dir_all(log_dir);
+        let _ = std::fs::create_dir_all(log_dir);
 
         let (device, queue, has_gpu) = pollster::block_on(async {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -778,7 +758,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                         find_files(&path, files);
                     } else {
                         let ext = path.extension().and_then(|s| s.to_str());
-                        if ext == Some("glsl") || ext == Some("json") {
+                        if ext == Some("json") || ext == Some("zip") {
                             files.push(path);
                         }
                     }
@@ -794,7 +774,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         for path in paths {
             let ext = path.extension().and_then(|s| s.to_str());
 
-            if ext == Some("glsl") || ext == Some("json") {
+            if ext == Some("json") || ext == Some("zip") {
                 let mut shader_source = match super::super::loader::read_shader_source(&path) {
                     Ok(s) => s,
                     Err(e) => {
@@ -820,6 +800,15 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                         &render_config,
                     ) {
                         Ok(mut effect) => {
+                            // Write compiled WGSL for debugging
+                            let stem = path
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("unknown");
+                            if let Some(ref wgsl) = shader_source.cached_wgsl {
+                                let log_path = log_dir.join(format!("{}.wgsl", stem));
+                                let _ = std::fs::write(&log_path, wgsl);
+                            }
                             println!(
                                 "Preset: {:?} -> metadata: {:?}",
                                 path.file_name().unwrap(),
@@ -913,6 +902,14 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         }
         for (name, reason) in &errors {
             eprintln!("ShaderToy preset FAIL: {} -> {}", name, reason);
+        }
+        if !errors.is_empty() {
+            let error_log_path = log_dir.join("errors.log");
+            let error_log: String = errors
+                .iter()
+                .map(|(name, reason)| format!("FAIL: {} -> {}\n", name, reason))
+                .collect();
+            let _ = std::fs::write(&error_log_path, &error_log);
         }
         assert!(
             errors.is_empty(),

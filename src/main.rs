@@ -16,21 +16,23 @@ use tracing_subscriber::EnvFilter;
 fn main() {
     let cli = Cli::parse();
 
+    // Initialize logging early so config loading diagnostics are visible
+    init_logging(cli.dev_mode.is_on());
+
     // Load config file if specified or found next to binary
     let config = Settings::find_config(cli.config.as_deref())
-        .and_then(|path| Settings::from_file(&path).ok())
+        .and_then(|path| {
+            tracing::info!("Loading config from: {}", path.display());
+            Settings::from_file(&path).ok()
+        })
         .unwrap_or_default();
 
     // Merge config with CLI args (CLI takes precedence)
     let merged_cli = merge_config(cli, config);
 
-    // Initialize logging depending on dev_mode
+    // Re-init logging if dev_mode was changed by config file (may be silently
+    // ignored if a subscriber is already registered, which is acceptable)
     init_logging(merged_cli.dev_mode.is_on());
-
-    // Log config load now that logging is initialized
-    if let Some(path) = Settings::find_config(merged_cli.config.as_deref()) {
-        tracing::info!("Loading config from: {}", path.display());
-    }
 
     // 4 MB stack: the MilkDrop math engine and GLSL transpiler use deep
     // recursion that overflows the default 2 MB thread stack during

@@ -33,3 +33,6 @@ zip = "2"
 [lints.clippy]
 approx_constant = "allow"
 
+[profile.dev.package."*"]
+opt-level = 3
+

@@ -732,7 +732,14 @@ pub fn generate_milkdrop_functions(tex_wrap: bool) -> String {
     funcs.push_str("vec4 hlsl_pow(vec4 x, vec4 y) { return pow(x, y); }\n");
     funcs.push_str("vec2 hlsl_pow(vec2 x, float y) { return pow(x, vec2(y)); }\n");
     funcs.push_str("vec3 hlsl_pow(vec3 x, float y) { return pow(x, vec3(y)); }\n");
-    funcs.push_str("vec4 hlsl_pow(vec4 x, float y) { return pow(x, vec4(y)); }\n\n");
+    funcs.push_str("vec4 hlsl_pow(vec4 x, float y) { return pow(x, vec4(y)); }\n");
+    // Integer exponent overloads (MilkDrop per-pixel frequently uses `pow(x, 3)`
+    // where `3` is an int literal; GLSL's built-in pow requires matching types).
+    funcs.push_str("float hlsl_pow(float x, int y) { return pow(x, float(y)); }\n");
+    funcs.push_str("vec2 hlsl_pow(vec2 x, int y) { return pow(x, vec2(float(y))); }\n");
+    funcs.push_str("vec3 hlsl_pow(vec3 x, int y) { return pow(x, vec3(float(y))); }\n");
+    funcs.push_str("vec4 hlsl_pow(vec4 x, int y) { return pow(x, vec4(float(y))); }\n\n");
+
 
     // Custom MilkDrop math functions
     funcs.push_str("float sqr(float x) { return x * x; }\n");
@@ -1095,12 +1102,17 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
     //    need the HLSL→GLSL translation pipeline that warp/composite use.
     static RE_IF_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bif\s*\(").unwrap());
     static RE_INT_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bint\s*\(").unwrap());
-    static RE_LOG10: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\blog10\s*\(").expect("RE_LOG10: valid log10 pattern"));
     static RE_CASE_FNS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\b(Above|Below|Equal|If|Bnot|Bor|Band|Shr|Shl|B2n|Inv|Sigmoid|Sin|Cos|Tan|Asin|Acos|Atan|Pow|Sqrt|Abs|Sign|Min|Max|Trunc|Fract|Round|Clamp|Mix|Log|Log10|Exp|Rand)\s*\(")
             .expect("RE_CASE_FNS: valid case-insensitive function pattern")
     });
+    // Rewrite `pow(` → `hlsl_pow(` so integer exponents like `pow(x, 3)`
+    // route through the overloaded helpers (which accept int) instead of
+    // GLSL's built-in pow (which rejects mixed types). Case-folding for
+    // `Pow(`/`POW(` happens earlier in RE_CASE_FNS, so this only sees
+    // lowercase after that pass.
+    static RE_POW: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\bpow\s*\(").expect("RE_POW: valid pow pattern"));
     /// Preprocess a single per_pixel equation line for MilkDrop compatibility.
     /// - Maps case-insensitive function names (Above → above)
     /// - Rewrites log10(x) → (log(x) / log(10.0))
@@ -1112,16 +1124,28 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
             let lower = name.to_lowercase();
             format!("{}(", lower)
         });
-        let s = RE_LOG10.replace_all(&s, "(log(");
-        let s = if s.contains("log10") {
-            s.into_owned()
-        } else if s.contains("(log(") {
+        // pow → hlsl_pow (after case-fold so we only see lowercase pow)
+        let s = RE_POW.replace_all(&s, "hlsl_pow(");
+        // log10(x) → (log(x) / log(10.0))
+        //
+        // We do this in a single character-scan pass rather than via
+        // regex.replace_all + a follow-up rebalance. The previous approach
+        // had a "safety net" branch that rebalanced any `(log(` substring,
+        // but that branch fired incorrectly on any body that happened to
+        // contain a `log(` call (e.g. `hlsl_pow(log(x), 3)` after RE_POW),
+        // corrupting the body. Doing it inline here is correct: we only
+        // rewrite substrings that actually came from a `log10(` token.
+        let s = {
             let mut result = String::new();
             let chars: Vec<char> = s.chars().collect();
             let mut i = 0;
             while i < chars.len() {
-                if i + 5 <= chars.len() && &chars[i..i + 5] == &['(', 'l', 'o', 'g', '('] {
-                    let start = i + 5;
+                // Detect `log10(` at position i.
+                if i + 6 <= chars.len()
+                    && chars[i..i + 5] == ['l', 'o', 'g', '1', '0']
+                    && chars[i + 5] == '('
+                {
+                    let start = i + 6; // skip past `log10(`
                     let mut depth = 1;
                     let mut end = start;
                     while end < chars.len() && depth > 0 {
@@ -1141,15 +1165,12 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
                 }
             }
             result
-        } else {
-            s.into_owned()
         };
         // Rename standalone `in` identifiers to `_in` (GLSL reserved word)
         let s = rename_in_reserved_word(&s);
         // Convert single `&` (MilkDrop logical AND) to `&&` for GLSL
         let s = convert_milkdrop_bitwise_and(&s);
-        let s = super::transpile::rewrite_float_and(&s);
-        s
+        super::transpile::rewrite_float_and(&s)
     }
 
     /// Convert single `&` (MilkDrop's bitwise/logical AND with floats) to `&&`.
@@ -1344,6 +1365,8 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
         "inv",
         "hlsl_if",
         "hlsl_int",
+        "hlsl_pow",
+        "hlsl_lerp",
         "rand",
         "GetBlur1",
         "GetBlur2",
@@ -1414,6 +1437,10 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
     }
     for idx in 1..=32 {
         excluded.insert(format!("q{}", idx));
+        // MilkDrop identifiers are case-insensitive; q-var rewriter
+        // rewrites both `q3` and `Q3` to `q_vars.q3`, so we must exclude
+        // both forms to avoid emitting `float q_vars.q3 = 0.0;` (invalid).
+        excluded.insert(format!("Q{}", idx));
     }
 
     let mut declared_locals = std::collections::HashSet::new();

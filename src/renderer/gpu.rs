@@ -596,7 +596,11 @@ impl GpuRenderer {
                         [transition.old_effect_index % registry.presets.len()]
                     .name
                     .clone();
-                    crate::shaders::log_shader_error(&name, &e);
+                    let ctx = crate::shaders::error_log::ShaderErrorContext::for_file(
+                        crate::shaders::error_log::ShaderStage::Pipeline,
+                        format!("transition-from:{}", name),
+                    );
+                    crate::shaders::log_shader_error_with(&name, &e, Some(&ctx));
                     if let Some(ref state_arc) = self.transient_state
                         && let Ok(mut s) = state_arc.lock()
                     {
@@ -722,7 +726,11 @@ impl GpuRenderer {
                         [transition.new_effect_index % registry.presets.len()]
                     .name
                     .clone();
-                    crate::shaders::log_shader_error(&name, &e);
+                    let ctx = crate::shaders::error_log::ShaderErrorContext::for_file(
+                        crate::shaders::error_log::ShaderStage::Pipeline,
+                        format!("transition-to:{}", name),
+                    );
+                    crate::shaders::log_shader_error_with(&name, &e, Some(&ctx));
                     tracing::warn!(
                         "New preset '{}' failed to compile: {}. Aborting transition.",
                         name,
@@ -866,7 +874,11 @@ impl GpuRenderer {
                     let name = registry.presets[active_idx % registry.presets.len()]
                         .name
                         .clone();
-                    crate::shaders::log_shader_error(&name, &err);
+                    let ctx = crate::shaders::error_log::ShaderErrorContext::for_file(
+                        crate::shaders::error_log::ShaderStage::Pipeline,
+                        format!("swap-to:{}", name),
+                    );
+                    crate::shaders::log_shader_error_with(&name, &err, Some(&ctx));
                     tracing::warn!(
                         "Preset '{}' failed to compile: {}. Trying fallback.",
                         name,

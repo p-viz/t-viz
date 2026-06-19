@@ -110,12 +110,6 @@ static RE_ICHANNEL_REF: LazyLock<Regex> = LazyLock::new(|| {
 
 // ── Compatibility-check regexes (moved from shadertoy.rs) ──
 
-#[allow(dead_code)]
-static RE_SWIZZLE_OP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b\w+\.(xy|xz|yz|xyz|rgb|xyzw|xz)\s*(\*=|\+=|-=|/=)"#)
-        .expect("RE_SWIZZLE_OP: valid swizzle operator assignment pattern")
-});
-
 static RE_VERSION_DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^\s*#\s*version\s+\d+\s*(core|es|compatibility)\s*$")
         .expect("RE_VERSION_DIRECTIVE: valid GLSL version directive pattern")
@@ -1722,6 +1716,8 @@ pub fn rewrite_array_parameters(glsl: &str) -> String {
     re.replace_all(glsl, "$1[$3] $2").to_string()
 }
 
+// Reserved for future use — currently a no-op kept for API stability.
+#[allow(dead_code)]
 pub fn rewrite_const_to_define(glsl: &str) -> String {
     glsl.to_string()
 }
@@ -2247,6 +2243,17 @@ pub fn rewrite_float_and(glsl: &str) -> String {
                     } else if chars[p] == '(' {
                         depth -= 1;
                     }
+                }
+                // p now points to the matching '('. Walk back further to
+                // include the identifier before it (e.g. for `equal(q2,q2)`
+                // we want the left operand to be `equal(q2,q2)`, not just
+                // `(q2,q2)`, so the rewrite `float((left) ...)` doesn't
+                // concatenate the `float(` onto the function name).
+                while p > 0
+                    && (chars[p - 1].is_ascii_alphanumeric()
+                        || chars[p - 1] == '_')
+                {
+                    p -= 1;
                 }
                 left_operand_start = p;
             } else if left_char.is_ascii_alphanumeric() || left_char == '_' {

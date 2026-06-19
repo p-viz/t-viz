@@ -24,7 +24,10 @@ pub use vertex_context::VertexContext;
 
 use std::path::PathBuf;
 
-pub use error_log::{clear_error_log, log_shader_error, write_error_entry};
+pub use error_log::{
+    ShaderErrorContext, ShaderStage, clear_error_log, extract_naga_span, log_shader_error,
+    log_shader_error_with, write_error_entry,
+};
 pub use hot_reload::{HotReloadHandler, watch_shader_directory};
 pub use loader::{load_shader_as_effect, read_shader_source};
 pub use milkdrop::{

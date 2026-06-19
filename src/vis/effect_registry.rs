@@ -269,6 +269,11 @@ impl EffectRegistry {
             .name(format!("prefetch-{}", name))
             .stack_size(4 * 1024 * 1024)
             .spawn(move || {
+                let prefetch_path = if let PresetSource::File(p, _) = &source {
+                    Some(p.clone())
+                } else {
+                    None
+                };
                 let effect_res: Result<(Box<dyn VisualEffect>, Option<ShaderSource>), String> =
                     match &source {
                         PresetSource::BuiltInEqualiser => {
@@ -347,7 +352,17 @@ impl EffectRegistry {
                         }
                     } else if let Err(e) = effect_res {
                         tracing::debug!("Prefetch compilation failed for '{}': {}", name, e);
-                        crate::shaders::log_shader_error(&name, &e);
+                        let ctx = if let Some(p) = prefetch_path.as_ref() {
+                            crate::shaders::ShaderErrorContext::for_file(
+                                crate::shaders::ShaderStage::Registry,
+                                p.display().to_string(),
+                            )
+                        } else {
+                            crate::shaders::ShaderErrorContext::stage(
+                                crate::shaders::ShaderStage::Registry,
+                            )
+                        };
+                        crate::shaders::log_shader_error_with(&name, &e, Some(&ctx));
                         if let Some(ref state_arc) = state
                             && let Ok(mut s) = state_arc.lock()
                         {

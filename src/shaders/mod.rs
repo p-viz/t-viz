@@ -1,13 +1,13 @@
 pub mod builtin_waves;
 pub mod custom_shapes;
 pub mod custom_waves;
-pub mod equation_parser;
 pub mod error_log;
 pub mod hot_reload;
 pub mod isf;
 pub mod loader;
 pub mod math_context;
 pub mod math_engine;
+pub mod math_expr;
 pub mod milkdrop;
 pub mod milkdrop_rewriter;
 pub mod motion_vectors;

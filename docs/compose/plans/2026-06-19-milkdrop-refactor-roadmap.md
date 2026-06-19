@@ -106,7 +106,7 @@ cargo clippy --all-targets -- -D warnings
 
 ## Phase 2 — Shared GPU Resource Helpers
 
-**Status:** NOT STARTED. Recommended next session.
+**Status:** COMPLETED.
 
 **Goal:** Eliminate 6× duplicated dummy-texture / bind-group-layout code with
 zero behaviour change. Lower technical debt before AST work in Phase 3.

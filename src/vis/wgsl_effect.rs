@@ -106,22 +106,8 @@ impl VisualEffect for WgslEffect {
             }),
         );
 
-        let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Dummy iChannel Texture"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(device));
         let sampler = pipeline::create_linear_sampler(device);
-        self.dummy_texture = Some(dummy_tex);
         self.sampler = Some(sampler);
 
         let dummy_view = bind_group::dummy_view_helper(&self.dummy_texture);

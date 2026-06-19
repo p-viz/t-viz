@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use crate::shaders::builtin_waves;
 use crate::shaders::custom_shapes;
 use crate::shaders::custom_waves;
-use crate::shaders::equation_parser::parse_equations;
+use crate::shaders::math_expr::parse_equations;
 use crate::shaders::math_context::{
     create_math_context, eval_node_with_fallback, get_args, get_context_f64, val_to_f64,
 };

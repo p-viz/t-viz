@@ -46,52 +46,13 @@ impl VisualEffect for EqualiserBarsEffect {
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
         let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/equaliser.wgsl"));
 
-        let mut layout_entries = vec![
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ];
-        // iChannel bindings: textures at 4+2N, samplers at 5+2N for N=0..9
-        for n in 0..10 {
-            let tex_binding = 4 + n * 2;
-            let samp_binding = 4 + n * 2 + 1;
-            layout_entries.push(wgpu::BindGroupLayoutEntry {
-                binding: tex_binding,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            });
-            layout_entries.push(wgpu::BindGroupLayoutEntry {
-                binding: samp_binding,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            });
-        }
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Equaliser Bind Group Layout"),
-            entries: &layout_entries,
+            entries: &crate::vis::dynamic_effect::create_base_layout_entries(
+                /* include_milkdrop_ichannels= */ true,
+                /* has_isf= */ false,
+                /* has_milkdrop= */ false,
+            ),
         });
 
         self.uniform_buffer = Some(
@@ -110,61 +71,28 @@ impl VisualEffect for EqualiserBarsEffect {
             }),
         );
 
-        // Create dummy texture for iChannel slots
-        let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Dummy iChannel Texture"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(device));
+        let dummy_view = crate::vis::bind_group::dummy_view_helper(&self.dummy_texture);
         let sampler = create_linear_sampler(device);
-        self.dummy_texture = Some(dummy_tex);
         self.sampler = Some(sampler);
 
-        let mut bind_entries = vec![
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: self
-                    .uniform_buffer
-                    .as_ref()
-                    .expect("uniform_buffer: set in init()")
-                    .as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: self
-                    .storage_buffer
-                    .as_ref()
-                    .expect("storage_buffer: set in init()")
-                    .as_entire_binding(),
-            },
-        ];
-        for n in 0..10 {
-            bind_entries.push(wgpu::BindGroupEntry {
-                binding: 4 + n * 2,
-                resource: wgpu::BindingResource::TextureView(&dummy_view),
-            });
-            bind_entries.push(wgpu::BindGroupEntry {
-                binding: 4 + n * 2 + 1,
-                resource: wgpu::BindingResource::Sampler(
-                    self.sampler.as_ref().expect("sampler: set in init()"),
-                ),
-            });
-        }
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Equaliser Bind Group"),
-            layout: &bind_group_layout,
-            entries: &bind_entries,
-        });
+        let bind_group = crate::vis::bind_group::recreate_bind_group(
+            device,
+            &bind_group_layout,
+            self.uniform_buffer
+                .as_ref()
+                .expect("uniform_buffer: set in init()"),
+            self.storage_buffer
+                .as_ref()
+                .expect("storage_buffer: set in init()"),
+            None,
+            None,
+            self.sampler.as_ref().expect("sampler: set in init()"),
+            &self.dummy_texture,
+            &dummy_view,
+            &dummy_view,
+            &self.name,
+        );
 
         let pipeline =
             create_fullscreen_pipeline(device, &shader, config.texture_format, &bind_group_layout);

@@ -40,6 +40,7 @@ static RE_VAR_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
 
 #[derive(Debug, Clone)]
 pub struct MilkDropPreset {
+    pub path: std::path::PathBuf,
     pub name: String,
     pub warp_shader: Option<String>,
     pub composite_shader: Option<String>,
@@ -85,6 +86,7 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
         .map_err(|e| format!("Failed to read .milk file {}: {}", path.display(), e))?;
 
     let mut preset = MilkDropPreset {
+        path: path.to_path_buf(),
         name: String::new(),
         warp_shader: None,
         composite_shader: None,
@@ -1097,14 +1099,46 @@ pub fn transpile_milkdrop(
 
     // 6. Transpile via Naga
     let wgsl = match glsl_to_wgsl(&injected) {
-        Ok(w) => w,
+        Ok(w) => {
+            super::milkdrop_rewriter::ACTIVE_SOURCE_MAPPINGS.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
+            w
+        }
         Err(e) => {
             tracing::trace!("--- PREPROCESSED GLSL (MilkDrop) ---");
             for (i, line) in injected.lines().enumerate() {
                 tracing::trace!("{:4}: {}", i + 1, line);
             }
             tracing::trace!("-------------------------------------");
-            return Err(e);
+
+            let mut formatted_err = e.clone();
+            if let Some((start, _)) = crate::shaders::error_log::extract_naga_span(&e) {
+                let mut pos = 0;
+                for line in preprocessed.lines() {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty()
+                        && trimmed.len() > 3
+                        && let Some(p) = injected.find(trimmed)
+                        && let Some(prep_pos) = preprocessed.find(trimmed)
+                        && p >= prep_pos
+                    {
+                        pos = p - prep_pos;
+                        break;
+                    }
+                }
+                if (start as usize) >= pos {
+                    let relative_start = (start as usize) - pos;
+                    if let Some((line, col)) = super::milkdrop_rewriter::lookup_original_position(relative_start) {
+                        formatted_err = format!("line {}, col {}: {}", line, col, e);
+                    }
+                }
+            }
+
+            super::milkdrop_rewriter::ACTIVE_SOURCE_MAPPINGS.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
+            return Err(formatted_err);
         }
     };
 
@@ -1134,379 +1168,89 @@ pub fn transpile_milkdrop(
 /// 32x24 CPU grid, which didn't actually run per-pixel math (per_vertex_*
 /// declarations shadowed it in the AST). See D-02 plan for full rationale.
 pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
-    // 1. Build the per-pixel equations from the user's equations.
-    //    Skip blank lines and GLSL-style comment lines (those starting with
-    //    `//` after optional whitespace). The user code is plain arithmetic
-    //    with no HLSL-specific syntax in the 8 shipped presets, so we don't
-    //    need the HLSL→GLSL translation pipeline that warp/composite use.
-    static RE_IF_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bif\s*\(").unwrap());
-    static RE_INT_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bint\s*\(").unwrap());
-    static RE_CASE_FNS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(Above|Below|Equal|If|Bnot|Bor|Band|Shr|Shl|B2n|Inv|Sigmoid|Sin|Cos|Tan|Asin|Acos|Atan|Pow|Sqrt|Abs|Sign|Min|Max|Trunc|Fract|Round|Clamp|Mix|Log|Log10|Exp|Rand)\s*\(")
-            .expect("RE_CASE_FNS: valid case-insensitive function pattern")
-    });
-    // Rewrite `pow(` → `hlsl_pow(` so integer exponents like `pow(x, 3)`
-    // route through the overloaded helpers (which accept int) instead of
-    // GLSL's built-in pow (which rejects mixed types). Case-folding for
-    // `Pow(`/`POW(` happens earlier in RE_CASE_FNS, so this only sees
-    // lowercase after that pass.
-    static RE_POW: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bpow\s*\(").expect("RE_POW: valid pow pattern"));
-    /// Preprocess a single per_pixel equation line for MilkDrop compatibility.
-    /// - Maps case-insensitive function names (Above → above)
-    /// - Rewrites log10(x) → (log(x) / log(10.0))
-    /// - Renames `in` reserved word to `_in` (only as standalone identifier)
-    /// - Rewrites float && to (expr) != 0.0 && (expr) != 0.0
-    fn preprocess_per_pixel_line(s: &str) -> String {
-        let s = RE_CASE_FNS.replace_all(s, |caps: &regex::Captures| {
-            let name = &caps[1];
-            let lower = name.to_lowercase();
-            format!("{}(", lower)
-        });
-        // pow → hlsl_pow (after case-fold so we only see lowercase pow)
-        let s = RE_POW.replace_all(&s, "hlsl_pow(");
-        // log10(x) → (log(x) / log(10.0))
-        //
-        // We do this in a single character-scan pass rather than via
-        // regex.replace_all + a follow-up rebalance. The previous approach
-        // had a "safety net" branch that rebalanced any `(log(` substring,
-        // but that branch fired incorrectly on any body that happened to
-        // contain a `log(` call (e.g. `hlsl_pow(log(x), 3)` after RE_POW),
-        // corrupting the body. Doing it inline here is correct: we only
-        // rewrite substrings that actually came from a `log10(` token.
-        let s = {
-            let mut result = String::new();
-            let chars: Vec<char> = s.chars().collect();
-            let mut i = 0;
-            while i < chars.len() {
-                // Detect `log10(` at position i.
-                if i + 6 <= chars.len()
-                    && chars[i..i + 5] == ['l', 'o', 'g', '1', '0']
-                    && chars[i + 5] == '('
-                {
-                    let start = i + 6; // skip past `log10(`
-                    let mut depth = 1;
-                    let mut end = start;
-                    while end < chars.len() && depth > 0 {
-                        if chars[end] == '(' {
-                            depth += 1;
-                        } else if chars[end] == ')' {
-                            depth -= 1;
-                        }
-                        end += 1;
-                    }
-                    let inner: String = chars[start..end - 1].iter().collect();
-                    result.push_str(&format!("(log({}) / log(10.0))", inner));
-                    i = end;
-                } else {
-                    result.push(chars[i]);
-                    i += 1;
-                }
-            }
-            result
-        };
-        // Rename standalone `in` identifiers to `_in` (GLSL reserved word)
-        let s = rename_in_reserved_word(&s);
-        // Convert single `&` (MilkDrop logical AND) to `&&` for GLSL
-        let s = convert_milkdrop_bitwise_and(&s);
-        super::transpile::rewrite_float_and(&s)
-    }
+    let mut body_lines = Vec::with_capacity(per_pixel_eqs.len());
+    let mut all_idents = std::collections::HashSet::new();
 
-    /// Convert single `&` (MilkDrop's bitwise/logical AND with floats) to `&&`.
-    /// In MilkDrop per_pixel equations, `&` is used as a logical AND on float values.
-    fn convert_milkdrop_bitwise_and(s: &str) -> String {
-        let chars: Vec<char> = s.chars().collect();
-        let mut result = String::new();
-        let mut i = 0;
-        while i < chars.len() {
-            if chars[i] == '&'
-                && (i + 1 >= chars.len() || chars[i + 1] != '&')
-                && (i == 0 || chars[i - 1] != '&')
-            {
-                result.push_str("&&");
-                i += 1;
-            } else {
-                result.push(chars[i]);
-                i += 1;
-            }
-        }
-        result
-    }
-
-    /// Rename standalone `in` identifiers to `_in` without regex lookaround.
-    /// Only renames `in` when it's a standalone identifier (not part of another word).
-    fn rename_in_reserved_word(s: &str) -> String {
-        let mut result = String::new();
-        let chars: Vec<char> = s.chars().collect();
-        let mut i = 0;
-        while i < chars.len() {
-            if i + 2 <= chars.len() && chars[i] == 'i' && chars[i + 1] == 'n' {
-                let before_ok =
-                    i == 0 || !chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_';
-                let after_idx = i + 2;
-                let after_ok = after_idx >= chars.len()
-                    || (!chars[after_idx].is_ascii_alphanumeric() && chars[after_idx] != '_');
-                if before_ok && after_ok {
-                    result.push_str("_in");
-                    i += 2;
-                    continue;
-                }
-            }
-            result.push(chars[i]);
-            i += 1;
-        }
-        result
-    }
-
-    fn split_hlsl_if_args(s: &str) -> Vec<String> {
-        let mut args = Vec::new();
-        let mut current = String::new();
-        let mut depth = 0;
-        for c in s.chars() {
-            if c == '(' {
-                depth += 1;
-                current.push(c);
-            } else if c == ')' {
-                depth -= 1;
-                current.push(c);
-            } else if c == ',' && depth == 0 {
-                args.push(current.trim().to_string());
-                current = String::new();
-            } else {
-                current.push(c);
-            }
-        }
-        args.push(current.trim().to_string());
-        args
-    }
-
-    fn rewrite_hlsl_if_calls(s: &str) -> String {
-        let mut result = String::new();
-        let mut i = 0;
-        let chars: Vec<char> = s.chars().collect();
-        while i < chars.len() {
-            if i + 8 <= chars.len() && chars[i..i + 8].iter().collect::<String>() == "hlsl_if(" {
-                let start_content = i + 8;
-                let mut depth = 1;
-                let mut end_content = start_content;
-                while end_content < chars.len() {
-                    if chars[end_content] == '(' {
-                        depth += 1;
-                    } else if chars[end_content] == ')' {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    end_content += 1;
-                }
-                if end_content < chars.len() {
-                    let content: String = chars[start_content..end_content].iter().collect();
-                    let args = split_hlsl_if_args(&content);
-                    if args.len() == 3 {
-                        let arg0 = rewrite_hlsl_if_calls(&args[0]);
-                        let arg1 = rewrite_hlsl_if_calls(&args[1]).replace(';', ",");
-                        let arg2 = rewrite_hlsl_if_calls(&args[2]).replace(';', ",");
-                        result.push_str(&format!("hlsl_if({}, ({}), ({}))", arg0, arg1, arg2));
-                    } else {
-                        result.push_str("hlsl_if(");
-                        result.push_str(&rewrite_hlsl_if_calls(&content));
-                        result.push(')');
-                    }
-                    i = end_content + 1;
-                } else {
-                    result.push_str("hlsl_if(");
-                    i += 8;
-                }
-            } else {
-                result.push(chars[i]);
-                i += 1;
-            }
-        }
-        result
-    }
-
-    let mut body_lines: Vec<String> = Vec::with_capacity(per_pixel_eqs.len());
-    for line in per_pixel_eqs {
+    for (line_idx, line) in per_pixel_eqs.iter().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with("//") {
             continue;
         }
-        let line_preprocessed = preprocess_per_pixel_line(trimmed);
-        let line_rewritten = RE_IF_FN
-            .replace_all(&line_preprocessed, "hlsl_if(")
-            .to_string();
-        let line_rewritten = RE_INT_FN
-            .replace_all(&line_rewritten, "hlsl_int(")
-            .to_string();
-        let line_rewritten = rewrite_hlsl_if_calls(&line_rewritten);
-        let line_stripped = line_rewritten.trim_end_matches(';').trim();
-        if line_stripped.is_empty() {
+
+        let clean_line = if let Some(comment_pos) = trimmed.find("//") {
+            &trimmed[..comment_pos]
+        } else {
+            trimmed
+        };
+
+        let eq_rewritten = crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(clean_line);
+
+        let tokens = match crate::shaders::math_expr::tokenize(&eq_rewritten) {
+            Ok(toks) => toks,
+            Err(e) => {
+                return Err(format!("line: {}, col: 1: Tokenization error: {}", line_idx + 1, e));
+            }
+        };
+
+        if tokens.is_empty() {
             continue;
         }
-        body_lines.push(format!("    {};", line_stripped));
+
+        let mut parser = crate::shaders::math_expr::Parser::new(tokens);
+        let parsed = match parser.parse_expr_line() {
+            Ok(expr) => expr,
+            Err(e) => {
+                return Err(format!("line: {}, col: 1: Parse error: {}", line_idx + 1, e));
+            }
+        };
+
+        crate::shaders::math_expr::collect_idents(&parsed, &mut all_idents);
+
+        let transformed = crate::shaders::math_expr::transform(parsed);
+
+        let glsl_str = transformed.to_glsl();
+        if !glsl_str.trim().is_empty() {
+            body_lines.push(format!("    {};", glsl_str.trim_end_matches(';')));
+        }
     }
+
     let body = body_lines.join("\n");
     if body.is_empty() {
         return Err("per_pixel_eqs is empty (no per_pixel_* lines found)".to_string());
     }
 
-    // Build the set of excluded words (keywords, builtins, and already declared locals/globals)
     let mut excluded = std::collections::HashSet::new();
     for name in &[
-        // Keywords / types
-        "void",
-        "float",
-        "int",
-        "bool",
-        "vec2",
-        "vec3",
-        "vec4",
-        "main",
-        "discard",
-        "return",
-        "struct",
-        "true",
-        "false",
-        "const",
-        "uniform",
-        "buffer",
-        "in",
-        "out",
-        // Functions
-        "sin",
-        "cos",
-        "tan",
-        "asin",
-        "acos",
-        "atan",
-        "atan2",
-        "sqr",
-        "sqrt",
-        "pow",
-        "exp",
-        "log",
-        "log10",
-        "abs",
-        "sign",
-        "min",
-        "max",
-        "trunc",
-        "fract",
-        "round",
-        "clamp",
-        "mix",
-        "above",
-        "below",
-        "sigmoid",
-        "bnot",
-        "bor",
-        "band",
-        "shr",
-        "shl",
-        "b2n",
-        "inv",
-        "hlsl_if",
-        "hlsl_int",
-        "hlsl_pow",
-        "hlsl_lerp",
-        "rand",
-        "GetBlur1",
-        "GetBlur2",
-        "GetBlur3",
-        "GetPixel",
-        "texture",
-        "sampler2D",
-        "dot",
-        "length",
-        "normalize",
-        "pow",
-        // Pre-declared variables in main()
-        "dx",
-        "dy",
-        "cx",
-        "cy",
-        "sx",
-        "sy",
-        "warp",
-        "zoom",
-        "rot",
-        "thresh",
-        "dx_r",
-        "dy_r",
-        "rx",
-        "ry",
-        "bass_thresh",
-        "rot_residual",
-        "du",
-        "dv",
-        "dist",
-        "ang2",
-        "mult",
-        "zm",
-        "foo",
-        "x",
-        "y",
-        "rad",
-        "ang",
-        "uv_in",
-        "fragColor",
-        // AudioBlock / Globals
-        "time",
-        "bass",
-        "mid",
-        "treble",
-        "treb",
-        "vol",
-        "bass_att",
-        "mid_att",
-        "treble_att",
-        "treb_att",
-        "total_energy",
-        "total_energy_att",
-        "vol_att",
-        "spectral_flux",
-        "beat",
-        "delta_time",
-        "resolution",
-        "q_vars",
-        "fps",
-        "frame",
-        "progress",
-        "aspect",
-        "texsize",
+        "void", "float", "int", "bool", "vec2", "vec3", "vec4", "main", "discard", "return",
+        "struct", "true", "false", "const", "uniform", "buffer", "in", "out",
+        "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqr", "sqrt", "pow", "exp",
+        "log", "log10", "abs", "sign", "min", "max", "trunc", "fract", "round", "clamp",
+        "mix", "above", "below", "sigmoid", "bnot", "bor", "band", "shr", "shl", "b2n", "inv",
+        "hlsl_if", "hlsl_int", "hlsl_pow", "hlsl_lerp", "rand", "GetBlur1", "GetBlur2", "GetBlur3",
+        "GetPixel", "texture", "sampler2D", "dot", "length", "normalize",
+        "dx", "dy", "cx", "cy", "sx", "sy", "warp", "zoom", "rot", "thresh", "dx_r", "dy_r",
+        "rx", "ry", "bass_thresh", "rot_residual", "du", "dv", "dist", "ang2", "mult", "zm",
+        "foo", "x", "y", "rad", "ang", "uv_in", "fragColor",
+        "time", "bass", "mid", "treble", "treb", "vol", "bass_att", "mid_att", "treble_att",
+        "treb_att", "total_energy", "total_energy_att", "vol_att", "spectral_flux", "beat",
+        "delta_time", "resolution", "q_vars", "fps", "frame", "progress", "aspect", "texsize",
     ] {
         excluded.insert(name.to_string());
     }
+
     for idx in 1..=32 {
         excluded.insert(format!("q{}", idx));
-        // MilkDrop identifiers are case-insensitive; q-var rewriter
-        // rewrites both `q3` and `Q3` to `q_vars.q3`, so we must exclude
-        // both forms to avoid emitting `float q_vars.q3 = 0.0;` (invalid).
         excluded.insert(format!("Q{}", idx));
     }
 
-    let mut declared_locals = std::collections::HashSet::new();
-    static RE_IDENT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b").unwrap());
-
-    for cap in RE_IDENT.captures_iter(&body) {
-        let name = cap.get(0).unwrap().as_str();
-        if excluded.contains(name) {
-            continue;
-        }
-
-        let match_start = cap.get(0).unwrap().start();
-        let preceding = &body[..match_start];
-        if preceding.trim_end().ends_with('.') {
-            continue;
-        }
-
-        declared_locals.insert(name.to_string());
-    }
-
     let mut declarations = String::new();
-    for var in &declared_locals {
+    let mut sorted_locals: Vec<String> = all_idents
+        .into_iter()
+        .filter(|name| !excluded.contains(name))
+        .collect();
+    sorted_locals.sort();
+
+    for var in sorted_locals {
         declarations.push_str(&format!("    float {} = 0.0;\n", var));
     }
 
@@ -1600,12 +1344,43 @@ pub fn translate_milkdrop_hlsl_to_glsl(
     hlsl: &str,
     is_warp: bool,
     _tex_wrap: bool,
-    _preset: Option<&MilkDropPreset>,
+    preset: Option<&MilkDropPreset>,
 ) -> String {
-    let mut glsl =
-        super::milkdrop_rewriter::translate_milkdrop_hlsl_to_glsl_tokenized(hlsl, is_warp);
+    let mut trace_list = Some(Vec::new());
+    let (glsl_str, mappings) =
+        super::milkdrop_rewriter::translate_milkdrop_hlsl_to_glsl_tokenized_with_trace(
+            hlsl,
+            is_warp,
+            &mut trace_list,
+        );
 
-    glsl = apply_implicit_truncation(&glsl);
+    // Save mappings to thread-local
+    super::milkdrop_rewriter::ACTIVE_SOURCE_MAPPINGS.with(|cell| {
+        *cell.borrow_mut() = Some((glsl_str.clone(), mappings));
+    });
+
+    // Write trace if directory exists
+    if let Some(ref list) = trace_list
+        && !list.is_empty()
+        && let Some(p) = preset
+    {
+        let log_dir = std::path::Path::new("presets/debugging/tests/milk_presets_compilation");
+        if log_dir.exists() {
+            let stem = p.path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown");
+            let suffix = if is_warp { "warp" } else { "comp" };
+            let log_path = log_dir.join(format!("{}_{}.trace.txt", stem, suffix));
+            let mut content = String::new();
+            for t in list {
+                content.push_str(&format!(
+                    "stage={} | line={} col={} start={} end={}\n- {}\n+ {}\n\n",
+                    t.stage, t.span.line, t.span.col, t.span.start, t.span.end, t.original, t.replacement
+                ));
+            }
+            let _ = std::fs::write(&log_path, content);
+        }
+    }
+
+    let mut glsl = apply_implicit_truncation(&glsl_str);
 
     // Move any global variables declared before main() into main()
     if let Some(pos) = glsl.find("void main()") {

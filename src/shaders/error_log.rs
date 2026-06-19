@@ -165,6 +165,13 @@ pub fn log_shader_error_with(preset_name: &str, reason: &str, ctx: Option<&Shade
     }
 }
 
+use std::sync::LazyLock;
+use regex::Regex;
+
+static RE_LINE_COL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\bline\s*[:\s]\s*(\d+)\b(?:\s*,\s*\bcol\s*[:\s]\s*(\d+)\b)?").unwrap()
+});
+
 /// Format a single error entry line.
 /// Strips newlines, carriage returns, and pipe characters from each field
 /// to prevent log injection or accidental field escaping.
@@ -176,19 +183,40 @@ fn entry_line(preset_name: &str, reason: &str, ctx: Option<&ShaderErrorContext>)
     };
     let clean_name = clean(preset_name);
     let clean_reason = clean(reason);
+
+    // Auto-detect line/col from reason
+    let mut detected_line = None;
+    let mut detected_col = None;
+    if let Some(caps) = RE_LINE_COL.captures(reason) {
+        if let Some(m) = caps.get(1) {
+            detected_line = m.as_str().parse::<u32>().ok();
+        }
+        if let Some(m) = caps.get(2) {
+            detected_col = m.as_str().parse::<u32>().ok();
+        }
+    }
+
     let mut parts = vec![clean_name];
     if let Some(c) = ctx {
         parts.push(format!("stage={}", c.stage.as_str()));
         if let Some(src) = &c.source {
             parts.push(format!("source={}", clean(src)));
         }
-        if let Some(line) = c.line {
-            parts.push(format!("line={line}"));
+        let line = c.line.or(detected_line);
+        if let Some(l) = line {
+            parts.push(format!("line={l}"));
         }
-        if let Some(col) = c.col {
-            parts.push(format!("col={col}"));
+        let col = c.col.or(detected_col);
+        if let Some(col_val) = col {
+            parts.push(format!("col={col_val}"));
         }
         parts.push(format!("reason={clean_reason}"));
+    } else if detected_line.is_some() || detected_col.is_some() {
+        // Upgrade to structured context if line/col is found
+        let mut new_ctx = ShaderErrorContext::stage(ShaderStage::Unknown);
+        new_ctx.line = detected_line;
+        new_ctx.col = detected_col;
+        return entry_line(preset_name, reason, Some(&new_ctx));
     } else {
         // Backward-compatible legacy format.
         parts.push(format!("-> {clean_reason}"));

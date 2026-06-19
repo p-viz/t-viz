@@ -7,7 +7,7 @@ struct AudioUniforms {
 };
 
 @group(0) @binding(0) var<uniform> audio: AudioUniforms;
-@group(0) @binding(1) var<storage, read> bins: array<f32>;
+@group(0) @binding(1) var<storage, read_write> bins: array<f32>;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,

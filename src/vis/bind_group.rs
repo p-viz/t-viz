@@ -11,6 +11,21 @@ pub fn dummy_view_helper(tex: &Option<wgpu::Texture>) -> wgpu::TextureView {
         .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+/// 1×1 Rgba16Float texture used to fill any unused iChannel slots
+/// in bind groups. Labeled "Dummy iChannel Texture" for debugging.
+pub fn create_dummy_ichannel_texture(device: &wgpu::Device) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Dummy iChannel Texture"),
+        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
 /// Create the standard bind group for a DynamicEffect.
 #[allow(clippy::too_many_arguments)]
 pub fn recreate_bind_group(

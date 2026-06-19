@@ -526,6 +526,14 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("#define sampler_main sampler2D(feedback_texture, feedback_sampler)\n");
     preamble.push_str("#define sampler_fw_main sampler_main\n\n");
 
+    // MilkDrop per-warp/per-composite sampler aliases (sampler_pw_*, sampler_pc_*)
+    // These are alternative names used by some presets for the same textures.
+    preamble.push_str("#define sampler_pw_main sampler_main\n");
+    preamble.push_str("#define sampler_pw_noise_lq sampler_noise_lq\n");
+    preamble.push_str("#define sampler_pw_noise_mq sampler_noise_mq\n");
+    preamble.push_str("#define sampler_pw_noise_hq sampler_noise_hq\n");
+    preamble.push_str("#define sampler_pc_main sampler_main\n\n");
+
     // Layout bindings for noise textures/samplers
     preamble.push_str("layout(binding = 6) uniform texture2D noise_lq_texture;\n");
     preamble.push_str("layout(binding = 7) uniform sampler noise_lq_sampler;\n");
@@ -609,6 +617,48 @@ pub fn generate_milkdrop_preamble() -> String {
 
     preamble.push_str("layout(binding = 4) uniform texture2D audio_texture;\n");
     preamble.push_str("layout(binding = 5) uniform sampler audio_sampler;\n\n");
+
+    // Texture pack samplers: all known MilkDrop texture names map to iChannel9
+    // (bindings 22-23). At runtime, the actual texture is loaded from the
+    // built-in texture pack and bound to this slot. If not found, a dummy texture is used.
+    preamble.push_str("layout(binding = 22) uniform texture2D texpack_texture;\n");
+    preamble.push_str("layout(binding = 23) uniform sampler texpack_sampler;\n");
+    preamble.push_str("#define sampler_texpack sampler2D(texpack_texture, texpack_sampler)\n");
+    // Map all known texture names to the texture pack sampler
+    let texpack_names = [
+        "clouds", "clouds2", "cells", "onefish", "manyfish", "prayerwheel",
+        "smalltiled_colors3", "smalltiled_electric_nebula", "smalltiled_ensign_meat",
+        "smalltiled_lizard_scales", "fire_alpha", "fire_alpha3", "fire_alpha4",
+        "fire_alpha5", "fire_alpha8", "fire_base", "fire_dis4", "fire_dis5",
+        "sky", "sunrise", "heart", "kaite", "lichen", "moss1", "seaweed",
+        "seaweed_ORIGINAL", "sin_lookup", "sinl", "ruin", "paper", "wrenches",
+        "videoalpha", "grad", "grad2", "grad16", "colors", "colors7",
+        "devboxb", "eyeball", "facade01", "pano_earth", "pano_earth_clouds",
+        "pano_earth_night", "pano_earth_spec", "pano_starsmap", "bw3",
+        "cartunemask1", "OctagonalRoach", "VITRIOL",
+        "OIbeans1", "OIcafewall", "OIchess1", "OIcurved1", "OIcurved2",
+        "OIcurved3", "OIcurved4", "OIkametanjo", "OIparallel1", "OIpoggendo",
+        "PEcubes1", "PEcubesBW", "PElosang1", "PEpyramid1", "PEsticks1", "PEsticks2",
+        "Image415",
+    ];
+    for name in &texpack_names {
+        preamble.push_str(&format!(
+            "#define sampler_{} sampler_texpack\n",
+            name
+        ));
+        preamble.push_str(&format!(
+            "#define sampler_fw_{} sampler_{}\n",
+            name, name
+        ));
+        preamble.push_str(&format!(
+            "#define sampler_bw_{} sampler_{}\n",
+            name, name
+        ));
+    }
+    // Special compound texture names used by some presets
+    preamble.push_str("#define sampler_rand00_smalltiled sampler_texpack\n");
+    preamble.push_str("#define sampler_smalltiled sampler_texpack\n");
+    preamble.push('\n');
 
     preamble
 }
@@ -1953,8 +2003,164 @@ void main() {
             let _ = std::fs::write(&error_log_path, &error_log);
         }
         assert!(
-            errors.is_empty(),
+             errors.is_empty(),
             "{} MilkDrop preset(s) failed compilation",
+            errors.len()
+        );
+    }
+
+    #[test]
+    fn test_milk_texture_loading_compilation() {
+        let dir = Path::new("presets/debugging/milkdrop-texture-loading");
+        if !dir.exists() {
+            return;
+        }
+
+        let log_dir = Path::new("presets/debugging/tests/milk_texture_loading");
+        let _ = std::fs::remove_dir_all(log_dir);
+        let _ = std::fs::create_dir_all(log_dir);
+
+        let (device, queue, has_gpu) = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                flags: wgpu::InstanceFlags::default(),
+                memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+                backend_options: wgpu::BackendOptions::default(),
+                display: None,
+            });
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await;
+            if let Ok(adapter) = adapter {
+                if let Ok((device, queue)) = adapter
+                    .request_device(&wgpu::DeviceDescriptor::default())
+                    .await
+                {
+                    (Some(device), Some(queue), true)
+                } else {
+                    (None, None, false)
+                }
+            } else {
+                (None, None, false)
+            }
+        });
+
+        if !has_gpu {
+            return;
+        }
+        let dev = device.as_ref().unwrap();
+        let q = queue.as_ref().unwrap();
+
+        let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
+        let mut compiled_count = 0;
+        let mut errors: Vec<(String, String)> = Vec::new();
+        for entry in paths {
+            let entry = entry.expect("Failed to read directory entry");
+            let path = entry.path();
+            let ext = path.extension().and_then(|s| s.to_str());
+
+            if ext == Some("milk") {
+                let mut shader_source = match crate::shaders::loader::read_shader_source(&path) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        errors.push((path.display().to_string(), format!("read: {}", e)));
+                        continue;
+                    }
+                };
+
+                let render_config = crate::renderer::RenderConfig {
+                    width: 800,
+                    height: 600,
+                    grid_width: 80,
+                    grid_height: 24,
+                    texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    transition_speed: crate::renderer::TransitionSpeed::Standard,
+                    grid_refresh_rate: 60,
+                    enable_profiling: false,
+                };
+
+                let mut effect = match crate::shaders::loader::load_shader_as_effect(
+                    &mut shader_source,
+                    dev,
+                    &render_config,
+                ) {
+                    Ok(e) => {
+                        let stem = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("unknown");
+                        if let Some(ref wgsl) = shader_source.cached_warp_wgsl {
+                            let log_path = log_dir.join(format!("{}_warp.wgsl", stem));
+                            let _ = std::fs::write(&log_path, wgsl);
+                        }
+                        if let Some(ref wgsl) = shader_source.cached_comp_wgsl {
+                            let log_path = log_dir.join(format!("{}_comp.wgsl", stem));
+                            let _ = std::fs::write(&log_path, wgsl);
+                        }
+                        if let Some(ref wgsl) = shader_source.cached_per_pixel_wgsl {
+                            let log_path = log_dir.join(format!("{}_per_pixel.wgsl", stem));
+                            let _ = std::fs::write(&log_path, wgsl);
+                        }
+                        e
+                    }
+                    Err(e) => {
+                        errors.push((path.display().to_string(), format!("compile: {}", e)));
+                        continue;
+                    }
+                };
+
+                let features = crate::fft::features::AudioFeatures {
+                    bins: [0.5; 512],
+                    waveform: [0.5; 512],
+                    ..Default::default()
+                };
+
+                effect.update(q, &features, 1.0, 0.016, (800, 600));
+
+                let render_target =
+                    crate::renderer::texture::create_render_texture(dev, &render_config);
+                let intermediate_target =
+                    crate::renderer::texture::create_render_texture(dev, &render_config);
+                let mut encoder =
+                    dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+
+                let audio_texture = crate::renderer::texture::create_audio_texture(dev);
+                effect.bind_textures(
+                    dev,
+                    &audio_texture.view,
+                    &audio_texture.view,
+                    &audio_texture.view,
+                    &render_target.view,
+                    &intermediate_target.view,
+                );
+                effect.render(
+                    &mut encoder,
+                    &render_target.view,
+                    Some(&intermediate_target.view),
+                    Some(&render_target.view),
+                );
+
+                q.submit(std::iter::once(encoder.finish()));
+                compiled_count += 1;
+            }
+        }
+        if compiled_count == 0 && errors.is_empty() {
+            return;
+        }
+        for (name, reason) in &errors {
+            eprintln!("MilkDrop texture-load FAIL: {} -> {}", name, reason);
+        }
+        if !errors.is_empty() {
+            let error_log_path = log_dir.join("errors.log");
+            let error_log: String = errors
+                .iter()
+                .map(|(name, reason)| format!("FAIL: {} -> {}\n", name, reason))
+                .collect();
+            let _ = std::fs::write(&error_log_path, &error_log);
+        }
+        assert!(
+            errors.is_empty(),
+            "{} MilkDrop texture-loading preset(s) failed compilation",
             errors.len()
         );
     }

@@ -71,9 +71,15 @@ static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(||
     tex!("sinl.jpg", "sinl.jpg");
     tex!("sky.jpg", "sky.jpg");
     tex!("smalltiled_colors3.jpg", "smalltiled_colors3.jpg");
-    tex!("smalltiled_electric_nebula.jpg", "smalltiled_electric_nebula.jpg");
+    tex!(
+        "smalltiled_electric_nebula.jpg",
+        "smalltiled_electric_nebula.jpg"
+    );
     tex!("smalltiled_ensign_meat.jpg", "smalltiled_ensign_meat.jpg");
-    tex!("smalltiled_lizard_scales.jpg", "smalltiled_lizard_scales.jpg");
+    tex!(
+        "smalltiled_lizard_scales.jpg",
+        "smalltiled_lizard_scales.jpg"
+    );
     tex!("sunrise.jpg", "sunrise.jpg");
     tex!("videoalpha.jpg", "videoalpha.jpg");
     tex!("wrenches.jpg", "wrenches.jpg");
@@ -83,6 +89,12 @@ static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(||
 /// Registry of built-in MilkDrop textures loaded as GPU textures.
 pub struct TextureRegistry {
     textures: HashMap<String, (wgpu::Texture, wgpu::TextureView)>,
+}
+
+impl Default for TextureRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TextureRegistry {

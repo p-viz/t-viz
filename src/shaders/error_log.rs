@@ -155,11 +155,7 @@ pub fn log_shader_error(preset_name: &str, reason: &str) {
 }
 
 /// Like [`log_shader_error`] but with structured context.
-pub fn log_shader_error_with(
-    preset_name: &str,
-    reason: &str,
-    ctx: Option<&ShaderErrorContext>,
-) {
+pub fn log_shader_error_with(preset_name: &str, reason: &str, ctx: Option<&ShaderErrorContext>) {
     if let Err(e) = write_error_entry(preset_name, reason, ctx) {
         tracing::warn!(
             "Failed to write shader-errors.log entry for '{}': {}",
@@ -172,11 +168,7 @@ pub fn log_shader_error_with(
 /// Format a single error entry line.
 /// Strips newlines, carriage returns, and pipe characters from each field
 /// to prevent log injection or accidental field escaping.
-fn entry_line(
-    preset_name: &str,
-    reason: &str,
-    ctx: Option<&ShaderErrorContext>,
-) -> String {
+fn entry_line(preset_name: &str, reason: &str, ctx: Option<&ShaderErrorContext>) -> String {
     let clean = |s: &str| -> String {
         s.chars()
             .filter(|c| *c != '\n' && *c != '\r' && *c != '|')

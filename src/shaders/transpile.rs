@@ -2249,10 +2249,7 @@ pub fn rewrite_float_and(glsl: &str) -> String {
                 // we want the left operand to be `equal(q2,q2)`, not just
                 // `(q2,q2)`, so the rewrite `float((left) ...)` doesn't
                 // concatenate the `float(` onto the function name).
-                while p > 0
-                    && (chars[p - 1].is_ascii_alphanumeric()
-                        || chars[p - 1] == '_')
-                {
+                while p > 0 && (chars[p - 1].is_ascii_alphanumeric() || chars[p - 1] == '_') {
                     p -= 1;
                 }
                 left_operand_start = p;
@@ -2357,10 +2354,7 @@ pub fn rewrite_float_and(glsl: &str) -> String {
                     result.truncate(new_len);
                     // Wrap in float() since MilkDrop && returns float (0.0/1.0),
                     // but GLSL && returns bool. Surrounding code expects float.
-                    result.push_str(&format!(
-                        "float(({}) != 0.0 && ({}) != 0.0)",
-                        left, right
-                    ));
+                    result.push_str(&format!("float(({}) != 0.0 && ({}) != 0.0)", left, right));
                     i = right_operand_end;
                 } else {
                     result.push_str("&&");

@@ -254,21 +254,18 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
         if trimmed.is_empty() || trimmed.starts_with("//") {
             continue;
         }
-        if let Some(last) = joined_per_pixel.last_mut() {
-            if !last.ends_with(';') {
-                last.push_str(trimmed);
-                continue;
-            }
+        if let Some(last) = joined_per_pixel.last_mut()
+            && !last.ends_with(';')
+        {
+            last.push_str(trimmed);
+            continue;
         }
         joined_per_pixel.push(trimmed.to_string());
     }
     // Strip trailing semicolons (per_pixel equations already have them)
     let joined_per_pixel: Vec<String> = joined_per_pixel
         .into_iter()
-        .map(|eq| {
-            let s = eq.trim_end_matches(';').trim().to_string();
-            s
-        })
+        .map(|eq| eq.trim_end_matches(';').trim().to_string())
         .filter(|eq| !eq.is_empty())
         .collect();
     preset.per_pixel_eqs = joined_per_pixel;
@@ -626,34 +623,77 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("#define sampler_texpack sampler2D(texpack_texture, texpack_sampler)\n");
     // Map all known texture names to the texture pack sampler
     let texpack_names = [
-        "clouds", "clouds2", "cells", "onefish", "manyfish", "prayerwheel",
-        "smalltiled_colors3", "smalltiled_electric_nebula", "smalltiled_ensign_meat",
-        "smalltiled_lizard_scales", "fire_alpha", "fire_alpha3", "fire_alpha4",
-        "fire_alpha5", "fire_alpha8", "fire_base", "fire_dis4", "fire_dis5",
-        "sky", "sunrise", "heart", "kaite", "lichen", "moss1", "seaweed",
-        "seaweed_ORIGINAL", "sin_lookup", "sinl", "ruin", "paper", "wrenches",
-        "videoalpha", "grad", "grad2", "grad16", "colors", "colors7",
-        "devboxb", "eyeball", "facade01", "pano_earth", "pano_earth_clouds",
-        "pano_earth_night", "pano_earth_spec", "pano_starsmap", "bw3",
-        "cartunemask1", "OctagonalRoach", "VITRIOL",
-        "OIbeans1", "OIcafewall", "OIchess1", "OIcurved1", "OIcurved2",
-        "OIcurved3", "OIcurved4", "OIkametanjo", "OIparallel1", "OIpoggendo",
-        "PEcubes1", "PEcubesBW", "PElosang1", "PEpyramid1", "PEsticks1", "PEsticks2",
+        "clouds",
+        "clouds2",
+        "cells",
+        "onefish",
+        "manyfish",
+        "prayerwheel",
+        "smalltiled_colors3",
+        "smalltiled_electric_nebula",
+        "smalltiled_ensign_meat",
+        "smalltiled_lizard_scales",
+        "fire_alpha",
+        "fire_alpha3",
+        "fire_alpha4",
+        "fire_alpha5",
+        "fire_alpha8",
+        "fire_base",
+        "fire_dis4",
+        "fire_dis5",
+        "sky",
+        "sunrise",
+        "heart",
+        "kaite",
+        "lichen",
+        "moss1",
+        "seaweed",
+        "seaweed_ORIGINAL",
+        "sin_lookup",
+        "sinl",
+        "ruin",
+        "paper",
+        "wrenches",
+        "videoalpha",
+        "grad",
+        "grad2",
+        "grad16",
+        "colors",
+        "colors7",
+        "devboxb",
+        "eyeball",
+        "facade01",
+        "pano_earth",
+        "pano_earth_clouds",
+        "pano_earth_night",
+        "pano_earth_spec",
+        "pano_starsmap",
+        "bw3",
+        "cartunemask1",
+        "OctagonalRoach",
+        "VITRIOL",
+        "OIbeans1",
+        "OIcafewall",
+        "OIchess1",
+        "OIcurved1",
+        "OIcurved2",
+        "OIcurved3",
+        "OIcurved4",
+        "OIkametanjo",
+        "OIparallel1",
+        "OIpoggendo",
+        "PEcubes1",
+        "PEcubesBW",
+        "PElosang1",
+        "PEpyramid1",
+        "PEsticks1",
+        "PEsticks2",
         "Image415",
     ];
     for name in &texpack_names {
-        preamble.push_str(&format!(
-            "#define sampler_{} sampler_texpack\n",
-            name
-        ));
-        preamble.push_str(&format!(
-            "#define sampler_fw_{} sampler_{}\n",
-            name, name
-        ));
-        preamble.push_str(&format!(
-            "#define sampler_bw_{} sampler_{}\n",
-            name, name
-        ));
+        preamble.push_str(&format!("#define sampler_{} sampler_texpack\n", name));
+        preamble.push_str(&format!("#define sampler_fw_{} sampler_{}\n", name, name));
+        preamble.push_str(&format!("#define sampler_bw_{} sampler_{}\n", name, name));
     }
     // Special compound texture names used by some presets
     preamble.push_str("#define sampler_rand00_smalltiled sampler_texpack\n");
@@ -739,7 +779,6 @@ pub fn generate_milkdrop_functions(tex_wrap: bool) -> String {
     funcs.push_str("vec2 hlsl_pow(vec2 x, int y) { return pow(x, vec2(float(y))); }\n");
     funcs.push_str("vec3 hlsl_pow(vec3 x, int y) { return pow(x, vec3(float(y))); }\n");
     funcs.push_str("vec4 hlsl_pow(vec4 x, int y) { return pow(x, vec4(float(y))); }\n\n");
-
 
     // Custom MilkDrop math functions
     funcs.push_str("float sqr(float x) { return x * x; }\n");
@@ -1180,7 +1219,8 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
         let mut result = String::new();
         let mut i = 0;
         while i < chars.len() {
-            if chars[i] == '&' && (i + 1 >= chars.len() || chars[i + 1] != '&')
+            if chars[i] == '&'
+                && (i + 1 >= chars.len() || chars[i + 1] != '&')
                 && (i == 0 || chars[i - 1] != '&')
             {
                 result.push_str("&&");
@@ -1201,7 +1241,8 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
         let mut i = 0;
         while i < chars.len() {
             if i + 2 <= chars.len() && chars[i] == 'i' && chars[i + 1] == 'n' {
-                let before_ok = i == 0 || !chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_';
+                let before_ok =
+                    i == 0 || !chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_';
                 let after_idx = i + 2;
                 let after_ok = after_idx >= chars.len()
                     || (!chars[after_idx].is_ascii_alphanumeric() && chars[after_idx] != '_');
@@ -1292,7 +1333,9 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
             continue;
         }
         let line_preprocessed = preprocess_per_pixel_line(trimmed);
-        let line_rewritten = RE_IF_FN.replace_all(&line_preprocessed, "hlsl_if(").to_string();
+        let line_rewritten = RE_IF_FN
+            .replace_all(&line_preprocessed, "hlsl_if(")
+            .to_string();
         let line_rewritten = RE_INT_FN
             .replace_all(&line_rewritten, "hlsl_int(")
             .to_string();
@@ -2030,7 +2073,7 @@ void main() {
             let _ = std::fs::write(&error_log_path, &error_log);
         }
         assert!(
-             errors.is_empty(),
+            errors.is_empty(),
             "{} MilkDrop preset(s) failed compilation",
             errors.len()
         );

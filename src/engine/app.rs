@@ -14,9 +14,9 @@ use crate::engine::state::{AppState, EngineState, PresetRepeatMode, TransientSta
 use crate::renderer::{GpuRenderer, RenderConfig, TransitionSpeed};
 use crate::shaders::HotReloadHandler;
 use crate::shaders::ShaderFormat;
+use crate::shaders::error_log::ShaderErrorContext;
 use crate::shaders::hot_reload::watch_shader_directory;
 use crate::shaders::loader::discover_shaders_with_check;
-use crate::shaders::error_log::ShaderErrorContext;
 use crate::shaders::{clear_error_log, log_shader_error_with};
 use crate::transport::Transport;
 use crate::vis::effect_trait::VisualEffect;
@@ -451,7 +451,8 @@ impl VisualizerApp {
                 gpu_renderer.get_effects_clone(),
                 Arc::clone(&transient_state),
                 |name, reason| {
-                    let ctx = ShaderErrorContext::stage(crate::shaders::error_log::ShaderStage::Pipeline);
+                    let ctx =
+                        ShaderErrorContext::stage(crate::shaders::error_log::ShaderStage::Pipeline);
                     log_shader_error_with(name, reason, Some(&ctx));
                 },
                 watch_file,

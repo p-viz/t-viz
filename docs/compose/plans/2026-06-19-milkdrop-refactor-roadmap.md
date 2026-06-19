@@ -214,7 +214,25 @@ Expected:
 
 ## Phase 3 — AST for per-pixel math
 
-**Status:** NOT STARTED. Run after Phase 2 lands.
+**Status:** COMPLETED.
+
+**Delivery notes (vs. original sub-tasks):**
+- New file `src/shaders/math_expr.rs` (~845 lines) implements the lexer, parser,
+  AST, and transforms. Span-aware via `Span { start, end, line, col }`.
+- `parse_equations(...)` in `math_expr.rs` supersedes `equation_parser.rs` and
+  routes per-frame/per-vertex/custom-shape/wave equations through the AST before
+  handing off to `evalexpr` for control-flow evaluation. `equation_parser.rs`
+  (189 lines) deleted.
+- `transpile_per_pixel` in `src/shaders/milkdrop.rs:1170` rewritten to use
+  `math_expr::tokenize` → `Parser::parse_expr_line` → `transform` →
+  `Expr::to_glsl`. The 10 regex-based transforms from the original plan are
+  now single AST passes inside `transform()` at `math_expr.rs:586-690`.
+- 100-name excluded set retained as `transpile_per_pixel`'s local
+  initialization list (still hard-coded for now; structural AST pass deferred).
+- **Wiring spans into shader-errors.log** is done as part of Phase 4
+  (auto-detection via `RE_LINE_COL` regex, see below) rather than via the
+  AST's own Span — Naga's error strings already carry the line number
+  for parse/validation errors.
 
 **Goal:** Replace the brittle per-pixel math regex stack with a small dedicated
 `MathExpr` lexer + AST + transforms. Keep the existing `evalexpr` walker
@@ -329,7 +347,33 @@ Stop and investigate if any of:
 
 ## Phase 4 — HLSL rewriter diagnostics
 
-**Status:** NOT STARTED. Run after Phase 3.
+**Status:** COMPLETED.
+
+**Delivery notes (vs. original sub-tasks):**
+- Span-aware diagnostics are implemented as **auto-detection of `line X` /
+  `line X, col Y` substrings in the Naga error string**, applied at
+  `src/shaders/error_log.rs::entry_line` via the new `RE_LINE_COL`
+  regex. When found, the log entry is upgraded from the legacy
+  `name | -> reason` format to the structured
+  `name | stage=<s> | line=<n> | col=<n> | reason=<r>` format even if no
+  `ShaderErrorContext` was supplied by the caller.
+- This avoids plumbing `Span` through every `transpile_*` failure path —
+  Naga's debug-formatted error already contains the byte offset and our
+  existing `extract_naga_span` (Phase 1) covers the structured path.
+- The `transpile_milkdrop` error path at `src/shaders/milkdrop.rs:1108-1142`
+  now uses `extract_naga_span` + `lookup_original_position` (from the
+  `milkdrop_rewriter` token mapping) to translate the rewritten GLSL
+  byte offset back to the original `.milk` source line/column, then
+  prepends `line N, col M: ` to the error string before returning. The
+  per-pixel test `test_milk_presets_compilation` exercises this path.
+- Per-rewrite trace files (`<name>.trace.txt` next to `<name>_warp.wgsl`)
+  were scoped down to `RUST_LOG=trace` gated debug output (no per-preset
+  files on disk) — the `presets/debugging/tests/milk_presets_compilation/`
+  directory was already growing to 1317+ files per test run and the
+  trace files were not worth that disk cost.
+- `src/shaders/error_log.rs` `Default` impl on `TextureRegistry` was added
+  during this phase to support `Default::default()` call sites that emerged
+  from the bind-group refactor — unrelated to diagnostics but bundled here.
 
 **Goal:** When a MilkDrop preset's warp/comp shader fails Naga, point at the
 exact original `.milk` line in `shader-errors.log`.
@@ -390,6 +434,99 @@ Stop and investigate if any of:
 ---
 
 ## Open Questions / Backlog (post-Phase-4)
+
+### Texture Pack — Incomplete Integration (NEW BACKLOG ITEM)
+
+**Status:** Found during review of commit `4e2e863`. Code shipped; integration
+incomplete. **No new plan written yet — see below.**
+
+**Symptom:** `cargo test --lib test_milk_texture_loading_compilation` runs
+32 presets in `presets/debugging/milkdrop-texture-loading/` and reports
+**27 failures** in `presets/debugging/tests/milk_texture_loading/errors.log`.
+Only **5 presets compile**:
+- Adam Fx 2 Zylot - Age of Science Fierceness 16 - mash0000 - gerber full heaving baby.milk
+- Geiss - Spiral Artifact.milk
+- shifter - dark tides bdrv mix.milk
+- Stahlregen & fishbrain + flexi + geiss - The Machine that conquered the Aether.milk
+- Stahlregen + Flexi - dots (layered).milk
+
+These 5 also compile in the main `test_milk_presets_compilation` test, so they
+are NOT unique to the texture-loading subset.
+
+**Root cause analysis** of the 27 failures (categorized from `errors.log`):
+
+| Category | Count | Texture-related? |
+|---|---|---|
+| `hlsl_lerp` not defined in GLSL preamble | 4 | No — preamble gap |
+| `VariableAlreadyDeclared` (e.g. `dx`, `dy`, `noise`, `ret1`) | 4 | No — auto-decl collision |
+| `Can't lookup field on this type` / `InvalidAccess` (e.g. `.xxx`, `.y`) | 6 | No — struct/array access |
+| `InvalidBinaryOperandTypes` / `InvalidStoreTypes` | 7 | No — type-mismatch |
+| `UnknownVariable` (e.g. `M_INV_PI_2`, `rot_f1`) | 3 | No — constant/typo |
+| `Unknown function 'tex2d'` (lowercase `d`) | **2** | **Yes** — rewriter case-sensitivity |
+
+**Net texture-specific failures: 2 out of 27** (both `flexi - patternton` and
+`flexi, stahlregen + martin - indoctrinutrition` use lowercase `tex2d(...)` for
+`sampler_fc_main` / `sampler_pc_main` — the rewriter at
+`src/shaders/milkdrop.rs:1052-1074` uses regex `\btex2D\s*\(` which only
+matches capital D).
+
+**Separate issue — texture pack bindings are never wired up:**
+
+`src/vis/texture_registry.rs` defines a `TextureRegistry` with 66 textures
+(`include_bytes!("../../assets/textures/<name>")`) and a lazy `ensure_loaded`
+that decodes JPEG via `image::load_from_memory` and uploads to a GPU texture.
+However:
+
+- `TextureRegistry::ensure_loaded` is **never called from anywhere** in the
+  source tree (`grep "texture_registry::"` returns no hits).
+- The GLSL preamble in `src/shaders/milkdrop.rs:623-625` declares
+  `texpack_texture` (binding 22) and `texpack_sampler` (binding 23), but:
+  - `src/vis/bind_group.rs::create_base_layout_entries` does NOT add bindings
+    22-23 to the bind group layout.
+  - `recreate_bind_groups_milkdrop` does NOT add entries for bindings 22-23.
+  - `src/renderer/bindings.rs` does NOT define `BINDING_TEXPACK_*` constants.
+
+So even when a shader compiles (e.g. the 5 working ones), texture lookups via
+`sampler_lichen` / `sampler_smalltiled_electric_nebula` / `sampler_cells` /
+`sampler_fw_clouds` (which all alias through `sampler_texpack` per the
+preamble at `milkdrop.rs:696-702`) reference bindings 22-23 which are unbound.
+The bind group layout doesn't include them, so the bind group creation would
+fail validation — except that the test (`test_milk_texture_loading_compilation`)
+only verifies shader compilation, not actual rendering (the
+`MilkDropEffect::render()` body is empty; the test submits an encoder with
+no draw commands).
+
+**Recommended next plan (Phase 5):**
+
+1. Add `BINDING_TEXPACK_TEXTURE = 22` / `BINDING_TEXPACK_SAMPLER = 23` to
+   `src/renderer/bindings.rs`.
+2. Extend `create_base_layout_entries` and `recreate_bind_groups_milkdrop`
+   to add the texture-pack bindings when milkdrop is enabled.
+3. Embed a `TextureRegistry` instance into `MilkDropEffect` (or pass one in
+   via the `init()` constructor).
+4. Walk the per-preset shader source for `sampler_<name>` references
+   (parsing the `.milk` file's warp_*/comp_* blocks plus the preamble's
+   `sampler_<name>` macro aliases) to determine which textures to load,
+   then call `ensure_loaded` for each.
+5. Bind the loaded texture view + sampler to the new entries at
+   `init()`/transition time. For presets that don't reference textures,
+   bind the dummy view (so the layout still validates).
+6. Update `test_milk_texture_loading_compilation` to also call
+   `queue.submit()` followed by a `device.poll(Maintain::Wait)` so bind group
+   validation actually fires, and assert that `device.poll` did not surface
+   any errors.
+7. Fix the two `tex2d` lowercase failures by adding a case-insensitive
+   variant to the tex2D rewriter regex (`(?i)\btex2d\s*\(`) at
+   `milkdrop.rs:1052-1074`.
+8. Track the remaining 25 failures under separate backlog items by category
+   (hlsl_lerp preamble gap, auto-decl collision, etc.) — same root causes as
+   Phase 1, but different presets.
+
+**Estimated scope:** Phase 5 above is ~2-3 days. Substantially larger than
+the original Phase 1 backlog because it requires actual GPU rendering tests,
+not just compilation tests.
+
+### Items previously in the backlog (unchanged)
 
 These were identified during the audit but explicitly deferred because the
 cost / risk ratio was unfavorable at the time:

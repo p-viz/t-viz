@@ -246,7 +246,32 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
     // D-02: per_pixel equations split from per_vertex routing. They are
     // joined into a single function body at effect compile time and run
     // on the GPU as a true per-fragment-shader pass.
-    preset.per_pixel_eqs = temp_per_pixel.into_iter().map(|item| item.1).collect();
+    // Join continuation lines: if a per_pixel equation doesn't end with ';',
+    // it's a continuation and should be joined with the next equation.
+    let mut joined_per_pixel: Vec<String> = Vec::new();
+    for (_idx, eq) in temp_per_pixel {
+        let trimmed = eq.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        if let Some(last) = joined_per_pixel.last_mut() {
+            if !last.ends_with(';') {
+                last.push_str(trimmed);
+                continue;
+            }
+        }
+        joined_per_pixel.push(trimmed.to_string());
+    }
+    // Strip trailing semicolons (per_pixel equations already have them)
+    let joined_per_pixel: Vec<String> = joined_per_pixel
+        .into_iter()
+        .map(|eq| {
+            let s = eq.trim_end_matches(';').trim().to_string();
+            s
+        })
+        .filter(|eq| !eq.is_empty())
+        .collect();
+    preset.per_pixel_eqs = joined_per_pixel;
 
     for i in 0..4 {
         temp_wave_init[i].sort_by_key(|item| item.0);
@@ -1020,6 +1045,106 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
     //    need the HLSL→GLSL translation pipeline that warp/composite use.
     static RE_IF_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bif\s*\(").unwrap());
     static RE_INT_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bint\s*\(").unwrap());
+    static RE_LOG10: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\blog10\s*\(").expect("RE_LOG10: valid log10 pattern"));
+    static RE_CASE_FNS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(Above|Below|Equal|If|Bnot|Bor|Band|Shr|Shl|B2n|Inv|Sigmoid|Sin|Cos|Tan|Asin|Acos|Atan|Pow|Sqrt|Abs|Sign|Min|Max|Trunc|Fract|Round|Clamp|Mix|Log|Log10|Exp|Rand)\s*\(")
+            .expect("RE_CASE_FNS: valid case-insensitive function pattern")
+    });
+    /// Preprocess a single per_pixel equation line for MilkDrop compatibility.
+    /// - Maps case-insensitive function names (Above → above)
+    /// - Rewrites log10(x) → (log(x) / log(10.0))
+    /// - Renames `in` reserved word to `_in` (only as standalone identifier)
+    /// - Rewrites float && to (expr) != 0.0 && (expr) != 0.0
+    fn preprocess_per_pixel_line(s: &str) -> String {
+        let s = RE_CASE_FNS.replace_all(s, |caps: &regex::Captures| {
+            let name = &caps[1];
+            let lower = name.to_lowercase();
+            format!("{}(", lower)
+        });
+        let s = RE_LOG10.replace_all(&s, "(log(");
+        let s = if s.contains("log10") {
+            s.into_owned()
+        } else if s.contains("(log(") {
+            let mut result = String::new();
+            let chars: Vec<char> = s.chars().collect();
+            let mut i = 0;
+            while i < chars.len() {
+                if i + 5 <= chars.len() && &chars[i..i + 5] == &['(', 'l', 'o', 'g', '('] {
+                    let start = i + 5;
+                    let mut depth = 1;
+                    let mut end = start;
+                    while end < chars.len() && depth > 0 {
+                        if chars[end] == '(' {
+                            depth += 1;
+                        } else if chars[end] == ')' {
+                            depth -= 1;
+                        }
+                        end += 1;
+                    }
+                    let inner: String = chars[start..end - 1].iter().collect();
+                    result.push_str(&format!("(log({}) / log(10.0))", inner));
+                    i = end;
+                } else {
+                    result.push(chars[i]);
+                    i += 1;
+                }
+            }
+            result
+        } else {
+            s.into_owned()
+        };
+        // Rename standalone `in` identifiers to `_in` (GLSL reserved word)
+        let s = rename_in_reserved_word(&s);
+        // Convert single `&` (MilkDrop logical AND) to `&&` for GLSL
+        let s = convert_milkdrop_bitwise_and(&s);
+        let s = super::transpile::rewrite_float_and(&s);
+        s
+    }
+
+    /// Convert single `&` (MilkDrop's bitwise/logical AND with floats) to `&&`.
+    /// In MilkDrop per_pixel equations, `&` is used as a logical AND on float values.
+    fn convert_milkdrop_bitwise_and(s: &str) -> String {
+        let chars: Vec<char> = s.chars().collect();
+        let mut result = String::new();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] == '&' && (i + 1 >= chars.len() || chars[i + 1] != '&')
+                && (i == 0 || chars[i - 1] != '&')
+            {
+                result.push_str("&&");
+                i += 1;
+            } else {
+                result.push(chars[i]);
+                i += 1;
+            }
+        }
+        result
+    }
+
+    /// Rename standalone `in` identifiers to `_in` without regex lookaround.
+    /// Only renames `in` when it's a standalone identifier (not part of another word).
+    fn rename_in_reserved_word(s: &str) -> String {
+        let mut result = String::new();
+        let chars: Vec<char> = s.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if i + 2 <= chars.len() && chars[i] == 'i' && chars[i + 1] == 'n' {
+                let before_ok = i == 0 || !chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_';
+                let after_idx = i + 2;
+                let after_ok = after_idx >= chars.len()
+                    || (!chars[after_idx].is_ascii_alphanumeric() && chars[after_idx] != '_');
+                if before_ok && after_ok {
+                    result.push_str("_in");
+                    i += 2;
+                    continue;
+                }
+            }
+            result.push(chars[i]);
+            i += 1;
+        }
+        result
+    }
 
     fn split_hlsl_if_args(s: &str) -> Vec<String> {
         let mut args = Vec::new();
@@ -1095,12 +1220,17 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
         if trimmed.is_empty() || trimmed.starts_with("//") {
             continue;
         }
-        let line_rewritten = RE_IF_FN.replace_all(trimmed, "hlsl_if(").to_string();
+        let line_preprocessed = preprocess_per_pixel_line(trimmed);
+        let line_rewritten = RE_IF_FN.replace_all(&line_preprocessed, "hlsl_if(").to_string();
         let line_rewritten = RE_INT_FN
             .replace_all(&line_rewritten, "hlsl_int(")
             .to_string();
         let line_rewritten = rewrite_hlsl_if_calls(&line_rewritten);
-        body_lines.push(format!("    {};", line_rewritten));
+        let line_stripped = line_rewritten.trim_end_matches(';').trim();
+        if line_stripped.is_empty() {
+            continue;
+        }
+        body_lines.push(format!("    {};", line_stripped));
     }
     let body = body_lines.join("\n");
     if body.is_empty() {

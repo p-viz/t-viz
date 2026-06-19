@@ -11,6 +11,7 @@ pub mod milkdrop_effect;
 pub mod milkdrop_pipelines;
 pub mod shadertoy_effect;
 pub mod spectrogram;
+pub mod texture_registry;
 pub mod wgsl_effect;
 
 pub use dynamic_effect::DynamicEffect;

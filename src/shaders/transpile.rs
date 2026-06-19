@@ -2207,6 +2207,171 @@ fn parse_global_items(glsl: &str) -> Vec<GlobalItem> {
     items
 }
 
+/// Rewrite `float && float` to `(float) != 0.0 && (float) != 0.0` for MilkDrop
+/// per_pixel equations where `above()`/`below()`/`equal()` return floats.
+/// GLSL `&&` requires bool operands, so float operands must be converted.
+pub fn rewrite_float_and(glsl: &str) -> String {
+    let chars: Vec<char> = glsl.chars().collect();
+    let mut result = String::new();
+    let mut i = 0;
+
+    while i < chars.len() {
+        if i + 1 < chars.len() && chars[i] == '&' && chars[i + 1] == '&' {
+            let left_end = i;
+            let right_start = i + 2;
+
+            // Skip whitespace before &&
+            let mut l = left_end;
+            while l > 0 && chars[l - 1].is_whitespace() {
+                l -= 1;
+            }
+            if l == 0 {
+                result.push_str("&&");
+                i = right_start;
+                continue;
+            }
+
+            // Find the left operand: scan backwards to find the start
+            let left_char = chars[l - 1];
+            let left_operand_end = left_end;
+            let mut left_operand_start = l;
+
+            if left_char == ')' {
+                // Find matching '('
+                let mut depth = 1;
+                let mut p = l - 1;
+                while p > 0 && depth > 0 {
+                    p -= 1;
+                    if chars[p] == ')' {
+                        depth += 1;
+                    } else if chars[p] == '(' {
+                        depth -= 1;
+                    }
+                }
+                left_operand_start = p;
+            } else if left_char.is_ascii_alphanumeric() || left_char == '_' {
+                // Identifier or number
+                while left_operand_start > 0
+                    && (chars[left_operand_start - 1].is_ascii_alphanumeric()
+                        || chars[left_operand_start - 1] == '_'
+                        || chars[left_operand_start - 1] == '.')
+                {
+                    left_operand_start -= 1;
+                }
+            } else {
+                // Single operator like ! or -
+                if left_operand_start > 1 {
+                    left_operand_start -= 1;
+                }
+            }
+
+            // Find the right operand
+            let mut r = right_start;
+            while r < chars.len() && chars[r].is_whitespace() {
+                r += 1;
+            }
+            if r >= chars.len() {
+                result.push_str("&&");
+                i = right_start;
+                continue;
+            }
+
+            let right_char = chars[r];
+            let mut right_operand_end = r;
+
+            if right_char == '(' {
+                // Find matching ')'
+                let mut depth = 1;
+                let mut p = r + 1;
+                while p < chars.len() && depth > 0 {
+                    if chars[p] == '(' {
+                        depth += 1;
+                    } else if chars[p] == ')' {
+                        depth -= 1;
+                    }
+                    p += 1;
+                }
+                right_operand_end = p;
+            } else if right_char == '!' && r + 1 < chars.len() && chars[r + 1] == '(' {
+                // !() - skip the !
+                let mut depth = 1;
+                let mut p = r + 2;
+                while p < chars.len() && depth > 0 {
+                    if chars[p] == '(' {
+                        depth += 1;
+                    } else if chars[p] == ')' {
+                        depth -= 1;
+                    }
+                    p += 1;
+                }
+                right_operand_end = p;
+            } else if right_char.is_ascii_alphanumeric() || right_char == '_' {
+                while right_operand_end < chars.len()
+                    && (chars[right_operand_end].is_ascii_alphanumeric()
+                        || chars[right_operand_end] == '_'
+                        || chars[right_operand_end] == '.')
+                {
+                    right_operand_end += 1;
+                }
+            } else if right_char == '!' && right_operand_end + 1 < chars.len() {
+                right_operand_end += 2;
+            } else if right_char == '-' || right_char == '+' {
+                right_operand_end += 1;
+                while right_operand_end < chars.len()
+                    && (chars[right_operand_end].is_ascii_alphanumeric()
+                        || chars[right_operand_end] == '_'
+                        || chars[right_operand_end] == '.')
+                {
+                    right_operand_end += 1;
+                }
+            }
+
+            if left_operand_start < left_operand_end && right_operand_end > right_start {
+                let left: String = chars[left_operand_start..left_operand_end].iter().collect();
+                let right: String = chars[right_start..right_operand_end].iter().collect();
+                let left = left.trim();
+                let right = right.trim();
+
+                // Only rewrite if operands look like float expressions
+                // (skip if they already look like bool expressions)
+                let left_is_float = !left.starts_with("bool(")
+                    && !left.contains("!=")
+                    && !left.contains("==")
+                    && !left.starts_with("!");
+                let right_is_float = !right.starts_with("bool(")
+                    && !right.contains("!=")
+                    && !right.contains("==")
+                    && !right.starts_with("!");
+
+                if left_is_float && right_is_float {
+                    // Remove the left operand from result (it was already appended)
+                    let remove_len = left_end - left_operand_start;
+                    let new_len = result.len() - remove_len;
+                    result.truncate(new_len);
+                    // Wrap in float() since MilkDrop && returns float (0.0/1.0),
+                    // but GLSL && returns bool. Surrounding code expects float.
+                    result.push_str(&format!(
+                        "float(({}) != 0.0 && ({}) != 0.0)",
+                        left, right
+                    ));
+                    i = right_operand_end;
+                } else {
+                    result.push_str("&&");
+                    i = right_start;
+                }
+            } else {
+                result.push_str("&&");
+                i = right_start;
+            }
+        } else {
+            result.push(chars[i]);
+            i += 1;
+        }
+    }
+
+    result
+}
+
 pub fn strip_glsl_dead_code(glsl: &str) -> String {
     let re_block = Regex::new(r"(?s)/\*.*?\*/").unwrap();
     let re_line = Regex::new(r"//.*").unwrap();

@@ -1,0 +1,162 @@
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(|| {
+    let mut m = HashMap::new();
+    macro_rules! tex {
+        ($name:expr, $path:expr) => {
+            m.insert(
+                $name.to_lowercase(),
+                include_bytes!(concat!("../../assets/textures/", $path)) as &[u8],
+            );
+        };
+    }
+    tex!("Image415.jpg", "Image415.jpg");
+    tex!("OIbeans1.jpg", "OIbeans1.jpg");
+    tex!("OIcafewall.jpg", "OIcafewall.jpg");
+    tex!("OIchess1..jpg", "OIchess1..jpg");
+    tex!("OIcurved1.jpg", "OIcurved1.jpg");
+    tex!("OIcurved2.jpg", "OIcurved2.jpg");
+    tex!("OIcurved3.jpg", "OIcurved3.jpg");
+    tex!("OIcurved4.jpg", "OIcurved4.jpg");
+    tex!("OIkametanjo.jpg", "OIkametanjo.jpg");
+    tex!("OIparallel1.jpg", "OIparallel1.jpg");
+    tex!("OIpoggendo.jpg", "OIpoggendo.jpg");
+    tex!("OctagonalRoach.jpg", "OctagonalRoach.jpg");
+    tex!("PEcubes1.jpg", "PEcubes1.jpg");
+    tex!("PEcubesBW.jpg", "PEcubesBW.jpg");
+    tex!("PElosang1.jpg", "PElosang1.jpg");
+    tex!("PEpyramid1.jpg", "PEpyramid1.jpg");
+    tex!("PEsticks1.jpg", "PEsticks1.jpg");
+    tex!("PEsticks2.jpg", "PEsticks2.jpg");
+    tex!("VITRIOL.jpg", "VITRIOL.jpg");
+    tex!("bw3.jpg", "bw3.jpg");
+    tex!("cartunemask1.jpg", "cartunemask1.jpg");
+    tex!("cells.jpg", "cells.jpg");
+    tex!("clouds.jpg", "clouds.jpg");
+    tex!("clouds2.jpg", "clouds2.jpg");
+    tex!("colors.jpg", "colors.jpg");
+    tex!("colors7.jpg", "colors7.jpg");
+    tex!("devboxb.jpg", "devboxb.jpg");
+    tex!("eyeball.jpg", "eyeball.jpg");
+    tex!("facade01.jpg", "facade01.jpg");
+    tex!("fire_alpha.jpg", "fire_alpha.jpg");
+    tex!("fire_alpha3.jpg", "fire_alpha3.jpg");
+    tex!("fire_alpha4.jpg", "fire_alpha4.jpg");
+    tex!("fire_alpha5.jpg", "fire_alpha5.jpg");
+    tex!("fire_alpha8.jpg", "fire_alpha8.jpg");
+    tex!("fire_base.jpg", "fire_base.jpg");
+    tex!("fire_dis4.jpg", "fire_dis4.jpg");
+    tex!("fire_dis5.jpg", "fire_dis5.jpg");
+    tex!("grad.jpg", "grad.jpg");
+    tex!("grad16.jpg", "grad16.jpg");
+    tex!("grad2.jpg", "grad2.jpg");
+    tex!("heart.jpg", "heart.jpg");
+    tex!("kaite.jpg", "kaite.jpg");
+    tex!("lichen.jpg", "lichen.jpg");
+    tex!("manyfish.jpg", "manyfish.jpg");
+    tex!("moss1.jpg", "moss1.jpg");
+    tex!("onefish.jpg", "onefish.jpg");
+    tex!("pano_earth.jpg", "pano_earth.jpg");
+    tex!("pano_earth_clouds.jpg", "pano_earth_clouds.jpg");
+    tex!("pano_earth_night.jpg", "pano_earth_night.jpg");
+    tex!("pano_earth_spec.jpg", "pano_earth_spec.jpg");
+    tex!("pano_starsmap.jpg", "pano_starsmap.jpg");
+    tex!("paper.jpg", "paper.jpg");
+    tex!("prayerwheel.jpg", "prayerwheel.jpg");
+    tex!("ruin.jpg", "ruin.jpg");
+    tex!("seaweed.jpg", "seaweed.jpg");
+    tex!("seaweed_ORIGINAL.jpg", "seaweed_ORIGINAL.jpg");
+    tex!("sin_lookup.jpg", "sin_lookup.jpg");
+    tex!("sinl.jpg", "sinl.jpg");
+    tex!("sky.jpg", "sky.jpg");
+    tex!("smalltiled_colors3.jpg", "smalltiled_colors3.jpg");
+    tex!("smalltiled_electric_nebula.jpg", "smalltiled_electric_nebula.jpg");
+    tex!("smalltiled_ensign_meat.jpg", "smalltiled_ensign_meat.jpg");
+    tex!("smalltiled_lizard_scales.jpg", "smalltiled_lizard_scales.jpg");
+    tex!("sunrise.jpg", "sunrise.jpg");
+    tex!("videoalpha.jpg", "videoalpha.jpg");
+    tex!("wrenches.jpg", "wrenches.jpg");
+    m
+});
+
+/// Registry of built-in MilkDrop textures loaded as GPU textures.
+pub struct TextureRegistry {
+    textures: HashMap<String, (wgpu::Texture, wgpu::TextureView)>,
+}
+
+impl TextureRegistry {
+    pub fn new() -> Self {
+        Self {
+            textures: HashMap::new(),
+        }
+    }
+
+    /// Ensure a texture is loaded. Returns the view if available.
+    pub fn ensure_loaded(
+        &mut self,
+        name: &str,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<wgpu::TextureView> {
+        let lower = name.to_lowercase();
+
+        if self.textures.contains_key(&lower) {
+            return Some(self.textures[&lower].1.clone());
+        }
+
+        let data = TEXTURE_DATA.get(&lower)?;
+
+        let img = image::load_from_memory(data).ok()?;
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(name),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba.as_raw(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * w),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let result = view.clone();
+        self.textures.insert(lower, (texture, view));
+        Some(result)
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        TEXTURE_DATA.contains_key(&name.to_lowercase())
+    }
+
+    pub fn list_names() -> Vec<&'static str> {
+        TEXTURE_DATA.keys().map(|s| s.as_str()).collect()
+    }
+}

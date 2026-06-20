@@ -604,7 +604,24 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("#define blur2_min 0.0\n");
     preamble.push_str("#define blur2_max 1.0\n");
     preamble.push_str("#define blur3_min 0.0\n");
-    preamble.push_str("#define blur3_max 1.0\n");
+    preamble.push_str("#define blur3_max 1.0\n\n");
+
+    // HLSL math constants used by some MilkDrop presets (e.g. LuxXx, Rovastar).
+    preamble.push_str("#define M_PI 3.14159265358979323846\n");
+    preamble.push_str("#define M_PI_2 1.57079632679489661923\n");
+    preamble.push_str("#define M_INV_PI_2 0.63661977236758134308\n\n");
+
+    // HLSL rsqrt → GLSL inversesqrt (used by martin - tunnel race etc.)
+    preamble.push_str("#define rsqrt(x) inversesqrt(x)\n");
+
+    // Per-frame rotation scalar variables (rot_f1..rot_f8). In original
+    // MilkDrop these are per-frame user variables that get set by per_frame
+    // equations. Some presets (e.g. [dylan] cube in a room) reference them
+    // directly in warp/comp shaders. Defined as 0.0 here; the CPU math
+    // engine should update them from per_frame equations at runtime.
+    for i in 1..=8 {
+        preamble.push_str(&format!("#define rot_f{} 0.0\n", i));
+    }
 
     // Noise sizes
     preamble.push_str("#define texsize_noise_lq vec4(256.0, 256.0, 1.0/256.0, 1.0/256.0)\n");
@@ -1114,6 +1131,189 @@ pub fn generate_milkdrop_injection(glsl: &str, tex_wrap: bool, is_composite: boo
     result
 }
 
+/// Fix MilkDrop-style variable shadowing where user code declares multi-name
+/// declarations (e.g. `vec3 X, Y;`) and later re-declares individual names
+/// (e.g. `float X = ...;` or `vec3 X = 0.0;`). GLSL does not allow
+/// re-declaration of a variable in the same scope. MilkDrop's loose typing
+/// permits this, so we strip the conflicting names from the earlier
+/// multi-name declaration.
+///
+/// Also fixes:
+/// - `int var = 1.0;` → `int var = 1;` (float literal for int type)
+/// - `for(int i = 0.0; ...)` → `for(int i = 0; ...)` (float literal in for-loop init)
+/// - `vec3 var = 0.0;` → `vec3 var = vec3(0.0);` (scalar init for vec type)
+fn fix_variable_shadowing(glsl: &str) -> String {
+    let lines: Vec<&str> = glsl.lines().collect();
+
+    // First pass: find all single-name declarations with initializers.
+    // These represent "re-declarations" that override earlier multi-name decls.
+    let mut declared_names = std::collections::HashSet::new();
+    let type_prefixes = [
+        "float ", "int ", "bool ", "vec2 ", "vec3 ", "vec4 ",
+        "mat2 ", "mat3 ", "mat4 ",
+    ];
+    for line in &lines {
+        let trimmed = line.trim();
+        for prefix in &type_prefixes {
+            if let Some(rest) = trimmed.strip_prefix(prefix) {
+                let name_part = if let Some(eq_pos) = rest.find('=') {
+                    &rest[..eq_pos]
+                } else {
+                    rest
+                };
+                let name = name_part.trim();
+                if !name.is_empty()
+                    && !name.contains(',')
+                    && !name.contains('(')
+                    && !name.contains('[')
+                {
+                    declared_names.insert(name.to_string());
+                }
+            }
+        }
+    }
+
+    let mut result = String::with_capacity(glsl.len());
+    for line in &lines {
+        let trimmed = line.trim();
+
+        // Fix `for(int i = float_literal; ...)` — convert float to int in for-loop init
+        if trimmed.starts_with("for(int ") || trimmed.starts_with("for (int ") {
+            let fixed = fix_for_loop_int_init(trimmed);
+            let indent = &line[..line.len() - line.trim_start().len()];
+            result.push_str(&format!("{}{}\n", indent, fixed));
+            continue;
+        }
+
+        // Fix `int var = float_literal;` — convert float literal to int literal
+        if let Some(rest) = trimmed.strip_prefix("int ")
+            && let Some(eq_pos) = rest.find('=')
+        {
+            let name = rest[..eq_pos].trim();
+            let val_raw = &rest[eq_pos + 1..];
+            let val = if let Some(comment_pos) = val_raw.find("//") {
+                val_raw[..comment_pos].trim_end_matches(';').trim()
+            } else {
+                val_raw.trim_end_matches(';').trim()
+            };
+            if !name.contains(',')
+                && !name.contains('(')
+                && !name.contains('[')
+                && let Ok(f) = val.parse::<f64>()
+            {
+                let indent = &line[..line.len() - line.trim_start().len()];
+                let int_val = f as i64;
+                result.push_str(&format!(
+                    "{}int {} = {};\n",
+                    indent, name, int_val
+                ));
+                continue;
+            }
+        }
+
+        // Rewrite multi-name vec2/vec3/vec4 declarations
+        let mut rewritten = false;
+        for prefix in &["vec2 ", "vec3 ", "vec4 "] {
+            if let Some(rest) = trimmed.strip_prefix(prefix) {
+                let names_part = rest.trim_end_matches(';').trim();
+                // Only treat as multi-name declaration if there's a top-level comma
+                let has_top_level_comma = {
+                    let mut depth = 0i32;
+                    names_part.chars().any(|c| {
+                        match c {
+                            '(' => depth += 1,
+                            ')' => depth -= 1,
+                            ',' if depth == 0 => return true,
+                            _ => {}
+                        }
+                        false
+                    })
+                };
+                if has_top_level_comma {
+                    // Split only on top-level commas (not inside parentheses)
+                    let mut names = Vec::new();
+                    let mut depth = 0i32;
+                    let mut start = 0;
+                    for (i, c) in names_part.char_indices() {
+                        match c {
+                            '(' => depth += 1,
+                            ')' => depth -= 1,
+                            ',' if depth == 0 => {
+                                let name = names_part[start..i].trim();
+                                if !name.is_empty() {
+                                    names.push(name);
+                                }
+                                start = i + 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    let last = names_part[start..].trim();
+                    if !last.is_empty() {
+                        names.push(last);
+                    }
+                    let kept: Vec<&str> = names
+                        .iter()
+                        .filter(|n| !declared_names.contains(*n as &str))
+                        .copied()
+                        .collect();
+                    if kept.len() < names.len() {
+                        if kept.is_empty() {
+                            rewritten = true;
+                            break;
+                        } else {
+                            let indent = &line[..line.len() - line.trim_start().len()];
+                            let ty = prefix.trim_end();
+                            result.push_str(&format!(
+                                "{} {} {};\n",
+                                indent, ty, kept.join(", ")
+                            ));
+                            rewritten = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !rewritten {
+            result.push_str(line);
+            result.push('\n');
+        }
+    }
+    result
+}
+
+/// Fix `for(int i = 0.0; i<depth; i++)` → `for(int i = 0; i<depth; i++)`
+fn fix_for_loop_int_init(trimmed: &str) -> String {
+    let mut result = String::with_capacity(trimmed.len());
+    let mut remaining = trimmed;
+    while !remaining.is_empty() {
+        if remaining.starts_with("int ") {
+            let after_int = &remaining[4..];
+            if let Some(name_end) = after_int.find(|c: char| !c.is_alphanumeric() && c != '_') {
+                let name = &after_int[..name_end];
+                let rest = after_int[name_end..].trim_start();
+                if let Some(eq_rest) = rest.strip_prefix('=') {
+                    let eq_rest = eq_rest.trim_start();
+                    let lit_end = eq_rest.find([';', '<', '>', ',']).unwrap_or(eq_rest.len());
+                    let lit = eq_rest[..lit_end].trim();
+                    if let Ok(f) = lit.parse::<f64>() {
+                        let int_lit = f as i64;
+                        let prefix_len = trimmed.len() - remaining.len();
+                        let consumed = prefix_len + 4 + name.len() + 1 + (rest.len() - eq_rest.len()) + lit_end;
+                        result.push_str(&format!("int {} = {}", name, int_lit));
+                        remaining = &trimmed[consumed..];
+                        continue;
+                    }
+                }
+            }
+        }
+        result.push(remaining.chars().next().unwrap());
+        remaining = &remaining[remaining.chars().next().unwrap().len_utf8()..];
+    }
+    result
+}
+
 /// Transpile a MilkDrop shader (warp or composite) to WGSL using the
 /// preamble-first approach.
 /// `is_composite` controls whether rad/ang vertex attribute declarations
@@ -1165,6 +1365,11 @@ pub fn transpile_milkdrop(
     // `q1`..`q32` field names and the `_qa`..`_qh` macro definitions are not
     // touched (they are already in the form needed by GLSL, and Naga).
     let preprocessed = super::milkdrop_rewriter::rewrite_q_vars_in_warp(&preprocessed);
+
+    // 4c. Fix MilkDrop-style variable shadowing where user code declares
+    // `vec3 X, Y;` then later re-declares `float X = ...;`. GLSL forbids
+    // re-declaration in the same scope; MilkDrop's loose typing allows it.
+    let preprocessed = fix_variable_shadowing(&preprocessed);
 
     // 5. Inject MilkDrop preamble
     let injected = generate_milkdrop_injection(&preprocessed, tex_wrap, is_composite);

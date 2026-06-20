@@ -494,16 +494,18 @@ the wiring was implemented in this branch (see commit `9354cfa`).
 **Remaining texture-related work (deferred):**
 
 The 26 remaining failures in `test_milk_texture_loading_compilation`
-break down as follows (re-categorised after Phase 5):
+break down as follows (re-categorised after Phase 5 and the post-Phase-5
+hlsl_lerp fix):
 
 | Category | Count | Texture-related? |
 |---|---|---|
-| `hlsl_lerp` not defined in GLSL preamble | 4 | No — preamble gap |
+| `hlsl_lerp` not defined in GLSL preamble | **0** | **Fixed post-Phase-5** |
 | `VariableAlreadyDeclared` (e.g. `dx`, `dy`, `noise`, `ret1`) | 4 | No — auto-decl collision |
 | `Can't lookup field on this type` / `InvalidAccess` (e.g. `.xxx`, `.y`) | 6 | No — struct/array access |
-| `InvalidBinaryOperandTypes` / `InvalidStoreTypes` | 8 | No — type-mismatch |
+| `InvalidBinaryOperandTypes` / `InvalidStoreTypes` | 12 | No — type-mismatch |
 | `UnknownVariable` (e.g. `M_INV_PI_2`, `rot_f1`) | 3 | No — constant/typo |
-| `Unknown function 'tex2d'` (lowercase) | **0** | **Fixed in Phase 5** |
+| `Unknown function 'tex2d'` (lowercase) | 0 | Fixed in Phase 5 |
+| `Unknown function 'rsqrt'` | 1 | No — preamble gap |
 | **Total** | **26** | **0 texture-related** |
 
 **Net texture-related failures: 0 of 26.** All 26 remaining failures are
@@ -528,19 +530,30 @@ These items remain on the texture-pack backlog after Phase 5:
    test (see table above) — same root causes as the original Phase 1
    failures but affecting different presets. Track as separate backlog
    items by category:
-   - **hlsl_lerp preamble gap**: 4 presets need `hlsl_lerp` added to the
-     GLSL preamble (or the presets need their `lerp()` calls rewritten).
+   - **hlsl_lerp preamble gap** *(COMPLETED)*: 4 presets needed
+     `hlsl_lerp` added to the GLSL preamble. The actual root cause was
+     twofold — missing `(float, vec3, vec3)` overload (for shifter -
+     liquid circuitry), and `rand_preset` being defined as `vec4` but
+     used in vec3 arithmetic contexts (for the forum presets and
+     hexcollie collab). Fix: change `#define rand_preset vec4(0.0)` to
+     `vec3(0.0)` in the preamble, and add the `(float, vec3, vec3)`
+     overload. All 4 presets now pass the hlsl_lerp step (they fail
+     later on different general shader issues, but those aren't
+     texture-related).
    - **Auto-decl collision**: 4 presets shadow built-in variables
      (`dx`, `dy`, `noise`, `ret1`); the auto-local-declaration logic at
      `milkdrop.rs:1170-1240` needs to be made aware of these names.
    - **Field lookup errors**: 6 presets access fields on primitive
      types (e.g. `.xxx` on a float); usually indicates an upstream
      transpilation issue.
-   - **Type-mismatch errors**: 8 presets have Naga validation errors
+   - **Type-mismatch errors**: 12 presets have Naga validation errors
      around `vec3 vs float` comparisons or invalid store types. Same
      root cause as Phase 1's `GreaterEqual` issues.
    - **UnknownVariable**: 3 presets reference `M_INV_PI_2` or have
      typos like `rot_f1` instead of `rot_f0`.
+   - **rsqrt preamble gap**: 1 preset uses `rsqrt()` which isn't in the
+     GLSL preamble; should be aliased like the other HLSL helpers
+     (`#define rsqrt(x) inversesqrt(x)`).
 3. **Texture pack atlas** — original MilkDrop uses a single texture
    atlas (typically ~1024×1024) with all 66 textures packed into it.
    Our `TextureRegistry` keeps each texture in its own GPU resource.

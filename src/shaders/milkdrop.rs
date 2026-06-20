@@ -589,7 +589,16 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("#define slow_roam_sin (sin(time*0.005))\n");
     preamble.push_str("#define roam_cos (cos(time*0.3))\n");
     preamble.push_str("#define roam_sin (sin(time*0.3))\n");
-    preamble.push_str("#define rand_preset vec4(0.0)\n");
+    // Phase 5 backlog: Originally defined as `vec4(0.0)` to match original
+    // projectM's MilkDropUniforms layout (rand_preset was historically a vec4
+    // describing random preset state). However, several presets in the
+    // texture-loading test corpus use `rand_preset` in vec3 contexts (e.g.
+    // `(0.5*rand_preset + 0.5*_qa.xyz)` where `_qa.xyz` is vec3), which
+    // Naga 29 rejects with `vec4 + vec3` arithmetic errors. Changing to
+    // `vec3(0.0)` lets Naga broadcast these expressions cleanly. The
+    // Rovastar preset uses `rand_preset.x` / `.z` which still work as `vec3.x`
+    // / `.z`. No regression in the main 471-preset suite.
+    preamble.push_str("#define rand_preset vec3(0.0)\n");
     preamble.push_str("#define blur1_min 0.0\n");
     preamble.push_str("#define blur1_max 1.0\n");
     preamble.push_str("#define blur2_min 0.0\n");
@@ -826,7 +835,13 @@ pub fn generate_milkdrop_functions(tex_wrap: bool) -> String {
     funcs
         .push_str("vec4 hlsl_lerp(int x, vec4 y, float a) { return mix(vec4(float(x)), y, a); }\n");
     funcs.push_str(
-        "vec2 hlsl_lerp(int x, vec2 y, float a) { return mix(vec2(float(x)), y, a); }\n\n",
+        "vec2 hlsl_lerp(int x, vec2 y, float a) { return mix(vec2(float(x)), y, a); }\n",
+    );
+    // Backlog item: shifter - liquid circuitry uses `lerp(GetBlur1(uv3).z +
+    // GetBlur3(uv3).z, ret, ret)` which is `lerp(float, vec3, vec3)`. Naga
+    // can't auto-promote the first arg, so we need this overload.
+    funcs.push_str(
+        "vec3 hlsl_lerp(float x, vec3 y, vec3 a) { return mix(vec3(x), y, a); }\n\n",
     );
 
     // Pow overloads
@@ -1699,6 +1714,40 @@ mod tests {
 
         let clamped_funcs = generate_milkdrop_functions(false);
         assert!(clamped_funcs.contains("texture(sampler_main, clamp(uv, 0.0, 1.0))"));
+    }
+
+    #[test]
+    fn test_rand_preset_is_vec3() {
+        // Phase 5 backlog item: hlsl_lerp preamble gap. Originally defined
+        // `rand_preset vec4(0.0)` but several presets in
+        // `presets/debugging/milkdrop-texture-loading/` (Forum collaboration
+        // #6 / #6c1.5, hexcollie collab 8) use `rand_preset` in a vec3
+        // arithmetic context (`(0.5*rand_preset + 0.5*_qa.xyz)`), which
+        // Naga 29 rejects with a `vec4 + vec3` arithmetic error. Changing
+        // to `vec3(0.0)` lets Naga broadcast these expressions cleanly.
+        let preamble = generate_milkdrop_preamble();
+        assert!(
+            preamble.contains("#define rand_preset vec3(0.0)\n"),
+            "rand_preset should be defined as vec3 to enable broadcasting in \
+             vec3 arithmetic contexts (see Phase 5 hlsl_lerp backlog item)"
+        );
+        // Rovastar - Ritual Halostar uses `rand_preset.x` and `.z`, which
+        // still work as `vec3.x` and `vec3.z`.
+        assert!(preamble.contains("rand_preset"));
+    }
+
+    #[test]
+    fn test_hlsl_lerp_float_vec3_vec3_overload() {
+        // Phase 5 backlog item: shifter - liquid circuitry uses
+        // `lerp(GetBlur1(uv3).z + GetBlur3(uv3).z, ret, ret)` which is
+        // `lerp(float, vec3, vec3)`. Naga 29 doesn't auto-promote the
+        // first arg from float to vec3, so we need an explicit overload.
+        let functions = generate_milkdrop_functions(true);
+        assert!(
+            functions.contains("vec3 hlsl_lerp(float x, vec3 y, vec3 a)"),
+            "hlsl_lerp(float, vec3, vec3) overload required for shifter - \
+             liquid circuitry (Phase 5 hlsl_lerp backlog item)"
+        );
     }
 
     #[test]

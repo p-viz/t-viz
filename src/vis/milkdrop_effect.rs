@@ -58,6 +58,19 @@ pub struct MilkDropEffect {
     has_custom_warp: bool,
     render_graph: RenderGraph,
     bind_groups_dirty: bool,
+    /// Name of the texture-pack texture this preset references (e.g. "lichen",
+    /// "cells"). Detected from the preset's warp/comp source at init time.
+    /// `None` means the preset doesn't reference any texpack texture.
+    texpack_texture_name: Option<String>,
+    /// GPU texture view for the texpack texture, loaded lazily from
+    /// `TextureRegistry::ensure_loaded` on the first `update()` call. Bound at
+    /// `BINDING_TEXPACK_TEXTURE` in every milkdrop bind group so the layout
+    /// validates for presets that don't reference any texpack texture (the
+    /// dummy view is bound in that case).
+    texpack_texture_view: Option<wgpu::TextureView>,
+    /// Shared texture registry — caches loaded texpack textures across presets
+    /// so we don't re-decode/re-upload the same JPG when cycling.
+    texture_registry: crate::vis::texture_registry::TextureRegistry,
 }
 
 impl MilkDropEffect {
@@ -111,6 +124,9 @@ impl MilkDropEffect {
             has_custom_warp,
             render_graph: RenderGraph::new(),
             bind_groups_dirty: true,
+            texpack_texture_name: None,
+            texpack_texture_view: None,
+            texture_registry: crate::vis::texture_registry::TextureRegistry::new(),
         }
     }
 
@@ -152,6 +168,19 @@ impl MilkDropEffect {
 
     pub fn noise_textures(&self) -> &Option<NoiseTextures> {
         &self.noise_textures
+    }
+
+    /// Name of the texture-pack texture this preset references, if any.
+    /// Detected at init time from the warp/comp source strings.
+    pub fn texpack_texture_name(&self) -> Option<&str> {
+        self.texpack_texture_name.as_deref()
+    }
+
+    /// GPU texture view for the texture-pack texture loaded for this preset.
+    /// `None` if the preset doesn't reference any texpack texture or if the
+    /// texture name wasn't found in the registry.
+    pub fn texpack_texture_view(&self) -> Option<&wgpu::TextureView> {
+        self.texpack_texture_view.as_ref()
     }
 
     pub fn render_graph(&self) -> &RenderGraph {
@@ -663,6 +692,44 @@ impl VisualEffect for MilkDropEffect {
         let sampler = pipeline::create_linear_sampler(device);
         self.sampler = Some(sampler);
 
+        // Phase 5: detect which texture-pack texture (if any) this preset
+        // references from its warp/comp source. We allocate the GPU texture
+        // in init() (queue is not available here), then upload the JPEG data
+        // lazily on the first `update()` call which does have a queue. The
+        // bind group rebinds on every bind_textures() call so the real pixels
+        // land in the texture before the first frame renders. Until the
+        // upload happens, the texture view is still bound — it just renders
+        // zeroed RGBA. That's acceptable for the brief init→update window.
+        let texpack_sources = [
+            self.warp_wgsl_source.as_deref(),
+            self.composite_wgsl_source.as_deref(),
+        ];
+        let texpack_sources_ref: Vec<&str> =
+            texpack_sources.iter().filter_map(|s| *s).collect();
+        let detected_name =
+            crate::shaders::milkdrop::detect_texpack_texture_in_sources(&texpack_sources_ref);
+        if let Some(ref name) = detected_name.clone() {
+            if self.texture_registry.contains(name) {
+                if let Some(view) = self.texture_registry.ensure_loaded_view_only(name) {
+                    self.texpack_texture_view = Some(view);
+                }
+            } else {
+                // Allocate the GPU texture but defer the upload to update().
+                if let Some(view) = self.texture_registry.create_empty_texpack_texture(
+                    name,
+                    device,
+                ) {
+                    self.texpack_texture_view = Some(view);
+                }
+            }
+            tracing::debug!(
+                "Detected texpack texture '{}' for preset '{}' (upload deferred to first update)",
+                name,
+                self.name
+            );
+        }
+        self.texpack_texture_name = detected_name;
+
         self.hue_buffer = Some(
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} Composite Hue Uniform", self.name)),
@@ -693,6 +760,7 @@ impl VisualEffect for MilkDropEffect {
             &dummy_view,
             &dummy_view,
             &dummy_view,
+            self.texpack_texture_view.as_ref(),
             &self.name,
         );
         self.warp_bind_group = Some(warp_bg);
@@ -869,6 +937,17 @@ impl VisualEffect for MilkDropEffect {
     ) {
         for swapped in self.render_graph.feedback_swapped.borrow_mut().values_mut() {
             *swapped = !*swapped;
+        }
+
+        // Phase 5: lazy upload of the texpack texture data (allocated in
+        // init() without a queue). The view is already bound at BINDING_TEXPACK_TEXTURE
+        // since init() — this just fills in the actual pixels. After upload,
+        // the bind group will pick up the now-populated texture on the next
+        // recreate_milkdrop_bind_groups() call (triggered by bind_textures()).
+        if let Some(ref name) = self.texpack_texture_name
+            && self.texpack_texture_view.is_some()
+        {
+            self.texture_registry.upload_pending_texpack_texture(name, queue);
         }
 
         if !self.noise_initialized {

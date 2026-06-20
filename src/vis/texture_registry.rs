@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use image::GenericImageView;
+use wgpu::util::DeviceExt;
 
 static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(|| {
     let mut m = HashMap::new();
@@ -105,6 +107,9 @@ impl TextureRegistry {
     }
 
     /// Ensure a texture is loaded. Returns the view if available.
+    ///
+    /// Requires a `&wgpu::Queue` because wgpu 29's `create_texture_with_data`
+    /// uses `queue.write_texture` internally.
     pub fn ensure_loaded(
         &mut self,
         name: &str,
@@ -123,6 +128,66 @@ impl TextureRegistry {
         let rgba = img.to_rgba8();
         let (w, h) = rgba.dimensions();
 
+        let texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some(name),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::default(),
+            rgba.as_raw(),
+        );
+
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let result = view.clone();
+        self.textures.insert(lower, (texture, view));
+        Some(result)
+    }
+
+    /// Returns the view of an already-loaded texture, if it exists.
+    /// Use this from contexts (like `init()`) that have a `device` but no
+    /// `queue`, when the texture is already cached from a previous load.
+    pub fn ensure_loaded_view_only(&self, name: &str) -> Option<wgpu::TextureView> {
+        let lower = name.to_lowercase();
+        self.textures.get(&lower).map(|(_, v)| v.clone())
+    }
+
+    /// Phase 5: Allocate a GPU texture for the given texpack name without
+    /// uploading the data. The texture is created with the correct dimensions
+    /// (decoded from the embedded JPEG header) and stored in the registry.
+    /// The caller must call [`Self::upload_pending_texpack_texture`] with a
+    /// `queue` later to fill in the actual pixels.
+    ///
+    /// Returns the view immediately so the bind group can reference the
+    /// texture at binding 22-23 even before the data is uploaded.
+    pub fn create_empty_texpack_texture(
+        &mut self,
+        name: &str,
+        device: &wgpu::Device,
+    ) -> Option<wgpu::TextureView> {
+        let lower = name.to_lowercase();
+
+        if self.textures.contains_key(&lower) {
+            return Some(self.textures[&lower].1.clone());
+        }
+
+        let data = TEXTURE_DATA.get(&lower)?;
+
+        // Decode just the header to get dimensions; we don't keep the
+        // pixels (the upload will re-decode).
+        let img = image::load_from_memory(data).ok()?;
+        let (w, h) = img.dimensions();
+
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(name),
             size: wgpu::Extent3d {
@@ -138,9 +203,40 @@ impl TextureRegistry {
             view_formats: &[],
         });
 
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let result = view.clone();
+        self.textures.insert(lower, (texture, view));
+        Some(result)
+    }
+
+    /// Phase 5: Upload the JPEG data into a previously-created empty texpack
+    /// texture. Call this from a context that has a `queue` (typically the
+    /// first `update()` call) after `create_empty_texpack_texture()`.
+    pub fn upload_pending_texpack_texture(
+        &self,
+        name: &str,
+        queue: &wgpu::Queue,
+    ) -> bool {
+        let lower = name.to_lowercase();
+        let data = match TEXTURE_DATA.get(&lower) {
+            Some(d) => d,
+            None => return false,
+        };
+        let texture = match self.textures.get(&lower) {
+            Some((t, _)) => t,
+            None => return false,
+        };
+
+        let img = match image::load_from_memory(data) {
+            Ok(i) => i,
+            Err(_) => return false,
+        };
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &texture,
+                texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
@@ -157,11 +253,7 @@ impl TextureRegistry {
                 depth_or_array_layers: 1,
             },
         );
-
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let result = view.clone();
-        self.textures.insert(lower, (texture, view));
-        Some(result)
+        true
     }
 
     pub fn contains(&self, name: &str) -> bool {

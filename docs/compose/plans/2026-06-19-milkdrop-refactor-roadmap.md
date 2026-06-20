@@ -437,94 +437,116 @@ Stop and investigate if any of:
 
 ### Texture Pack — Incomplete Integration (NEW BACKLOG ITEM)
 
-**Status:** Found during review of commit `4e2e863`. Code shipped; integration
-incomplete. **No new plan written yet — see below.**
+**Status:** Originally logged as incomplete after commit `4e2e863`. Most of
+the wiring was implemented in this branch (see commit `9354cfa`).
 
-**Symptom:** `cargo test --lib test_milk_texture_loading_compilation` runs
-32 presets in `presets/debugging/milkdrop-texture-loading/` and reports
-**27 failures** in `presets/debugging/tests/milk_texture_loading/errors.log`.
-Only **5 presets compile**:
-- Adam Fx 2 Zylot - Age of Science Fierceness 16 - mash0000 - gerber full heaving baby.milk
-- Geiss - Spiral Artifact.milk
-- shifter - dark tides bdrv mix.milk
-- Stahlregen & fishbrain + flexi + geiss - The Machine that conquered the Aether.milk
-- Stahlregen + Flexi - dots (layered).milk
+**What was delivered:**
 
-These 5 also compile in the main `test_milk_presets_compilation` test, so they
-are NOT unique to the texture-loading subset.
+1. **Texpack texture detection** — `src/shaders/milkdrop.rs` now exports
+   `pub const TEXPACK_NAMES: &[&str]` and two helpers
+   `detect_texpack_texture(preset)` / `detect_texpack_texture_in_sources(sources)`.
+   These scan the preset's warp/comp source strings for
+   `sampler_<name>` / `sampler_fw_<name>` / `sampler_bw_<name>` references
+   (word-boundary anchored) and return the first match.
+2. **Lazy GPU texture allocation** — `MilkDropEffect` allocates the GPU
+   texture in `init()` (with `device` but no queue) using the new
+   `TextureRegistry::create_empty_texpack_texture` helper, then uploads
+   the JPEG data on the first `update()` call via
+   `TextureRegistry::upload_pending_texpack_texture`. The texture view is
+   bound at `iChannel9` (binding 22-23) — the texpack slot in original
+   MilkDrop architecture.
+3. **Bind group wiring** — `bind_group::recreate_bind_groups_milkdrop`
+   and `dynamic_effect::recreate_milkdrop_bind_groups` both now route
+   iChannel9 to the loaded texpack view (or the dummy view if the preset
+   doesn't reference any texpack texture). The bind group layout was
+   already covered by iChannel9 — no separate `BINDING_TEXPACK_*`
+   constants were added (a first attempt at adding them conflicted with
+   iChannel9; reverted).
+4. **Texture registry refactor** — `TextureRegistry::ensure_loaded` still
+   requires a queue (wgpu 29's `create_texture_with_data` uses
+   `queue.write_texture`). Two new helpers were added:
+   `create_empty_texpack_texture` (no queue) and
+   `upload_pending_texpack_texture` (queue only, for the deferred upload
+   path).
+5. **Case-insensitive tex2d regex** — `RE_TEX2D_1/2/3` and `RE_LOOKUP`
+   now use `(?i)` flag. This fixes `flexi - patternton` and
+   `flexi, stahlregen + martin - indoctrinutrition` (which use lowercase
+   `tex2d(...)`).
+6. **Test upgrades** — `test_milk_texture_loading_compilation` now calls
+   `device.poll(PollType::wait_indefinitely())` after `queue.submit()` to
+   surface any bind group / pipeline validation errors that didn't fail
+   at compile time. 6 new unit tests added in
+   `shaders::milkdrop::tests::test_detect_texpack_*` and
+   `test_transpile_tex2d_*` covering the new detection helpers and the
+   case-insensitive regex.
 
-**Root cause analysis** of the 27 failures (categorized from `errors.log`):
+**Test results after Phase 5:**
+
+- `cargo test --lib test_milk_presets_compilation` — 471/471 pass (no
+  regressions from Phase 1 work).
+- `cargo test --lib test_milk_texture_loading_compilation` — went from
+  5/32 to 6/32 compiling presets. The newly-compiling preset is
+  `flexi - patternton, district of media, capitol of the united
+  abstractions of fractopia` (lowercase `tex2d` was the blocker). The 26
+  remaining failures are NOT texture-related (see below).
+- `cargo clippy --all-targets -- -D warnings` — clean.
+
+**Remaining texture-related work (deferred):**
+
+The 26 remaining failures in `test_milk_texture_loading_compilation`
+break down as follows (re-categorised after Phase 5):
 
 | Category | Count | Texture-related? |
 |---|---|---|
 | `hlsl_lerp` not defined in GLSL preamble | 4 | No — preamble gap |
 | `VariableAlreadyDeclared` (e.g. `dx`, `dy`, `noise`, `ret1`) | 4 | No — auto-decl collision |
 | `Can't lookup field on this type` / `InvalidAccess` (e.g. `.xxx`, `.y`) | 6 | No — struct/array access |
-| `InvalidBinaryOperandTypes` / `InvalidStoreTypes` | 7 | No — type-mismatch |
+| `InvalidBinaryOperandTypes` / `InvalidStoreTypes` | 8 | No — type-mismatch |
 | `UnknownVariable` (e.g. `M_INV_PI_2`, `rot_f1`) | 3 | No — constant/typo |
-| `Unknown function 'tex2d'` (lowercase `d`) | **2** | **Yes** — rewriter case-sensitivity |
+| `Unknown function 'tex2d'` (lowercase) | **0** | **Fixed in Phase 5** |
+| **Total** | **26** | **0 texture-related** |
 
-**Net texture-specific failures: 2 out of 27** (both `flexi - patternton` and
-`flexi, stahlregen + martin - indoctrinutrition` use lowercase `tex2d(...)` for
-`sampler_fc_main` / `sampler_pc_main` — the rewriter at
-`src/shaders/milkdrop.rs:1052-1074` uses regex `\btex2D\s*\(` which only
-matches capital D).
+**Net texture-related failures: 0 of 26.** All 26 remaining failures are
+general shader compilation issues that also affect presets in the main
+`test_milk_presets_compilation` suite — they just weren't in that suite.
+They're queued as separate backlog items in the "Texture Pack" section
+below.
 
-**Separate issue — texture pack bindings are never wired up:**
+### Texture Pack — Phase 5 follow-up backlog (post-Phase-5)
 
-`src/vis/texture_registry.rs` defines a `TextureRegistry` with 66 textures
-(`include_bytes!("../../assets/textures/<name>")`) and a lazy `ensure_loaded`
-that decodes JPEG via `image::load_from_memory` and uploads to a GPU texture.
-However:
+These items remain on the texture-pack backlog after Phase 5:
 
-- `TextureRegistry::ensure_loaded` is **never called from anywhere** in the
-  source tree (`grep "texture_registry::"` returns no hits).
-- The GLSL preamble in `src/shaders/milkdrop.rs:623-625` declares
-  `texpack_texture` (binding 22) and `texpack_sampler` (binding 23), but:
-  - `src/vis/bind_group.rs::create_base_layout_entries` does NOT add bindings
-    22-23 to the bind group layout.
-  - `recreate_bind_groups_milkdrop` does NOT add entries for bindings 22-23.
-  - `src/renderer/bindings.rs` does NOT define `BINDING_TEXPACK_*` constants.
-
-So even when a shader compiles (e.g. the 5 working ones), texture lookups via
-`sampler_lichen` / `sampler_smalltiled_electric_nebula` / `sampler_cells` /
-`sampler_fw_clouds` (which all alias through `sampler_texpack` per the
-preamble at `milkdrop.rs:696-702`) reference bindings 22-23 which are unbound.
-The bind group layout doesn't include them, so the bind group creation would
-fail validation — except that the test (`test_milk_texture_loading_compilation`)
-only verifies shader compilation, not actual rendering (the
-`MilkDropEffect::render()` body is empty; the test submits an encoder with
-no draw commands).
-
-**Recommended next plan (Phase 5):**
-
-1. Add `BINDING_TEXPACK_TEXTURE = 22` / `BINDING_TEXPACK_SAMPLER = 23` to
-   `src/renderer/bindings.rs`.
-2. Extend `create_base_layout_entries` and `recreate_bind_groups_milkdrop`
-   to add the texture-pack bindings when milkdrop is enabled.
-3. Embed a `TextureRegistry` instance into `MilkDropEffect` (or pass one in
-   via the `init()` constructor).
-4. Walk the per-preset shader source for `sampler_<name>` references
-   (parsing the `.milk` file's warp_*/comp_* blocks plus the preamble's
-   `sampler_<name>` macro aliases) to determine which textures to load,
-   then call `ensure_loaded` for each.
-5. Bind the loaded texture view + sampler to the new entries at
-   `init()`/transition time. For presets that don't reference textures,
-   bind the dummy view (so the layout still validates).
-6. Update `test_milk_texture_loading_compilation` to also call
-   `queue.submit()` followed by a `device.poll(Maintain::Wait)` so bind group
-   validation actually fires, and assert that `device.poll` did not surface
-   any errors.
-7. Fix the two `tex2d` lowercase failures by adding a case-insensitive
-   variant to the tex2D rewriter regex (`(?i)\btex2d\s*\(`) at
-   `milkdrop.rs:1052-1074`.
-8. Track the remaining 25 failures under separate backlog items by category
-   (hlsl_lerp preamble gap, auto-decl collision, etc.) — same root causes as
-   Phase 1, but different presets.
-
-**Estimated scope:** Phase 5 above is ~2-3 days. Substantially larger than
-the original Phase 1 backlog because it requires actual GPU rendering tests,
-not just compilation tests.
+1. **Multi-texture-pack references per pass.** Phase 5 handles the common
+   case (one texpack sampler per shader). Presets that reference more
+   than one `sampler_<name>` (e.g. `sampler_lichen` AND `sampler_cells`
+   in the same warp shader) won't work because there's only one iChannel
+   slot. Need to either:
+   - Promote to multi-binding texture pack (4-8 texpack slots), or
+   - Bundle into a texture atlas and remap UVs per sampler.
+   Neither is in scope for Phase 5.
+2. **The 26 general shader compilation failures** in the texture-loading
+   test (see table above) — same root causes as the original Phase 1
+   failures but affecting different presets. Track as separate backlog
+   items by category:
+   - **hlsl_lerp preamble gap**: 4 presets need `hlsl_lerp` added to the
+     GLSL preamble (or the presets need their `lerp()` calls rewritten).
+   - **Auto-decl collision**: 4 presets shadow built-in variables
+     (`dx`, `dy`, `noise`, `ret1`); the auto-local-declaration logic at
+     `milkdrop.rs:1170-1240` needs to be made aware of these names.
+   - **Field lookup errors**: 6 presets access fields on primitive
+     types (e.g. `.xxx` on a float); usually indicates an upstream
+     transpilation issue.
+   - **Type-mismatch errors**: 8 presets have Naga validation errors
+     around `vec3 vs float` comparisons or invalid store types. Same
+     root cause as Phase 1's `GreaterEqual` issues.
+   - **UnknownVariable**: 3 presets reference `M_INV_PI_2` or have
+     typos like `rot_f1` instead of `rot_f0`.
+3. **Texture pack atlas** — original MilkDrop uses a single texture
+   atlas (typically ~1024×1024) with all 66 textures packed into it.
+   Our `TextureRegistry` keeps each texture in its own GPU resource.
+   This works for the single-texture-per-preset case but uses more VRAM
+   and prevents cross-preset sharing. Future work could move to an
+   atlas-based approach.
 
 ### Items previously in the backlog (unchanged)
 

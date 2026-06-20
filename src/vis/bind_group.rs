@@ -106,6 +106,11 @@ pub fn recreate_bind_group(
 }
 
 /// Create warp and composite bind groups for MilkDrop multi-pass effects.
+///
+/// `texpack_view`: Phase 5 — the loaded texpack texture view (from
+/// `MilkDropEffect::texpack_texture_view`), or `None` if the preset
+/// doesn't reference any texpack texture. When `None`, the dummy view
+/// is bound at BINDING_TEXPACK_TEXTURE so the layout still validates.
 #[allow(clippy::too_many_arguments)]
 pub fn recreate_bind_groups_milkdrop(
     device: &wgpu::Device,
@@ -122,9 +127,11 @@ pub fn recreate_bind_groups_milkdrop(
     audio_view: &wgpu::TextureView,
     feedback_view: &wgpu::TextureView,
     intermediate_view: &wgpu::TextureView,
+    texpack_view: Option<&wgpu::TextureView>,
     name: &str,
 ) -> (wgpu::BindGroup, wgpu::BindGroup) {
     let dummy_view = dummy_view_helper(dummy_texture);
+    let texpack_view = texpack_view.unwrap_or(&dummy_view);
 
     // 1. Warp bind group entries (reads from feedback_view)
     let mut warp_entries = vec![
@@ -173,7 +180,14 @@ pub fn recreate_bind_groups_milkdrop(
         resource: wgpu::BindingResource::Sampler(sampler),
     });
     for n in 1..10 {
-        let tex_view = if (5..=7).contains(&n) {
+        // Phase 5: iChannel9 (bindings 22-23) is the texpack slot in
+        // original MilkDrop. The shader preamble's `sampler_<texpack_name>`
+        // macros all expand to `sampler2D(texpack_texture, texpack_sampler)`
+        // which is bound at this slot. We bind the loaded texpack view
+        // here if available; otherwise we fall back to the dummy view.
+        let tex_view = if n == 9 {
+            texpack_view
+        } else if (5..=7).contains(&n) {
             let blur_idx = (n - 5) as usize;
             if let Some((_, ref view)) = blur_textures[blur_idx] {
                 view
@@ -251,7 +265,11 @@ pub fn recreate_bind_groups_milkdrop(
         resource: wgpu::BindingResource::Sampler(sampler),
     });
     for n in 1..10 {
-        let tex_view = if (5..=7).contains(&n) {
+        // Phase 5: iChannel9 (bindings 22-23) is the texpack slot. See
+        // the warp-side comment above for details.
+        let tex_view = if n == 9 {
+            texpack_view
+        } else if (5..=7).contains(&n) {
             let blur_idx = (n - 5) as usize;
             if let Some((_, ref view)) = blur_textures[blur_idx] {
                 view

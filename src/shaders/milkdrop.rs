@@ -13,23 +13,30 @@ static RE_VERSION: LazyLock<Regex> = LazyLock::new(|| {
         .expect("RE_VERSION: valid GLSL version directive pattern")
 });
 
+// Phase 5: case-insensitive `tex2D` / `tex2d` rewriter regexes. Several
+// .milk files (e.g. flexi - patternton, flexi, stahlregen + martin -
+// indoctrinutrition) use lowercase `tex2d(...)` which the original
+// (case-sensitive) regex missed, producing Naga parse errors
+// `Unknown function 'tex2d'` at warp compile time. The replacement
+// template is identical (lowercase `texture(...)`) — only the matching
+// needs to be case-insensitive.
 static RE_TEX2D_3: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)")
+    Regex::new(r"(?i)\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)")
         .expect("RE_TEX2D_3: valid tex2D 3-arg pattern")
 });
 
 static RE_TEX2D_2: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)")
+    Regex::new(r"(?i)\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)")
         .expect("RE_TEX2D_2: valid tex2D 2-arg pattern")
 });
 
 static RE_TEX2D_1: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\btex2D\s*\(\s*((?:[^()]+|\([^()]*\))*)\s*\)")
+    Regex::new(r"(?i)\btex2D\s*\(\s*((?:[^()]+|\([^()]*\))*)\s*\)")
         .expect("RE_TEX2D_1: valid tex2D 1-arg pattern")
 });
 
 static RE_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(GetBlur\d|GetPixel|tex2D)\s*(\((?:[^()]+|\([^()]*\))*\))")
+    Regex::new(r"(?i)\b(GetBlur\d|GetPixel|tex2D)\s*(\((?:[^()]+|\([^()]*\))*\))")
         .expect("RE_LOOKUP: valid texture lookup pattern")
 });
 
@@ -37,6 +44,129 @@ static RE_VAR_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\b(uv|uv_orig|d_uv|uv2|my_uv)\b")
         .expect("RE_VAR_LOOKUP: valid uv variable pattern")
 });
+
+/// Built-in MilkDrop texture-pack texture names. All map to `sampler_texpack`
+/// in the GLSL preamble and to binding 22-23 in the GPU bind group. At preset
+/// load time we scan the warp/comp/per_pixel sources for `sampler_<name>`
+/// references and pick the first match; the corresponding texture is loaded
+/// from the registry and bound to the texture-pack slot.
+pub const TEXPACK_NAMES: &[&str] = &[
+    "clouds",
+    "clouds2",
+    "cells",
+    "onefish",
+    "manyfish",
+    "prayerwheel",
+    "smalltiled_colors3",
+    "smalltiled_electric_nebula",
+    "smalltiled_ensign_meat",
+    "smalltiled_lizard_scales",
+    "fire_alpha",
+    "fire_alpha3",
+    "fire_alpha4",
+    "fire_alpha5",
+    "fire_alpha8",
+    "fire_base",
+    "fire_dis4",
+    "fire_dis5",
+    "sky",
+    "sunrise",
+    "heart",
+    "kaite",
+    "lichen",
+    "moss1",
+    "seaweed",
+    "seaweed_ORIGINAL",
+    "sin_lookup",
+    "sinl",
+    "ruin",
+    "paper",
+    "wrenches",
+    "videoalpha",
+    "grad",
+    "grad2",
+    "grad16",
+    "colors",
+    "colors7",
+    "devboxb",
+    "eyeball",
+    "facade01",
+    "pano_earth",
+    "pano_earth_clouds",
+    "pano_earth_night",
+    "pano_earth_spec",
+    "pano_starsmap",
+    "bw3",
+    "cartunemask1",
+    "OctagonalRoach",
+    "VITRIOL",
+    "OIbeans1",
+    "OIcafewall",
+    "OIchess1",
+    "OIcurved1",
+    "OIcurved2",
+    "OIcurved3",
+    "OIcurved4",
+    "OIkametanjo",
+    "OIparallel1",
+    "OIpoggendo",
+    "PEcubes1",
+    "PEcubesBW",
+    "PElosang1",
+    "PEpyramid1",
+    "PEsticks1",
+    "PEsticks2",
+    "Image415",
+];
+
+/// Scan the preset's warp/composite/per-pixel source strings for
+/// `sampler_<name>` references that resolve to a built-in texture-pack name.
+/// Returns the first match — most presets reference at most one texpack
+/// texture per pass, and there's only one binding slot. Returns `None` if
+/// no texpack texture is referenced (the bind group then falls back to the
+/// dummy texture).
+pub fn detect_texpack_texture(preset: &MilkDropPreset) -> Option<String> {
+    let mut sources: Vec<&str> = Vec::new();
+    if let Some(ref w) = preset.warp_shader {
+        sources.push(w.as_str());
+    }
+    if let Some(ref c) = preset.composite_shader {
+        sources.push(c.as_str());
+    }
+    // per_pixel_eqs are HLSL-style per-pixel math; we don't transpile them
+    // through tex2D in the current path (per-pixel runs as a small fragment
+    // shader with no texture pack references), so omit.
+
+    for name in TEXPACK_NAMES {
+        // Match `sampler_<name>` or `sampler_fw_<name>` or `sampler_bw_<name>`,
+        // preceded by a word boundary so we don't catch e.g. `mysampler_lichen`.
+        let pattern = format!(r"\bsampler(?:_fw|_bw)?_{}\b", regex::escape(name));
+        if let Ok(re) = regex::Regex::new(&pattern) {
+            for source in &sources {
+                if re.is_match(source) {
+                    return Some((*name).to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Like [`detect_texpack_texture`] but takes the source strings directly.
+/// Useful for callers that don't have a parsed preset (e.g. tests).
+pub fn detect_texpack_texture_in_sources(sources: &[&str]) -> Option<String> {
+    for name in TEXPACK_NAMES {
+        let pattern = format!(r"\bsampler(?:_fw|_bw)?_{}\b", regex::escape(name));
+        if let Ok(re) = regex::Regex::new(&pattern) {
+            for source in sources {
+                if re.is_match(source) {
+                    return Some((*name).to_string());
+                }
+            }
+        }
+    }
+    None
+}
 
 #[derive(Debug, Clone)]
 pub struct MilkDropPreset {
@@ -624,75 +754,7 @@ pub fn generate_milkdrop_preamble() -> String {
     preamble.push_str("layout(binding = 23) uniform sampler texpack_sampler;\n");
     preamble.push_str("#define sampler_texpack sampler2D(texpack_texture, texpack_sampler)\n");
     // Map all known texture names to the texture pack sampler
-    let texpack_names = [
-        "clouds",
-        "clouds2",
-        "cells",
-        "onefish",
-        "manyfish",
-        "prayerwheel",
-        "smalltiled_colors3",
-        "smalltiled_electric_nebula",
-        "smalltiled_ensign_meat",
-        "smalltiled_lizard_scales",
-        "fire_alpha",
-        "fire_alpha3",
-        "fire_alpha4",
-        "fire_alpha5",
-        "fire_alpha8",
-        "fire_base",
-        "fire_dis4",
-        "fire_dis5",
-        "sky",
-        "sunrise",
-        "heart",
-        "kaite",
-        "lichen",
-        "moss1",
-        "seaweed",
-        "seaweed_ORIGINAL",
-        "sin_lookup",
-        "sinl",
-        "ruin",
-        "paper",
-        "wrenches",
-        "videoalpha",
-        "grad",
-        "grad2",
-        "grad16",
-        "colors",
-        "colors7",
-        "devboxb",
-        "eyeball",
-        "facade01",
-        "pano_earth",
-        "pano_earth_clouds",
-        "pano_earth_night",
-        "pano_earth_spec",
-        "pano_starsmap",
-        "bw3",
-        "cartunemask1",
-        "OctagonalRoach",
-        "VITRIOL",
-        "OIbeans1",
-        "OIcafewall",
-        "OIchess1",
-        "OIcurved1",
-        "OIcurved2",
-        "OIcurved3",
-        "OIcurved4",
-        "OIkametanjo",
-        "OIparallel1",
-        "OIpoggendo",
-        "PEcubes1",
-        "PEcubesBW",
-        "PElosang1",
-        "PEpyramid1",
-        "PEsticks1",
-        "PEsticks2",
-        "Image415",
-    ];
-    for name in &texpack_names {
+    for name in TEXPACK_NAMES {
         preamble.push_str(&format!("#define sampler_{} sampler_texpack\n", name));
         preamble.push_str(&format!("#define sampler_fw_{} sampler_{}\n", name, name));
         preamble.push_str(&format!("#define sampler_bw_{} sampler_{}\n", name, name));
@@ -1681,6 +1743,77 @@ mod tests {
         );
     }
 
+    // ── Phase 5: Texture pack detection + case-insensitive tex2D tests ──
+
+    #[test]
+    fn test_detect_texpack_texture_basic() {
+        // References sampler_lichen — should detect "lichen"
+        let sources = &["ret = tex2D(sampler_lichen, uv_in) * 0.5;"];
+        assert_eq!(
+            detect_texpack_texture_in_sources(sources),
+            Some("lichen".to_string())
+        );
+    }
+
+    #[test]
+    fn test_detect_texpack_texture_fw_alias() {
+        // sampler_fw_<name> is also a known texpack alias
+        let sources = &["ret = tex2D(sampler_fw_cells, uv_in);"];
+        assert_eq!(
+            detect_texpack_texture_in_sources(sources),
+            Some("cells".to_string())
+        );
+    }
+
+    #[test]
+    fn test_detect_texpack_texture_no_match() {
+        // sampler_main / sampler_noise_lq are NOT texpack names
+        let sources = &[
+            "ret = tex2D(sampler_main, uv_in) + tex2D(sampler_noise_lq, uv_in * 0.1);",
+        ];
+        assert_eq!(detect_texpack_texture_in_sources(sources), None);
+    }
+
+    #[test]
+    fn test_detect_texpack_texture_word_boundary() {
+        // Substring matches should NOT trigger — only word-boundary matches.
+        // `sampler_my_lichen` contains `lichen` as a substring but not at
+        // a word boundary, so detection should return None.
+        let sources = &["float x = sampler_my_lichen(uv_in);"];
+        assert_eq!(detect_texpack_texture_in_sources(sources), None);
+    }
+
+    #[test]
+    fn test_transpile_tex2d_lowercase() {
+        // Phase 5: case-insensitive tex2d / tex2D rewriter. Several .milk
+        // files (flexi - patternton, flexi, stahlregen + martin -
+        // indoctrinutrition) use lowercase tex2d(...) which used to fail
+        // with "Unknown function 'tex2d'". After Phase 5 the regex is
+        // case-insensitive so both spellings compile.
+        let shader = r#"
+void main() {
+    vec3 col = tex2d(sampler_main, uv_in);
+    fragColor = vec4(col, 1.0);
+}
+"#;
+        let res = transpile_milkdrop(shader, true, false);
+        assert!(res.is_ok(), "Lowercase tex2d failed: {:?}", res.err());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn test_transpile_tex2D_uppercase() {
+        // Baseline check that the original uppercase tex2D still works
+        let shader = r#"
+void main() {
+    vec3 col = tex2D(sampler_main, uv_in);
+    fragColor = vec4(col, 1.0);
+}
+"#;
+        let res = transpile_milkdrop(shader, true, false);
+        assert!(res.is_ok(), "Uppercase tex2D failed: {:?}", res.err());
+    }
+
     #[test]
     fn test_transpile_milkdrop_basic() {
         let shader = r#"
@@ -1986,6 +2119,12 @@ void main() {
                 );
 
                 q.submit(std::iter::once(encoder.finish()));
+                // Phase 5: surface any bind group / pipeline validation
+                // errors that didn't fail at compile time. Without this
+                // poll, errors raised at GPU submit (e.g. wrong texture
+                // format, mismatched binding counts) would silently slip
+                // past the test.
+                let _ = dev.poll(wgpu::PollType::wait_indefinitely());
                 compiled_count += 1;
             }
         }

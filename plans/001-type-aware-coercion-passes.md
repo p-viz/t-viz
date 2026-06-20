@@ -26,7 +26,7 @@
 compilation because the HLSL→GLSL transpiler does not handle MilkDrop's
 loose type system — implicit scalar↔vector broadcasting, swizzle on
 scalars, mixed-type comparisons, and multi-component swizzle writes. These
-are the same root causes as the original Phase 1 failures but manifest in
+are the same root causes as the original Phase failures but manifest in
 different presets. Fixing them brings the texture-loading suite from 6/32
 to 31/32 compiling presets (the 26th remaining failure is the
 `_Mig_014_version2` InvalidAccess which is a Naga-level limitation).
@@ -469,7 +469,7 @@ Stop and report back (do not improvise) if:
   reverted separately
 - The passes are text-level rewrites on GLSL, not AST-aware. They handle
   the common cases but may miss complex nested expressions. For robust
-  handling, a future Phase 7 would integrate these into the `math_expr`
+  handling, a future Phase would integrate these into the `math_expr`
   AST (see `src/shaders/math_expr.rs`)
 - Future MilkDrop presets with unusual type patterns may still fail —
   the `shader-errors.log` output will identify them for triage

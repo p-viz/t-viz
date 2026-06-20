@@ -31,7 +31,7 @@ different presets. Fixing them brings the texture-loading suite from 6/32
 to 31/32 compiling presets (the 26th remaining failure is the
 `_Mig_014_version2` InvalidAccess which is a Naga-level limitation).
 
-The main 471-preset suite must remain fully green throughout.
+The main 561-preset suite must remain fully green throughout.
 
 ## Current state
 
@@ -71,7 +71,7 @@ Missing:
 
 | Purpose   | Command                                           | Expected on success                        |
 |-----------|---------------------------------------------------|--------------------------------------------|
-| Main test | `cargo test --lib test_milk_presets_compilation`  | 471/471 pass (0 failures)                  |
+| Main test | `cargo test --lib test_milk_presets_compilation`  | 561/561 pass (0 failures)                  |
 | Texture   | `cargo test --lib test_milk_texture_loading_compilation` | Fewer failures than 25 (decreasing)  |
 | Clippy    | `cargo clippy --all-targets -- -D warnings`       | 0 new warnings                             |
 | Full test | `cargo test --lib`                                | 223+ pass, ≤1 fail (texture test only)     |
@@ -170,9 +170,9 @@ cargo test --lib test_milk_presets_compilation -- --nocapture
 cargo test --lib test_fix_scalar_swizzle_broadcast -- --nocapture
 ```
 
-Expected: 471/471 main presets pass, scalar swizzle test passes.
+Expected: 561/561 main presets pass, scalar swizzle test passes.
 
-**STOP**: If `test_milk_presets_compilation` drops below 471, revert
+**STOP**: If `test_milk_presets_compilation` drops below 561, revert
 this step and investigate which preset regressed.
 
 ---
@@ -245,7 +245,7 @@ cargo test --lib test_milk_presets_compilation -- --nocapture
 cargo test --lib test_fix_scalar_assignment_broadcast -- --nocapture
 ```
 
-Expected: 471/471 main presets pass.
+Expected: 561/561 main presets pass.
 
 ---
 
@@ -314,7 +314,7 @@ cargo test --lib test_milk_presets_compilation -- --nocapture
 cargo test --lib test_fix_mixed_type_comparisons -- --nocapture
 ```
 
-Expected: 471/471 main presets pass.
+Expected: 561/561 main presets pass.
 
 ---
 
@@ -374,7 +374,7 @@ cargo test --lib test_milk_presets_compilation -- --nocapture
 cargo test --lib test_fix_multicomponent_swizzle_write -- --nocapture
 ```
 
-Expected: 471/471 main presets pass.
+Expected: 561/561 main presets pass.
 
 ---
 
@@ -405,7 +405,7 @@ For this step:
 cargo test --lib test_milk_presets_compilation -- --nocapture
 ```
 
-Expected: 471/471 still pass.
+Expected: 561/561 still pass.
 
 ---
 
@@ -424,7 +424,7 @@ Record the texture-loading failure count. Expected: significantly fewer
 than 25 (target: ≤10).
 
 **Done criteria** (all must hold):
-- [ ] `cargo test --lib test_milk_presets_compilation` → 471/471 pass
+- [ ] `cargo test --lib test_milk_presets_compilation` → 561/561 pass
 - [ ] `cargo clippy --all-targets -- -D warnings` → 0 warnings
 - [ ] `cargo test --lib test_milk_texture_loading_compilation` → ≤10 failures
 - [ ] No files outside `src/shaders/milkdrop.rs` modified
@@ -439,14 +439,14 @@ than 25 (target: ≤10).
   `test_fix_multicomponent_swizzle_write`
 - Pattern: follow existing `test_rewrite_reducible_overloads` at
   `milkdrop.rs:2219` — assert input → expected output
-- Integration: `test_milk_presets_compilation` (471 presets) is the
+- Integration: `test_milk_presets_compilation` (561 presets) is the
   regression gate; `test_milk_texture_loading_compilation` tracks progress
 
 ## Done criteria
 
 Machine-checkable. ALL must hold:
 
-- [ ] `cargo test --lib test_milk_presets_compilation` → 471/471 pass
+- [ ] `cargo test --lib test_milk_presets_compilation` → 561/561 pass
 - [ ] `cargo clippy --all-targets -- -D warnings` → 0 warnings
 - [ ] `cargo test --lib test_milk_texture_loading_compilation` → fewer failures than 25
 - [ ] No files outside `src/shaders/milkdrop.rs` modified (`git status`)
@@ -456,7 +456,7 @@ Machine-checkable. ALL must hold:
 
 Stop and report back (do not improvise) if:
 
-- `test_milk_presets_compilation` drops below 471 after any step
+- `test_milk_presets_compilation` drops below 561 after any step
 - `cargo clippy` introduces new warnings that can't be fixed simply
 - A fix appears to require touching files outside `src/shaders/milkdrop.rs`
 - Any of the new passes introduces visual artifacts in running presets

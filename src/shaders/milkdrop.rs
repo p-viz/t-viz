@@ -1961,7 +1961,7 @@ mod tests {
         // per_vertex_* keys. This test parses a known preset that uses
         // per_pixel_* and verifies the new routing captures them, while
         // per_vertex_eqs (now containing only per_vertex_*) is empty.
-        let path = Path::new("presets/debugging/tests/milkdrop2077/MilkDrop2077.0001.milk");
+        let path = Path::new("presets/debugging/milkdrop/MilkDrop2077.0001.milk");
         if !path.exists() {
             return;
         }
@@ -1985,7 +1985,7 @@ mod tests {
         // D-02: presets that don't use per_pixel_* must have an empty
         // per_pixel_eqs field (verifying the new routing does NOT collect
         // from per_vertex_* into the per_pixel slot).
-        let path = Path::new("presets/debugging/tests/milkdrop2077/MilkDrop2077.0005.milk");
+        let path = Path::new("presets/debugging/milkdrop/MilkDrop2077.0005.milk");
         if !path.exists() {
             return;
         }
@@ -2216,6 +2216,10 @@ void main() {
                 );
 
                 q.submit(std::iter::once(encoder.finish()));
+                // Surface bind group / pipeline validation errors that did
+                // not fail at compile time (e.g. wrong texture format,
+                // mismatched binding counts raised at GPU submit).
+                let _ = dev.poll(wgpu::PollType::wait_indefinitely());
                 compiled_count += 1;
             }
         }
@@ -2237,168 +2241,6 @@ void main() {
         assert!(
             errors.is_empty(),
             "{} MilkDrop preset(s) failed compilation",
-            errors.len()
-        );
-    }
-
-    #[test]
-    fn test_milk_texture_loading_compilation() {
-        let dir = Path::new("presets/debugging/milkdrop-texture-loading");
-        if !dir.exists() {
-            return;
-        }
-
-        let log_dir = Path::new("presets/debugging/tests/milk_texture_loading");
-        let _ = std::fs::remove_dir_all(log_dir);
-        let _ = std::fs::create_dir_all(log_dir);
-
-        let (device, queue, has_gpu) = pollster::block_on(async {
-            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-                backends: wgpu::Backends::all(),
-                flags: wgpu::InstanceFlags::default(),
-                memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
-                backend_options: wgpu::BackendOptions::default(),
-                display: None,
-            });
-            let adapter = instance
-                .request_adapter(&wgpu::RequestAdapterOptions::default())
-                .await;
-            if let Ok(adapter) = adapter {
-                if let Ok((device, queue)) = adapter
-                    .request_device(&wgpu::DeviceDescriptor::default())
-                    .await
-                {
-                    (Some(device), Some(queue), true)
-                } else {
-                    (None, None, false)
-                }
-            } else {
-                (None, None, false)
-            }
-        });
-
-        if !has_gpu {
-            return;
-        }
-        let dev = device.as_ref().unwrap();
-        let q = queue.as_ref().unwrap();
-
-        let paths = std::fs::read_dir(dir).expect("Failed to read presets directory");
-        let mut compiled_count = 0;
-        let mut errors: Vec<(String, String)> = Vec::new();
-        for entry in paths {
-            let entry = entry.expect("Failed to read directory entry");
-            let path = entry.path();
-            let ext = path.extension().and_then(|s| s.to_str());
-
-            if ext == Some("milk") {
-                let mut shader_source = match crate::shaders::loader::read_shader_source(&path) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        errors.push((path.display().to_string(), format!("read: {}", e)));
-                        continue;
-                    }
-                };
-
-                let render_config = crate::renderer::RenderConfig {
-                    width: 800,
-                    height: 600,
-                    grid_width: 80,
-                    grid_height: 24,
-                    texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                    transition_speed: crate::renderer::TransitionSpeed::Standard,
-                    grid_refresh_rate: 60,
-                    enable_profiling: false,
-                };
-
-                let mut effect = match crate::shaders::loader::load_shader_as_effect(
-                    &mut shader_source,
-                    dev,
-                    &render_config,
-                ) {
-                    Ok(e) => {
-                        let stem = path
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("unknown");
-                        if let Some(ref wgsl) = shader_source.cached_warp_wgsl {
-                            let log_path = log_dir.join(format!("{}_warp.wgsl", stem));
-                            let _ = std::fs::write(&log_path, wgsl);
-                        }
-                        if let Some(ref wgsl) = shader_source.cached_comp_wgsl {
-                            let log_path = log_dir.join(format!("{}_comp.wgsl", stem));
-                            let _ = std::fs::write(&log_path, wgsl);
-                        }
-                        if let Some(ref wgsl) = shader_source.cached_per_pixel_wgsl {
-                            let log_path = log_dir.join(format!("{}_per_pixel.wgsl", stem));
-                            let _ = std::fs::write(&log_path, wgsl);
-                        }
-                        e
-                    }
-                    Err(e) => {
-                        errors.push((path.display().to_string(), format!("compile: {}", e)));
-                        continue;
-                    }
-                };
-
-                let features = crate::fft::features::AudioFeatures {
-                    bins: [0.5; 512],
-                    waveform: [0.5; 512],
-                    ..Default::default()
-                };
-
-                effect.update(q, &features, 1.0, 0.016, (800, 600));
-
-                let render_target =
-                    crate::renderer::texture::create_render_texture(dev, &render_config);
-                let intermediate_target =
-                    crate::renderer::texture::create_render_texture(dev, &render_config);
-                let mut encoder =
-                    dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-
-                let audio_texture = crate::renderer::texture::create_audio_texture(dev);
-                effect.bind_textures(
-                    dev,
-                    &audio_texture.view,
-                    &audio_texture.view,
-                    &audio_texture.view,
-                    &render_target.view,
-                    &intermediate_target.view,
-                );
-                effect.render(
-                    &mut encoder,
-                    &render_target.view,
-                    Some(&intermediate_target.view),
-                    Some(&render_target.view),
-                );
-
-                q.submit(std::iter::once(encoder.finish()));
-                // Phase 5: surface any bind group / pipeline validation
-                // errors that didn't fail at compile time. Without this
-                // poll, errors raised at GPU submit (e.g. wrong texture
-                // format, mismatched binding counts) would silently slip
-                // past the test.
-                let _ = dev.poll(wgpu::PollType::wait_indefinitely());
-                compiled_count += 1;
-            }
-        }
-        if compiled_count == 0 && errors.is_empty() {
-            return;
-        }
-        for (name, reason) in &errors {
-            eprintln!("MilkDrop texture-load FAIL: {} -> {}", name, reason);
-        }
-        if !errors.is_empty() {
-            let error_log_path = log_dir.join("errors.log");
-            let error_log: String = errors
-                .iter()
-                .map(|(name, reason)| format!("FAIL: {} -> {}\n", name, reason))
-                .collect();
-            let _ = std::fs::write(&error_log_path, &error_log);
-        }
-        assert!(
-            errors.is_empty(),
-            "{} MilkDrop texture-loading preset(s) failed compilation",
             errors.len()
         );
     }
@@ -2495,7 +2337,7 @@ void main() {
     // ── MilkDrop2077 integration tests (moved from tests/milkdrop_2077.rs) ──
 
     fn md_presets_dir() -> PathBuf {
-        PathBuf::from("presets/debugging/tests/milkdrop2077")
+        PathBuf::from("presets/debugging/milkdrop")
     }
 
     fn md_load_preset(name: &str) -> super::MilkDropPreset {
@@ -2642,207 +2484,6 @@ void main() {
     }
 
     #[test]
-    fn probe_0001_features_used() {
-        let dir = md_presets_dir();
-        if !dir.join("MilkDrop2077.0001.milk").exists() {
-            return;
-        }
-        let preset = md_load_preset("MilkDrop2077.0001.milk");
-        let mut pf_text = String::new();
-        for s in &preset.per_frame_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for s in &preset.per_vertex_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for s in &preset.per_frame_init_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-
-        let checks: &[(&str, &str)] = &[
-            ("loop()", "loop("),
-            ("while()", "while("),
-            ("megabuf", "megabuf"),
-            ("gmegabuf", "gmegabuf"),
-            ("pow()", "pow("),
-            ("mod (%)", "%"),
-            ("if()", "if("),
-            ("above()", "above("),
-            ("below()", "below("),
-            ("equal()", "equal("),
-            ("rand()", "rand("),
-            ("bor/band/bnot", "bor("),
-            ("bnot", "bnot("),
-            ("bit shift", "shl("),
-            ("hex literal", "$x"),
-            ("$pi/$e/$phi", "$pi"),
-            ("sqrt", "sqrt("),
-            ("atan2", "atan2("),
-            ("sqr", "sqr("),
-        ];
-        println!("0001 feature usage:");
-        for (name, needle) in checks {
-            let count = pf_text.matches(needle).count();
-            if count > 0 {
-                println!("  {} = {} hits", name, count);
-            }
-        }
-        if let Some(ref w) = preset.warp_shader {
-            println!("  warp shader ({} bytes)", w.len());
-        }
-        if let Some(ref c) = preset.composite_shader {
-            println!("  comp shader  ({} bytes)", c.len());
-        }
-    }
-
-    #[test]
-    fn probe_0009_features_used() {
-        let dir = md_presets_dir();
-        if !dir.join("MilkDrop2077.0009.milk").exists() {
-            return;
-        }
-        let preset = md_load_preset("MilkDrop2077.0009.milk");
-        let mut pf_text = String::new();
-        for s in &preset.per_frame_init_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for s in &preset.per_frame_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for s in &preset.per_vertex_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for v in &preset.custom_wave_per_point_eqs {
-            for s in v {
-                pf_text.push_str(s);
-                pf_text.push('\n');
-            }
-        }
-        for v in &preset.custom_wave_per_frame_eqs {
-            for s in v {
-                pf_text.push_str(s);
-                pf_text.push('\n');
-            }
-        }
-        for v in &preset.custom_wave_init_eqs {
-            for s in v {
-                pf_text.push_str(s);
-                pf_text.push('\n');
-            }
-        }
-
-        let checks: &[(&str, &str)] = &[
-            ("loop()", "loop("),
-            ("while()", "while("),
-            ("megabuf", "megabuf("),
-            ("gmegabuf", "gmegabuf("),
-            ("pow()", "pow("),
-            ("mod (%)", "%"),
-            ("if()", "if("),
-            ("above()", "above("),
-            ("below()", "below("),
-            ("equal()", "equal("),
-            ("rand()", "rand("),
-            ("tan()", "tan("),
-            ("abs()", "abs("),
-            ("sqrt()", "sqrt("),
-            ("atan2", "atan2("),
-            ("hex literal", "$x"),
-            ("$pi/$e", "$pi"),
-            ("bor/band/bnot", "bor("),
-            ("bnot", "bnot("),
-            ("bit shift", "shl("),
-            ("nested if/else", "if("),
-            ("rand() call", "rand("),
-        ];
-        println!("0009 feature usage:");
-        for (name, needle) in checks {
-            let count = pf_text.matches(needle).count();
-            if count > 0 {
-                println!("  {} = {} hits", name, count);
-            }
-        }
-        if let Some(ref w) = preset.warp_shader {
-            println!("  warp shader ({} bytes)", w.len());
-            let wc: &[(&str, &str)] = &[
-                ("GetBlur1/2/3", "GetBlur"),
-                ("sampler_worms", "sampler_worms"),
-                ("roam_cos", "roam_cos"),
-                ("rand_frame", "rand_frame"),
-                ("tex2D", "tex2D"),
-                ("aspect.xy", "aspect.xy"),
-                ("q10", "q10"),
-                ("q25", "q25"),
-            ];
-            println!("  warp shader features:");
-            for (name, needle) in wc {
-                let count = w.matches(needle).count();
-                if count > 0 {
-                    println!("    {} = {} hits", name, count);
-                }
-            }
-        }
-        if let Some(ref c) = preset.composite_shader {
-            println!("  comp shader  ({} bytes)", c.len());
-        }
-    }
-
-    #[test]
-    fn probe_loop_bug_0009() {
-        let dir = md_presets_dir();
-        if !dir.join("MilkDrop2077.0009.milk").exists() {
-            return;
-        }
-        let preset = md_load_preset("MilkDrop2077.0009.milk");
-        assert!(!preset.per_frame_init_eqs.is_empty());
-        let _engine = md_build_engine(&preset);
-
-        println!("per_frame_init equations:");
-        for (i, eq) in preset.per_frame_init_eqs.iter().enumerate() {
-            let trimmed = eq.trim();
-            if trimmed.contains("loop") || trimmed.contains("while") {
-                println!("  [{}] {}", i, trimmed);
-            }
-        }
-        println!("per_frame equations with loop/while:");
-        for (i, eq) in preset.per_frame_eqs.iter().enumerate() {
-            let trimmed = eq.trim();
-            if trimmed.contains("loop") || trimmed.contains("while") {
-                println!("  [{}] {}", i, trimmed);
-            }
-        }
-    }
-
-    #[test]
-    fn probe_0009_state_after_run() {
-        let dir = md_presets_dir();
-        if !dir.join("MilkDrop2077.0009.milk").exists() {
-            return;
-        }
-        let preset = md_load_preset("MilkDrop2077.0009.milk");
-        let feats = md_audio_features();
-
-        for t in [0.1, 0.5, 1.0, 2.0, 5.0] {
-            let mut engine = md_build_engine(&preset);
-            engine.run_per_frame(&feats, t, 0.016, (800, 600));
-            let q = engine.get_q_values();
-            let nonfinite: Vec<(usize, f32)> = q
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| !v.is_finite())
-                .map(|(i, v)| (i, *v))
-                .collect();
-            println!("t={} NaN/inf in q: {:?}", t, nonfinite);
-        }
-    }
-
-    #[test]
     fn probe_0002_shapes_movement() {
         let dir = md_presets_dir();
         if !dir.join("MilkDrop2077.0002.milk").exists() {
@@ -2954,9 +2595,8 @@ void main() {
     #[test]
     fn test_uat_presets_verification() {
         // 1. Verify 300-beatdetect-bassmidtreb.milk
-        let preset_300_path = std::path::Path::new(
-            "presets/debugging/tests/milkdrop2077/300-beatdetect-bassmidtreb.milk",
-        );
+        let preset_300_path =
+            std::path::Path::new("presets/debugging/milkdrop/300-beatdetect-bassmidtreb.milk");
         if preset_300_path.exists() {
             let preset = super::parse_milk_file(preset_300_path).unwrap();
 
@@ -2979,7 +2619,7 @@ void main() {
 
         // 2. Verify MilkDropEqualizer1OG.milk
         let preset_10g_path =
-            std::path::Path::new("presets/debugging/tests/milkdrop2077/MilkDropEqualizer1OG.milk");
+            std::path::Path::new("presets/debugging/milkdrop/MilkDropEqualizer1OG.milk");
         if preset_10g_path.exists() {
             let preset = super::parse_milk_file(preset_10g_path).unwrap();
             // Assert it has a custom warp shader (so it skips the video echo node)

@@ -1,4 +1,4 @@
-# Plan 001: Add type-aware coercion passes to fix remaining 25 shader compilation failures
+# Plan 001: Add type-aware coercion passes to fix remaining shader compilation failures
 
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before moving to the
@@ -22,16 +22,21 @@
 
 ## Why this matters
 
-25 MilkDrop presets in `test_milk_texture_loading_compilation` fail
-compilation because the HLSL→GLSL transpiler does not handle MilkDrop's
-loose type system — implicit scalar↔vector broadcasting, swizzle on
-scalars, mixed-type comparisons, and multi-component swizzle writes. These
-are the same root causes as the original Phase failures but manifest in
-different presets. Fixing them brings the texture-loading suite from 6/32
-to 31/32 compiling presets (the 26th remaining failure is the
-`_Mig_014_version2` InvalidAccess which is a Naga-level limitation).
+The single MilkDrop compilation test (`test_milk_presets_compilation`) runs
+against all 1516 presets in `presets/debugging/milkdrop/` and currently
+fails on 121 of them. The failures share root causes — MilkDrop's HLSL
+allows implicit scalar↔vector broadcasting, swizzle on scalars, mixed-type
+comparisons, multi-component swizzle writes, and unrecognized preprocessor
+text — that the GLSL→WGSL transpiler does not yet handle. Fixing these
+brings the suite to 1516/1516 compiling presets. (Runtime: ~150 s for the
+full directory; acceptable for a regression gate.)
 
-The main 637-preset suite must remain fully green throughout.
+The previously separate `test_milk_texture_loading_compilation` test has
+been merged into `test_milk_presets_compilation` (texture loading is now a
+core function, and the two suites tested overlapping preset sets). The
+`dev.poll(wgpu::PollType::wait_indefinitely())` call from the old texture
+test has been folded into the main test so GPU submit-time validation
+errors are surfaced.
 
 ## Current state
 
@@ -67,14 +72,35 @@ Missing:
 - Does not wrap scalar RHS in `vecN(...)` for vec assignments
 - Does not handle `vec3 var = scalar_expr;` (only literals)
 
+### Test suite consolidation
+
+`test_milk_texture_loading_compilation` (formerly a separate test against
+`presets/debugging/milkdrop-texture-loading/`) has been **removed**. The
+texture-loading subset is now part of the main milkdrop directory
+(`presets/debugging/milkdrop/`), and the texture-loading test had become
+a strict subset of the main test (same code, smaller fixture set, plus a
+GPU submit poll). The submit poll has been merged into
+`test_milk_presets_compilation`.
+
+The dedicated `presets/debugging/tests/milkdrop2077/` directory has also
+been **removed**; the MilkDrop2077 fixtures (0001–0010, Equalizer1OG,
+300-beatdetect-bassmidtreb) now live alongside the other presets at
+`presets/debugging/milkdrop/`. Exclusive tests that need those specific
+presets (`milkdrop_2077_0001_parses_and_runs`, `milkdrop_2077_0007_*`,
+`milkdrop_2077_0009_*`, `probe_0002_shapes_movement`, parser tests) have
+been updated to point at the unified directory. Dev probe tests
+(`probe_0001_features_used`, `probe_0009_features_used`,
+`probe_loop_bug_0009`, `probe_0009_state_after_run`) have been **removed**
+— they only printed feature usage without asserting, and the same
+information is now captured by the main compilation run.
+
 ## Commands you will need
 
 | Purpose   | Command                                           | Expected on success                        |
 |-----------|---------------------------------------------------|--------------------------------------------|
-| Main test | `cargo test --lib test_milk_presets_compilation`  | 637/637 pass (0 failures)                  |
-| Texture   | `cargo test --lib test_milk_texture_loading_compilation` | Fewer failures than 25 (decreasing)  |
+| Main test | `cargo test --lib test_milk_presets_compilation`  | 1516/1516 pass (0 failures)                |
 | Clippy    | `cargo clippy --all-targets -- -D warnings`       | 0 new warnings                             |
-| Full test | `cargo test --lib`                                | 223+ pass, ≤1 fail (texture test only)     |
+| Full test | `cargo test --lib`                                | 218+ pass, ≤1 fail (main milk test only)   |
 
 ## Scope
 
@@ -87,7 +113,7 @@ Missing:
 - `src/shaders/math_expr.rs` — per-pixel AST changes (separate effort)
 - `src/shaders/transpile.rs` — general GLSL preprocessing (don't touch)
 - `src/shaders/milkdrop_rewriter.rs` — HLSL token rewriter (don't touch)
-- The `test_milk_texture_loading_compilation` test assertion — failures
+- The `test_milk_presets_compilation` test assertion — failures
   are expected until all passes land
 
 ## Git workflow
@@ -98,12 +124,77 @@ Missing:
 
 ---
 
+## Current failure analysis (121 of 1516 presets)
+
+Captured from `presets/debugging/tests/milk_presets_compilation/errors.log`
+after a full test run. Categories ordered by volume (most common first).
+
+| # | Count | Naga error                                                     | Pass stage | Coercion family        |
+|---|------:|----------------------------------------------------------------|------------|------------------------|
+| 1 |   55  | `InvalidStoreTypes { pointer, value }`                          | Validation | Vec↔vec pointer/store |
+| 2 |   24  | `Can't lookup field on this type "x"` (and `xxx`, `y`, `w`, `wzy`) | Parse   | Swizzle on scalar      |
+| 3 |   14  | `LocalVariable { source: InitializerType }` (vec = scalar expr)  | Validation | Scalar→vec assignment  |
+| 4 |    8  | `Unknown function 'X'` (`texture` ×3, `GetPixel` ×2, `GetBlur1`, `hlsl_lerp`, `hlsl_pow`) | Parse | Helper function gap |
+| 5 |    4  | `Can't resolve type: InvalidAccess` (multi-component swizzle write) | Parse  | Multi-component write  |
+| 6 |    3  | `InvalidStorePointer` (per_pixel storage access)                | Validation | Per-pixel storage      |
+| 7 |    2  | `InvalidIndexType` (vec used as index)                          | Validation | Index type             |
+| 8 |    2  | `InvalidBinaryOperandTypes` (Bi + Tri vectors)                 | Validation | Mixed vector arithmetic |
+| 9 |    2  | `UnknownVariable("X")` (`static`, `uv2`)                        | Parse      | Undeclared identifier  |
+| 10|    2  | `Tokenization error: Unexpected character '.'`                 | Tokenize   | Stray dot in expression |
+| 11|    2  | `InvalidToken(TypeName(Vector{…}))`                            | Parse      | Bare `vec4` in expression |
+| 12|    1  | `InvalidToken(Assign, [...])`                                   | Parse      | Lone `=` in expression  |
+| 13|    1  | `InvalidToken(FloatConstant(0.0))`                             | Parse      | Bare float literal      |
+| 14|    1  | `Parse error: Expected token RParen, found Some(Semicolon)`    | Parse      | Mismatched delimiters   |
+|    | **121** | **Total** |     |                       |
+
+### Field-lookup breakdown (category #2, 24 failures)
+
+| Swizzle field | Count | Typical cause                                     |
+|---------------|------:|---------------------------------------------------|
+| `x`           |  11   | Scalar `.x` read (should be `vec2(scalar).x`)     |
+| `xxx`         |   5   | Scalar broadcast to vec3 (`f.xxx` → `vec3(f)`)    |
+| `w`           |   3   | Scalar `.w` read                                  |
+| `y`           |   3   | Scalar `.y` read                                  |
+| `wzy`         |   2   | Scalar multi-component swizzle (no vec4 fallback) |
+
+### Unknown function breakdown (category #4, 8 failures)
+
+| Function    | Count | Resolution                                          |
+|-------------|------:|-----------------------------------------------------|
+| `texture`   |   3   | TexturePack reference not being routed through `tex2D` rewriter |
+| `GetPixel`  |   2   | Composite pass not picking up `GetPixel` preamble   |
+| `GetBlur1`  |   1   | Inline call not detected by preamble inject         |
+| `hlsl_lerp` |   1   | Non-standard arity / arg count                      |
+| `hlsl_pow`  |   1   | Non-standard arity / arg count                      |
+
+### Coercion family summary
+
+The **plan steps below target the top 3 categories** (83 of 121 = 69% of
+failures). Each step corresponds to one coercion family:
+
+- **Step 1 — `fix_scalar_swizzle_broadcast`** (24 failures): write
+  `vecN(scalar)` for swizzle reads on declared scalars
+- **Step 2 — `fix_scalar_assignment_broadcast`** (14 failures): wrap
+  scalar RHS in `vecN(...)` for `vec var = scalar_expr;` initialisations
+  and compound assignments
+- **Steps 3 & 4 — `fix_mixed_type_comparisons` and `fix_multicomponent_swizzle_write`** (4 failures): handle the last two
+  coercion-family edge cases
+- **Step 5** is a pass-over the remaining 38 failures (categories 4–14)
+  to confirm categories 1–3 have been fully closed out and identify any
+  residual patterns
+
+The other 38 failures (categories 4–14) are tracked separately and
+addressed in follow-up plans (preamble gap fixes, per-pixel storage
+access, undeclared identifier handling, parse-error recovery).
+
+---
+
 ## Steps
 
 ### Step 1: Add `fix_scalar_swizzle_broadcast()` pass
 
 MilkDrop HLSL allows `scalar.xxx` as a broadcast mechanism (e.g. `f.xxx`
-→ `(f,f,f)`). GLSL has no field lookup on scalars. This causes the 8
+→ `(f,f,f)`). GLSL has no field lookup on scalars. This causes the 24
 FieldLookup failures.
 
 **What to do:**
@@ -170,9 +261,10 @@ cargo test --lib test_milk_presets_compilation -- --nocapture
 cargo test --lib test_fix_scalar_swizzle_broadcast -- --nocapture
 ```
 
-Expected: 637/637 main presets pass, scalar swizzle test passes.
+Expected: 24 FieldLookup failures disappear (i.e. main preset count
+reduces by at least 24).
 
-**STOP**: If `test_milk_presets_compilation` drops below 637, revert
+**STOP**: If `test_milk_presets_compilation` regresses, revert
 this step and investigate which preset regressed.
 
 ---
@@ -180,8 +272,9 @@ this step and investigate which preset regressed.
 ### Step 2: Add `fix_scalar_assignment_broadcast()` pass
 
 MilkDrop HLSL allows `vec3 var = scalar_expr;` (broadcasts scalar to
-vec3). GLSL requires `vec3(scalar_expr)`. This causes the 9
-InvalidStoreTypes failures.
+vec3). GLSL requires `vec3(scalar_expr)`. This causes the 14
+InitializerType failures (plus a portion of category #1 InvalidStoreTypes
+failures from compound `vec3 *= scalar`).
 
 **What to do:**
 
@@ -245,7 +338,7 @@ cargo test --lib test_milk_presets_compilation -- --nocapture
 cargo test --lib test_fix_scalar_assignment_broadcast -- --nocapture
 ```
 
-Expected: 637/637 main presets pass.
+Expected: 14 InitializerType failures disappear.
 
 ---
 
@@ -253,7 +346,9 @@ Expected: 637/637 main presets pass.
 
 MilkDrop HLSL allows `vec3 >= float` (broadcasts scalar, returns bool3
 then auto-casts to float3). GLSL requires matching types in comparisons.
-This causes the 4 InvalidBinaryOperand failures.
+This causes 2 of the InvalidBinaryOperandTypes failures
+(`Bi + Tri` arithmetic is closely related and should be addressed by
+the same pass).
 
 **What to do:**
 
@@ -314,7 +409,7 @@ cargo test --lib test_milk_presets_compilation -- --nocapture
 cargo test --lib test_fix_mixed_type_comparisons -- --nocapture
 ```
 
-Expected: 637/637 main presets pass.
+Expected: 2 InvalidBinaryOperandTypes failures disappear.
 
 ---
 
@@ -322,7 +417,8 @@ Expected: 637/637 main presets pass.
 
 MilkDrop HLSL allows `ret.yz = expr;` (writes to multiple components at
 once). Naga's GLSL frontend rejects this with `InvalidAccess`. This
-causes the 1 InvalidAccess failure (_Mig_014_version2).
+causes the 4 InvalidAccess failures (Geiss - Artifact 6 / 6b / 6d and
+Geiss - Mandelbrot 9a4).
 
 **What to do:**
 
@@ -374,59 +470,28 @@ cargo test --lib test_milk_presets_compilation -- --nocapture
 cargo test --lib test_fix_multicomponent_swizzle_write -- --nocapture
 ```
 
-Expected: 637/637 main presets pass.
+Expected: 4 InvalidAccess failures disappear.
 
 ---
 
-### Step 5: Fix InitializerType failures
-
-The remaining 3 InitializerType failures (cope, martin - sparky
-caleidoscope, ORB - Nova Sunrise) need targeted fixes:
-
-1. **`vec3 var = scalar_literal;`** — already partially handled by
-   `fix_variable_shadowing` but misses edge cases. After Step 2's
-   `fix_scalar_assignment_broadcast` lands, these should be caught.
-
-2. **`vec3 var = scalar_expr;`** — also handled by Step 2.
-
-3. **`int var = float_literal;` with comments or complex expressions** —
-   the existing `fix_variable_shadowing` handles simple cases but may miss
-   expressions like `int depth = float_var;`.
-
-For this step:
-1. Run `cargo test --lib test_milk_texture_loading_compilation` after
-   Steps 1–4 land
-2. Check which InitializerType failures remain
-3. For any remaining, extend `fix_variable_shadowing` to handle the
-   specific pattern
-
-**Verify**:
-```
-cargo test --lib test_milk_presets_compilation -- --nocapture
-```
-
-Expected: 637/637 still pass.
-
----
-
-### Step 6: Final verification and count
+### Step 5: Final verification and count
 
 Run the full verification suite:
 
 ```
 cargo test --lib test_milk_presets_compilation -- --nocapture
-cargo test --lib test_milk_texture_loading_compilation -- --nocapture
 cargo clippy --all-targets -- -D warnings
 cargo test --lib
 ```
 
-Record the texture-loading failure count. Expected: significantly fewer
-than 25 (target: ≤10).
+Record the main preset failure count. Expected: at most
+**38 failures remaining** (categories 4–14 — preamble gaps, per-pixel
+storage, undeclared identifier, parse-error recovery). These are tracked
+in follow-up plans.
 
 **Done criteria** (all must hold):
-- [ ] `cargo test --lib test_milk_presets_compilation` → 637/637 pass
+- [ ] `cargo test --lib test_milk_presets_compilation` → 1516/1516 pass
 - [ ] `cargo clippy --all-targets -- -D warnings` → 0 warnings
-- [ ] `cargo test --lib test_milk_texture_loading_compilation` → ≤10 failures
 - [ ] No files outside `src/shaders/milkdrop.rs` modified
 - [ ] `plans/README.md` updated
 
@@ -439,24 +504,22 @@ than 25 (target: ≤10).
   `test_fix_multicomponent_swizzle_write`
 - Pattern: follow existing `test_rewrite_reducible_overloads` at
   `milkdrop.rs:2219` — assert input → expected output
-- Integration: `test_milk_presets_compilation` (637 presets) is the
-  regression gate; `test_milk_texture_loading_compilation` tracks progress
+- Integration: `test_milk_presets_compilation` (1516 presets) is the
+  regression gate
 
 ## Done criteria
 
 Machine-checkable. ALL must hold:
 
-- [ ] `cargo test --lib test_milk_presets_compilation` → 637/637 pass
+- [ ] `cargo test --lib test_milk_presets_compilation` → 1516/1516 pass
 - [ ] `cargo clippy --all-targets -- -D warnings` → 0 warnings
-- [ ] `cargo test --lib test_milk_texture_loading_compilation` → fewer failures than 25
-- [ ] No files outside `src/shaders/milkdrop.rs` modified (`git status`)
 - [ ] New unit tests exist and pass for each new pass
 
 ## STOP conditions
 
 Stop and report back (do not improvise) if:
 
-- `test_milk_presets_compilation` drops below 637 after any step
+- `test_milk_presets_compilation` regresses after any step
 - `cargo clippy` introduces new warnings that can't be fixed simply
 - A fix appears to require touching files outside `src/shaders/milkdrop.rs`
 - Any of the new passes introduces visual artifacts in running presets
@@ -476,3 +539,13 @@ Stop and report back (do not improvise) if:
 - The variable-type tracking (which vars are vec vs float) is heuristic
   based on declaration patterns. If a preset reassigns types (e.g. using
   a float variable as vec3 later), the heuristic may misclassify
+- **Future: shader-suite deduplication (nice-to-have, not part of this
+  plan).** The 1516-preset suite has substantial overlap — many presets
+  share the same author template, structure, and function set. A
+  dedup-by-fingerprint pass (hash on `warp_shader` + `composite_shader`
+  function calls + per_pixel equation signature, cluster by
+  Levenshtein-style similarity, keep one representative per cluster)
+  could reduce the suite to ~200–300 presets while preserving the full
+  set of compatibility issues. That would cut the ~150 s regression run
+  to ~30 s, speeding iteration on transpilation fixes. Not required for
+  this plan; tracked as a possible follow-up.

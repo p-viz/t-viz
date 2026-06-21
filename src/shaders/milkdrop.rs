@@ -1385,12 +1385,15 @@ fn is_scalar_value(expr: &str, var_types: &HashMap<String, String>) -> bool {
     if let Some(ty) = var_types.get(e) {
         return ty == "float";
     }
-    let known_funcs = [
-        "lum(", "dot(", "length(", "sqr(", "above(", "below(", "bnot(", "inv(", "b2n(",
+    let scalar_funcs = [
+        "lum", "dot", "length", "sqr", "above", "below", "bnot", "inv", "b2n",
     ];
-    for f in &known_funcs {
-        if e.starts_with(f) {
-            return true;
+    for fname in &scalar_funcs {
+        if let Some(rest) = e.strip_prefix(fname) {
+            // Allow whitespace between function name and `(` e.g. `lum (tex2D(...))`
+            if rest.trim_start().starts_with('(') {
+                return true;
+            }
         }
     }
     false
@@ -1571,6 +1574,174 @@ fn fix_multicomponent_swizzle_write(glsl: &str) -> String {
     result
 }
 
+/// Check if `expr` is entirely wrapped in a scalar-returning function call
+/// at the outermost level (e.g. `lum(GetBlur1(...))` → true,
+/// `saturate(b)*vec3(1.0)` → false, `lum (tex2D(...))` → true).
+fn expr_wrapped_in_scalar_fn(expr: &str) -> bool {
+    let trimmed = expr.trim();
+    let scalar_outer = [
+        "lum", "length", "saturate", "abs", "fract", "floor", "ceil",
+        "trunc", "round", "sqrt", "dot", "distance", "sign", "int",
+        "get_fft", "get_fft_hz", "above", "below", "bnot", "equal",
+    ];
+    for fname in &scalar_outer {
+        if let Some(rest) = trimmed.strip_prefix(fname) {
+            let after_name = rest.trim_start();
+            if let Some(paren_rest) = after_name.strip_prefix('(') {
+                // Find the matching closing paren for this function call
+                let mut depth: i32 = 1;
+                for (i, ch) in paren_rest.char_indices() {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                // Everything after the closing paren must be whitespace
+                                return paren_rest[i + 1..].trim().is_empty();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Detect if an expression likely evaluates to a vector type (vec2/3/4).
+/// Uses a conservative heuristic — only returns `true` for expressions
+/// containing irrefutably vec-returning function calls or vec4 macros.
+/// AVOIDS checking swizzles (may appear inside `length()`, `lum()`, etc.)
+/// and vec constructors (may be inside `length()`, `saturate()`, etc.).
+fn is_likely_vector_ge(expr: &str, min_components: usize) -> bool {
+    let trimmed = expr.trim();
+
+    // If the expression is entirely wrapped in a known scalar-returning function
+    // at the outermost level, it's not vector (e.g. `lum(GetBlur1(...))`).
+    // Handles `lum (tex2D(...))` with spaces between name and `(`.
+    if expr_wrapped_in_scalar_fn(trimmed) {
+        return false;
+    }
+
+    // If the expression ends with a single-component swizzle (`.x`, `.r`, etc.)
+    // AND there's no arithmetic operator before the swizzle, it's already scalar.
+    if let Some(dot_pos) = trimmed.rfind('.') {
+        let after_dot = trimmed[dot_pos + 1..].trim_end();
+        if after_dot.len() == 1 && "xyzrgbawXYZRGBAW".contains(after_dot) {
+            let before_dot = trimmed[..dot_pos].trim_end();
+            // If the part before `.x` contains no arithmetic, the swizzle
+            // applies to the whole expression (e.g. `GetPixel(uv).x`).
+            if !before_dot.contains('+') && !before_dot.contains('-') && !before_dot.contains('*') && !before_dot.contains('/') {
+                return false;
+            }
+        }
+    }
+
+    // Known vec-returning function calls (always return vec3+)
+    let vec_funcs = [
+        "GetPixel(", "GetBlur1(", "GetBlur2(", "GetBlur3(",
+        "tex2D(", "normalize(", "cross(",
+    ];
+    // texture(...) returns vec4
+    let vec4_funcs = ["texture(", "textureLod("];
+    // roam macros expand to vec4
+    let vec4_macros = ["roam_cos", "roam_sin", "slow_roam_cos", "slow_roam_sin"];
+
+    for f in &vec_funcs {
+        if expr.contains(f) {
+            return true;
+        }
+    }
+    if min_components >= 3 {
+        for f in &vec4_funcs {
+            if expr.contains(f) {
+                return true;
+            }
+        }
+    }
+    if min_components >= 4 {
+        for m in &vec4_macros {
+            if expr.contains(m) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+/// Fix implicit vector truncation in assignments. HLSL allows assigning a
+/// wider vector to a narrower one (e.g. `float x = vec3_expr;` → keeps `.x`).
+/// GLSL requires explicit swizzle truncation.
+fn fix_vector_truncation(glsl: &str) -> String {
+    let var_types = build_var_types(glsl);
+    let decl_re = Regex::new(
+        r"^(float|vec2|vec3|vec4)\s+([a-zA-Z_]\w*)\s*=\s*(.+);$"
+    ).unwrap();
+    let assign_re = Regex::new(
+        r"^([a-zA-Z_]\w*)\s*=\s*(.+);$"
+    ).unwrap();
+
+    let mut result = String::with_capacity(glsl.len());
+
+    for line in glsl.lines() {
+        let trimmed = line.trim();
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let mut handled = false;
+
+        // Case 1: declared variable: `float x = expr;` or `vec2 x = expr;`
+        if let Some(caps) = decl_re.captures(trimmed) {
+            let ty = caps.get(1).unwrap().as_str();
+            let name = caps.get(2).unwrap().as_str();
+            let expr = caps.get(3).unwrap().as_str();
+            let twiddle = match ty {
+                "float" if is_likely_vector_ge(expr, 2) => Some("x"),
+                "vec2" if is_likely_vector_ge(expr, 3) => Some("xy"),
+                "vec3" if is_likely_vector_ge(expr, 4) => Some("xyz"),
+                _ => None,
+            };
+            if let Some(swiz) = twiddle {
+                result.push_str(&format!(
+                    "{}{} {} = ({}).{};\n",
+                    indent, ty, name, expr, swiz
+                ));
+                handled = true;
+            }
+        }
+
+        // Case 2: re-assignment: `x = expr;` where x's declared type is narrower
+        if !handled
+            && let Some(caps) = assign_re.captures(trimmed)
+        {
+            let name = caps.get(1).unwrap().as_str();
+            let expr = caps.get(2).unwrap().as_str();
+            if let Some(decl_ty) = var_types.get(name) {
+                let twiddle = match decl_ty.as_str() {
+                    "float" if is_likely_vector_ge(expr, 2) => Some("x"),
+                    "vec2" if is_likely_vector_ge(expr, 3) => Some("xy"),
+                    "vec3" if is_likely_vector_ge(expr, 4) => Some("xyz"),
+                    _ => None,
+                };
+                if let Some(swiz) = twiddle {
+                    result.push_str(&format!(
+                        "{}{} = ({}).{};\n",
+                        indent, name, expr, swiz
+                    ));
+                    handled = true;
+                }
+            }
+        }
+
+        if !handled {
+            result.push_str(line);
+            result.push('\n');
+        }
+    }
+
+    result
+}
+
 /// Transpile a MilkDrop shader (warp or composite) to WGSL using the
 /// preamble-first approach.
 /// `is_composite` controls whether rad/ang vertex attribute declarations
@@ -1639,6 +1810,10 @@ pub fn transpile_milkdrop(
 
     // 4g. Expand multi-component swizzle writes to individual assignments
     let preprocessed = fix_multicomponent_swizzle_write(&preprocessed);
+
+    // 4h. Truncate wider vector expressions assigned to narrower targets
+    // (HLSL implicit `.x`/`.xy`/`.xyz` truncation)
+    let preprocessed = fix_vector_truncation(&preprocessed);
 
     // 5. Inject MilkDrop preamble
     let injected = generate_milkdrop_injection(&preprocessed, tex_wrap, is_composite);
@@ -2656,6 +2831,11 @@ void main() {
             fix_scalar_assignment_broadcast("vec3 a = tex2D(s, uv).xyz;\n"),
             "vec3 a = tex2D(s, uv).xyz;\n"
         );
+        // vec3 = scalar function with space before paren
+        assert_eq!(
+            fix_scalar_assignment_broadcast("vec3 noiseVal =lum (tex2D(s, uv));\n"),
+            "vec3 noiseVal = vec3(lum (tex2D(s, uv)));\n"
+        );
     }
 
     #[test]
@@ -2675,6 +2855,63 @@ void main() {
             fix_mixed_type_comparisons("vec3 a = tex2D(s,uv).xyz;\na *= b;\n"),
             "vec3 a = tex2D(s,uv).xyz;\na *= b;\n"
         );
+    }
+
+    #[test]
+    fn test_is_likely_vector_ge() {
+        // Should be true: contains GetPixel
+        assert!(is_likely_vector_ge("GetPixel(uv2)*c.x", 2));
+        // Should be false: scalar-only expression
+        assert!(!is_likely_vector_ge("0.5 + 0.5*normalize_fake", 2));
+        // Should be false: starts with length() wrapping vec2
+        assert!(!is_likely_vector_ge("length(uv - vec2(0.5))", 2));
+        // Should be true: contains roam_cos
+        assert!(is_likely_vector_ge("uv.y*hlsl_pow(1.0,8.0)*roam_cos", 4));
+        // Should be false: bare variable name
+        assert!(!is_likely_vector_ge("uv_in", 3));
+        // Should be false: lum() wrapping tex2D (space before paren)
+        assert!(!is_likely_vector_ge("lum (tex2D(s, uv))", 2));
+        // Should be false: lum() wrapping tex2D (no space)
+        assert!(!is_likely_vector_ge("lum(tex2D(s, uv))", 2));
+        // Should be false: length wrapping vec2 expr
+        assert!(!is_likely_vector_ge("length(uv - vec2(0.5))", 2));
+        // Should be false: saturate() with trailing arithmetic — has vec3()
+        // but we deliberately don't check vec constructors.
+        assert!(!is_likely_vector_ge("saturate(b1-b2)*5.40*vec3(1.0,0.7,0.3)", 2));
+        // Should be false: same reason
+        assert!(!is_likely_vector_ge("saturate(b1-b2)*5.40*vec3(1.0,0.7,0.3)", 3));
+        // Should be false: tex2D wrapped in lum (with space)
+        assert!(!is_likely_vector_ge("lum (tex2D(s, uv))", 2));
+        // Should be false: tex2D wrapped in lum (no space)
+        assert!(!is_likely_vector_ge("lum(tex2D(s, uv))", 2));
+        // Should be true: tex2D directly (vec4)
+        assert!(is_likely_vector_ge("tex2D(s, uv)", 2));
+        // Should be true: tex2D multiplied
+        assert!(is_likely_vector_ge("tex2D(s, uv)*c.x", 2));
+        // Should be false: tex2D wrapped in length
+        assert!(!is_likely_vector_ge("length(tex2D(s, uv))", 2));
+        // Should be false: scalar function with trailing parens matching correctly
+        assert!(!is_likely_vector_ge("saturate((bass-0.9)*13.0)", 2));
+    }
+
+    #[test]
+    fn test_fix_vector_truncation_trivial() {
+        // float = vec3 from GetPixel → truncate with .x
+        let input = "float gx1 = GetPixel(uv2)*c.x;\n";
+        let expected = "float gx1 = (GetPixel(uv2)*c.x).x;\n";
+        assert_eq!(fix_vector_truncation(input), expected);
+
+        // float = scalar expression → untouched
+        let input = "float t = saturate((bass-0.9)*13.0);\n";
+        assert_eq!(fix_vector_truncation(input), input);
+
+        // vec2 = vec2 → untouched
+        let input = "vec2 uv = uv_in;\n";
+        assert_eq!(fix_vector_truncation(input), input);
+
+        // Re-assignment truncation
+        let input = "float gx1;\ngx1 = GetPixel(uv2).x;\n";
+        assert_eq!(fix_vector_truncation(input), input);
     }
 
     #[test]
@@ -2985,5 +3222,42 @@ void main() {
             // Assert it has a custom warp shader (so it skips the video echo node)
             assert!(preset.warp_shader.is_some());
         }
+    }
+
+    /// Categorize remaining failures.
+    #[test]
+    fn debug_invalid_store_types() {
+        use std::collections::HashMap;
+        let dir = std::path::Path::new("presets/debugging/milkdrop");
+        let mut cats: HashMap<String, Vec<String>> = HashMap::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "milk") { continue; }
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            let preset = match super::parse_milk_file(&path) { Ok(p) => p, Err(_) => continue };
+            for (label, hlsl, is_warp) in [
+                ("WARP", &preset.warp_shader, true),
+                ("COMP", &preset.composite_shader, false),
+            ] {
+                let hlsl = match hlsl { Some(h) => h, None => continue };
+                let glsl = super::translate_milkdrop_hlsl_to_glsl(hlsl, is_warp, false, Some(&preset));
+                if let Err(e) = super::transpile_milkdrop(&glsl, false, !is_warp) {
+                    let s = format!("{:?}", e);
+                    let cat = if s.contains("InvalidBinaryOperandTypes") { "BinaryOp" }
+                    else if s.contains("LocalVariable") || s.contains("InitializerType") { "LocalOrInitType" }
+                    else if s.contains("InvalidIndexType") { "IndexType" }
+                    else if s.contains("InvalidToken") || s.contains("ExpectedToken") { "Token" }
+                    else if s.contains("SemanticError") {
+                        if s.contains("FieldLookup") { "FieldLookup" }
+                        else { "SemanticOther" }
+                    } else { "Other" };
+                    cats.entry(cat.to_string()).or_default().push(format!("{}/{}", label, name));
+                }
+            }
+        }
+        let mut sorted: Vec<_> = cats.into_iter().collect();
+        sorted.sort_by_key(|b| std::cmp::Reverse(b.1.len()));
+        for (c, n) in &sorted { println!("cat: {:30} {:3}", c, n.len()); }
     }
 }

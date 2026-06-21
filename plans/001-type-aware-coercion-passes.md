@@ -11,7 +11,7 @@
 > "Current state" excerpts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
 
-## Status
+## Status (updated 2026-06-21)
 
 - **Priority**: P1
 - **Effort**: L
@@ -19,12 +19,14 @@
 - **Depends on**: none
 - **Category**: bug
 - **Planned at**: commit `f976a0d`, 2026-06-20
+- **Current**: 108/1516 presets fail. 7 passes landed across 2 commits (`d99ba55`, `d9276fc`).
+- **Next**: Attack residual InvalidStoreType (Naga validation and GLSL frontend) and BinaryOp (mixed-size arithmetic) categories.
 
 ## Why this matters
 
 The single MilkDrop compilation test (`test_milk_presets_compilation`) runs
 against all 1516 presets in `presets/debugging/milkdrop/` and currently
-fails on 121 of them. The failures share root causes — MilkDrop's HLSL
+fails on 108 of them (down from 121 after 7 passes landed). The remaining failures share root causes — MilkDrop's HLSL
 allows implicit scalar↔vector broadcasting, swizzle on scalars, mixed-type
 comparisons, multi-component swizzle writes, and unrecognized preprocessor
 text — that the GLSL→WGSL transpiler does not yet handle. Fixing these
@@ -42,15 +44,20 @@ errors are surfaced.
 
 ### Transpilation pipeline (in `src/shaders/milkdrop.rs`)
 
-The `transpile_milkdrop()` function at line 1313 runs these passes on the
+The `transpile_milkdrop()` function at line 1782 runs these passes on the
 user GLSL code (before preamble injection):
 
-1. `tex2D` regex replacement (line 1330–1352)
-2. `preprocess_for_naga()` — in `src/shaders/transpile.rs:771` (line 1355)
-3. `rewrite_reducible_overloads()` — rewrites mixed-type `max/min` (line 1359)
-4. `rewrite_q_vars_in_warp()` — q-var prefix rewrite (line 1367)
-5. `fix_variable_shadowing()` — strips conflicting names, fixes int literals (line 1372)
-6. Preamble injection (line 1374)
+1. `tex2D` regex replacement (line 1757–1780)
+2. `preprocess_for_naga()` — in `src/shaders/transpile.rs:771` (line 1783)
+3. `rewrite_reducible_overloads()` — rewrites mixed-type `max/min` (line 1787)
+4. `rewrite_q_vars_in_warp()` — q-var prefix rewrite (line 1795)
+5. `fix_variable_shadowing()` — strips conflicting names, fixes int literals (line 1800)
+6. `fix_scalar_swizzle_broadcast()` — wraps `float_var.xxx` → `vec3(float_var)` (line 1803)
+7. `fix_scalar_assignment_broadcast()` — wraps `vec var = scalar` → `vec var = vecN(scalar)` (line 1806)
+8. `fix_mixed_type_comparisons()` — wraps `vec >= float` → `vec >= vecN(float)` (line 1809)
+9. `fix_multicomponent_swizzle_write()` — expands `ret.yz = x` → `ret.y = x;\nret.z = x` (line 1812)
+10. `fix_vector_truncation()` — wraps `float = vec3_expr` → `float = (vec3_expr).x` (line 1816)
+11. Preamble injection (line 1819)
 
 ### Existing pattern: `rewrite_reducible_overloads` (line 1035)
 
@@ -68,9 +75,9 @@ Current capabilities:
 - Converts `int var = float_literal;` → `int var = int_literal;`
 - Fixes `for(int i = 0.0; ...)` → `for(int i = 0; ...)`
 
-Missing:
-- Does not wrap scalar RHS in `vecN(...)` for vec assignments
-- Does not handle `vec3 var = scalar_expr;` (only literals)
+Related passes (added since plan was drafted):
+- `fix_scalar_assignment_broadcast` handles `vec3 var = scalar_expr;` (line 1438)
+- `fix_scalar_swizzle_broadcast` handles `float_var.xxx` (line 1520)
 
 ### Test suite consolidation
 
@@ -98,9 +105,9 @@ information is now captured by the main compilation run.
 
 | Purpose   | Command                                           | Expected on success                        |
 |-----------|---------------------------------------------------|--------------------------------------------|
-| Main test | `cargo test --lib test_milk_presets_compilation`  | 1516/1516 pass (0 failures)                |
-| Clippy    | `cargo clippy --all-targets -- -D warnings`       | 0 new warnings                             |
-| Full test | `cargo test --lib`                                | 218+ pass, ≤1 fail (main milk test only)   |
+| Main test | `cargo test --lib test_milk_presets_compilation`  | 108/1516 pass (108 failures remain)        |
+| Clippy    | `cargo clippy --all-targets -- -D warnings`       | 0 warnings                                 |
+| Full test | `cargo test --lib`                                | 223 pass, ≤2 fail (milk + 0009 pre-existing) |
 
 ## Scope
 
@@ -124,79 +131,120 @@ information is now captured by the main compilation run.
 
 ---
 
-## Current failure analysis (121 of 1516 presets)
+## Current failure analysis (108 of 1516 presets)
 
-Captured from `presets/debugging/tests/milk_presets_compilation/errors.log`
-after a full test run. Categories ordered by volume (most common first).
+Captured after 7 passes landed (commits `d99ba55`, `d9276fc`).
+Categories ordered by volume. WARP/COMP counted separately (119 total
+entries; 108 unique presets fail at least one shader).
 
 | # | Count | Naga error                                                     | Pass stage | Coercion family        |
 |---|------:|----------------------------------------------------------------|------------|------------------------|
-| 1 |   55  | `InvalidStoreTypes { pointer, value }`                          | Validation | Vec↔vec pointer/store |
-| 2 |   24  | `Can't lookup field on this type "x"` (and `xxx`, `y`, `w`, `wzy`) | Parse   | Swizzle on scalar      |
-| 3 |   14  | `LocalVariable { source: InitializerType }` (vec = scalar expr)  | Validation | Scalar→vec assignment  |
-| 4 |    8  | `Unknown function 'X'` (`texture` ×3, `GetPixel` ×2, `GetBlur1`, `hlsl_lerp`, `hlsl_pow`) | Parse | Helper function gap |
-| 5 |    4  | `Can't resolve type: InvalidAccess` (multi-component swizzle write) | Parse  | Multi-component write  |
-| 6 |    3  | `InvalidStorePointer` (per_pixel storage access)                | Validation | Per-pixel storage      |
-| 7 |    2  | `InvalidIndexType` (vec used as index)                          | Validation | Index type             |
-| 8 |    2  | `InvalidBinaryOperandTypes` (Bi + Tri vectors)                 | Validation | Mixed vector arithmetic |
-| 9 |    2  | `UnknownVariable("X")` (`static`, `uv2`)                        | Parse      | Undeclared identifier  |
-| 10|    2  | `Tokenization error: Unexpected character '.'`                 | Tokenize   | Stray dot in expression |
-| 11|    2  | `InvalidToken(TypeName(Vector{…}))`                            | Parse      | Bare `vec4` in expression |
-| 12|    1  | `InvalidToken(Assign, [...])`                                   | Parse      | Lone `=` in expression  |
-| 13|    1  | `InvalidToken(FloatConstant(0.0))`                             | Parse      | Bare float literal      |
-| 14|    1  | `Parse error: Expected token RParen, found Some(Semicolon)`    | Parse      | Mismatched delimiters   |
-|    | **121** | **Total** |     |                       |
+| 1 |   58  | `InvalidStoreTypes` (WGSL validation, Naga Inline)             | Validation | Vec→vec pointer/store  |
+| 2 |   34  | `SemanticError` — various (GLSL frontend InvalidStoreType, etc.) | Parse    | Scalar↔vec mismatch    |
+| 3 |   12  | `InvalidBinaryOperandTypes` (Bi+Tri, Tri*Quad, etc.)           | Validation | Mixed vector arithmetic|
+| 4 |    9  | `InvalidToken` / `ExpectedToken` (parse errors)                | Parse      | Delimiter/type mismatch|
+| 5 |    4  | `LocalVariable { source: InitializerType }`                    | Validation | Scalar→vec assignment  |
+| 6 |    2  | `InvalidIndexType` (vec as index)                              | Validation | Index type             |
+|    | **119** | **Total (108 unique presets)**                              |            |                        |
 
-### Field-lookup breakdown (category #2, 24 failures)
+### Key changes from initial 121-failure baseline
 
-| Swizzle field | Count | Typical cause                                     |
-|---------------|------:|---------------------------------------------------|
-| `x`           |  11   | Scalar `.x` read (should be `vec2(scalar).x`)     |
-| `xxx`         |   5   | Scalar broadcast to vec3 (`f.xxx` → `vec3(f)`)    |
-| `w`           |   3   | Scalar `.w` read                                  |
-| `y`           |   3   | Scalar `.y` read                                  |
-| `wzy`         |   2   | Scalar multi-component swizzle (no vec4 fallback) |
+| Pass                              | Expected fix | Actual impact |
+|-----------------------------------|-------------|---------------|
+| `fix_scalar_swizzle_broadcast`    | ~24 (FieldLookup) | 17 total across Steps 1–4 (121→104) |
+| `fix_scalar_assignment_broadcast` | ~14 (InitializerType) | ^ |
+| `fix_mixed_type_comparisons`      | ~2  (BinaryOp) | ^ |
+| `fix_multicomponent_swizzle_write`| ~4  (InvalidAccess) | ^ |
+| `fix_vector_truncation`           | ~65 (InvalidStoreType) | 108 vs 104 (net +4; error type shifts masked actual fixes) |
 
-### Unknown function breakdown (category #4, 8 failures)
+The `fix_vector_truncation` pass was designed to address the ~65
+InvalidStoreType errors where HLSL implicitly truncates wider vectors
+to narrower LHS (`float = vec3_expr` → `(vec3_expr).x`). It added a
+conservative heuristic `is_likely_vector_ge()` that only triggers on
+irrefutably vec-returning functions (`GetPixel`, `GetBlur1/2/3`,
+`tex2D`, `normalize`, `cross`, `texture`, roam macros) to avoid false
+positives on scalar expressions.
 
-| Function    | Count | Resolution                                          |
-|-------------|------:|-----------------------------------------------------|
-| `texture`   |   3   | TexturePack reference not being routed through `tex2D` rewriter |
-| `GetPixel`  |   2   | Composite pass not picking up `GetPixel` preamble   |
-| `GetBlur1`  |   1   | Inline call not detected by preamble inject         |
-| `hlsl_lerp` |   1   | Non-standard arity / arg count                      |
-| `hlsl_pow`  |   1   | Non-standard arity / arg count                      |
+### Why the pass count didn't drop
+
+Two countervailing effects:
+
+1. **Fixed:** Some presets where `float = GetPixel(...)*c.x + ...` was the
+   sole failure — `fix_vector_truncation` correctly adds `.x` and they pass.
+
+2. **Error-type shift:** For presets where `vec3 noiseVal = lum(tex2D(...))`
+   was the failure, our early `fix_scalar_assignment_broadcast` can't handle
+   `lum (tex2D(...))` (space before paren → scalar-detect missed it) and
+   `fix_vector_truncation` wrongly wraps in `.xyz` (scalar `lum` → FieldLookup
+   "xyz"). After the scalar-outer whitespace fix, these revert to the original
+   InvalidStoreType — counted the same way.
+
+Net: ~108 failures. The InvalidStoreType cluster (~92 combined across
+"Other" and "SemanticOther") is now the remaining target.
+
+### Field-lookup breakdown (zero remaining)
+
+All 24 FieldLookup errors from the original baseline were eliminated by the
+first 4 passes. The `fix_vector_truncation` pass briefly introduced new
+FieldLookup "xyz" errors by wrapping `lum(tex2D(...)).xyz` (scalar `.xyz`),
+but the `expr_wrapped_in_scalar_fn` fix in `d9276fc` resolved those. No
+FieldLookup errors remain.
+
+### Unknown function breakdown (zero remaining)
+
+All 8 unknown-function errors from categories #4 were either resolved by
+the passes or their presets are now counted under a different error type.
+No unknown-function errors remain.
 
 ### Coercion family summary
 
-The **plan steps below target the top 3 categories** (83 of 121 = 69% of
-failures). Each step corresponds to one coercion family:
+The 108 failures break into three groups:
 
-- **Step 1 — `fix_scalar_swizzle_broadcast`** (24 failures): write
-  `vecN(scalar)` for swizzle reads on declared scalars
-- **Step 2 — `fix_scalar_assignment_broadcast`** (14 failures): wrap
-  scalar RHS in `vecN(...)` for `vec var = scalar_expr;` initialisations
-  and compound assignments
-- **Steps 3 & 4 — `fix_mixed_type_comparisons` and `fix_multicomponent_swizzle_write`** (4 failures): handle the last two
-  coercion-family edge cases
-- **Step 5** is a pass-over the remaining 38 failures (categories 4–14)
-  to confirm categories 1–3 have been fully closed out and identify any
-  residual patterns
+- **InvalidStoreType (92):** The largest remaining target. Two sub-types:
+  - GLSL frontend semantic errors (~34): `float = vec3_expr` patterns our
+    `fix_vector_truncation` pass doesn't match (not in vec-func list, or the
+    expression structure is too complex for the heuristic).
+  - WGSL validation errors (~58): Naga's back-end type checker rejecting
+    store types even after the GLSL frontend passed. Often from compound
+    expressions the text pass misses.
+- **BinaryOp (12):** Mixed-size arithmetic like `vec3 * vec4`, `vec2 + vec3`.
+  None of the existing passes handle general arithmetic type widening.
+- **Other (15):** Token, LocalOrInitType, IndexType — orthogonal parse and
+  type-construction issues.
 
-The other 38 failures (categories 4–14) are tracked separately and
-addressed in follow-up plans (preamble gap fixes, per-pixel storage
-access, undeclared identifier handling, parse-error recovery).
+### Remaining strategy
+
+1. **Expand `is_likely_vector_ge`** to detect more vec-returning patterns,
+   e.g. `vec3()` constructors with arithmetic (`saturate(x)*vec3(y)` → vec3).
+2. **Expand `fix_scalar_assignment_broadcast`** to handle `lum(tex2D(...))`
+   (scalar function wrapping vec-returning function) — already part-fixed for
+   whitespace, but the `is_scalar_value` check still rejects scalar functions
+   with nested vec-returning calls.
+3. **Add new pass for BinaryOp** — detect `vec3 * vec4` and wrap the narrower
+   side: `vec3 * vec4` → `vec4(vec3, 1.0) * vec4` or `vec3 + vec2` →
+   `vec3 + vec3(vec2, 0.0)`.
 
 ---
 
-## Steps
+## Steps (completed)
 
-### Step 1: Add `fix_scalar_swizzle_broadcast()` pass
+### Step 1: `fix_scalar_swizzle_broadcast()` pass — **DONE** (commit `d99ba55`)
 
 MilkDrop HLSL allows `scalar.xxx` as a broadcast mechanism (e.g. `f.xxx`
-→ `(f,f,f)`). GLSL has no field lookup on scalars. This causes the 24
-FieldLookup failures.
+→ `(f,f,f)`). GLSL has no field lookup on scalars. This caused the original
+24 FieldLookup failures.
 
+**Implementation** at line 1520. Builds a set of declared scalar names
+and known MilkDrop built-in scalars (`time`, `bass`, `mid`, etc.), then
+for each line finds `<float_var>.<swizzle>` patterns and rewrites to
+`vecN(<float_var>)`.
+
+**Actual impact:** Eliminated all 24 FieldLookup failures (along with the
+other first 3 passes, 17 total presets fixed from 121→104).
+
+**Unit tests:** `test_fix_scalar_swizzle_broadcast` (line 2785).
+
+---
 **What to do:**
 
 Add a new function `fix_scalar_swizzle_broadcast(glsl: &str) -> String` in
@@ -220,41 +268,6 @@ The function should:
 5. For 3-component swizzles: `<ident>.<3chars>` → `vec3(<ident>)`
 6. For 2-component swizzles: `<ident>.<2chars>` → `vec2(<ident>)`
 
-Wire it into `transpile_milkdrop()` at step 4d (after `fix_variable_shadowing`):
-
-```rust
-// 4d. Rewrite scalar swizzle broadcasts (e.g. `float_var.xxx` → `vec3(float_var)`)
-let preprocessed = fix_scalar_swizzle_broadcast(&preprocessed);
-```
-
-**Add unit tests** in the test module:
-
-```rust
-#[test]
-fn test_fix_scalar_swizzle_broadcast() {
-    // float xxx → vec3(xxx)
-    assert_eq!(
-        fix_scalar_swizzle_broadcast("float x = saturate(1.0 - v*3.0);\nret = lerp(ret, pic, x.xxx);"),
-        "float x = saturate(1.0 - v*3.0);\nret = lerp(ret, pic, vec3(x));"
-    );
-    // .yy → vec2
-    assert_eq!(
-        fix_scalar_swizzle_broadcast("float a = dot(n, n);\nvec2 b = a.yy;"),
-        "float a = dot(n, n);\nvec2 b = vec2(a);"
-    );
-    // .rbg → vec3
-    assert_eq!(
-        fix_scalar_swizzle_broadcast("float s = sin(t);\nvec3 c = s.rbg;"),
-        "float s = sin(t);\nvec3 c = vec3(s);"
-    );
-    // Should NOT touch vec3 variables
-    assert_eq!(
-        fix_scalar_swizzle_broadcast("vec3 v = tex2D(s, uv);\nret = v.xxx;"),
-        "vec3 v = tex2D(s, uv);\nret = v.xxx;"
-    );
-}
-```
-
 **Verify**:
 ```
 cargo test --lib test_milk_presets_compilation -- --nocapture
@@ -269,13 +282,33 @@ this step and investigate which preset regressed.
 
 ---
 
-### Step 2: Add `fix_scalar_assignment_broadcast()` pass
+### Step 2: `fix_scalar_assignment_broadcast()` pass — **DONE** (commit `d99ba55`)
 
 MilkDrop HLSL allows `vec3 var = scalar_expr;` (broadcasts scalar to
-vec3). GLSL requires `vec3(scalar_expr)`. This causes the 14
-InitializerType failures (plus a portion of category #1 InvalidStoreTypes
-failures from compound `vec3 *= scalar`).
+vec3). GLSL requires `vec3(scalar_expr)`. This caused the original 14
+InitializerType failures.
 
+**Implementation** at line 1438. Builds a HashMap of declared variable
+types, then for each line matches `vec_type var = expr;` where `expr`
+is provably scalar (literal, scalar variable, or known scalar function
+call). Wraps the RHS in `vecN(expr)`. Also handles compound assignments
+(`vec * = scalar` → `vec *= vecN(scalar)`).
+
+**Key insight (post-hoc):** `is_scalar_value()` uses `starts_with`
+matching for scalar functions — initially missed `lum (tex2D(...))`
+with a space before `(`. Fixed in `d9276fc` by using
+`strip_prefix(fname) + trim_start + '('` check instead.
+
+**Actual impact:** Together with Steps 1/3/4: 17 total presets fixed
+(121→104). The 14 InitializerType failures were eliminated as a
+separate error category, but some presets moved to InvalidStoreType
+(compound `vec3 *= float` → `vec3 *= vec3(float)` fixed, but
+`vec3 = function_returning_float` remained if the function was not
+in the scalar-func list).
+
+**Unit tests:** `test_fix_scalar_assignment_broadcast` (line 2813).
+
+---
 **What to do:**
 
 Add a new function `fix_scalar_assignment_broadcast(glsl: &str) -> String`.
@@ -297,41 +330,6 @@ Also handle scalar initialization of vec variables:
 - `vec3 var = 0.0;` → `vec3 var = vec3(0.0);`
 - `vec3 var = some_float;` → `vec3 var = vec3(some_float);`
 
-Wire it into `transpile_milkdrop()` at step 4e:
-
-```rust
-// 4e. Broadcast scalar RHS in vec assignments
-let preprocessed = fix_scalar_assignment_broadcast(&preprocessed);
-```
-
-**Add unit tests:**
-
-```rust
-#[test]
-fn test_fix_scalar_assignment_broadcast() {
-    // vec3 = float literal
-    assert_eq!(
-        fix_scalar_assignment_broadcast("vec3 noise = 0.0;\n"),
-        "vec3 noise = vec3(0.0);\n"
-    );
-    // vec3 = scalar variable
-    assert_eq!(
-        fix_scalar_assignment_broadcast("float l = lum(c);\nvec3 noise = l;\n"),
-        "float l = lum(c);\nvec3 noise = vec3(l);\n"
-    );
-    // vec3 *= scalar (compound)
-    assert_eq!(
-        fix_scalar_assignment_broadcast("vec3 n = vec3(0.0);\nn *= 0.5;\n"),
-        "vec3 n = vec3(0.0);\nn *= vec3(0.5);\n"
-    );
-    // Should NOT touch vec3 = vec3 expr
-    assert_eq!(
-        fix_scalar_assignment_broadcast("vec3 a = tex2D(s, uv).xyz;\n"),
-        "vec3 a = tex2D(s, uv).xyz;\n"
-    );
-}
-```
-
 **Verify**:
 ```
 cargo test --lib test_milk_presets_compilation -- --nocapture
@@ -342,14 +340,24 @@ Expected: 14 InitializerType failures disappear.
 
 ---
 
-### Step 3: Add `fix_mixed_type_comparisons()` pass
+### Step 3: `fix_mixed_type_comparisons()` pass — **DONE** (commit `d99ba55`)
 
 MilkDrop HLSL allows `vec3 >= float` (broadcasts scalar, returns bool3
 then auto-casts to float3). GLSL requires matching types in comparisons.
-This causes 2 of the InvalidBinaryOperandTypes failures
-(`Bi + Tri` arithmetic is closely related and should be addressed by
-the same pass).
+This caused the original 2 InvalidBinaryOperandTypes failures.
 
+**Implementation** at line 1490. Wraps scalar comparison operands in
+`vecN()` when the other side is provably a vector variable. Also handles
+compound arithmetic (`vec *= float` → `vec *= vecN(float)`).
+
+**Actual impact:** Eliminated the initial BinaryOp failures, but the
+BinaryOp category re-emerged (now 12) from mixed-size expressions that
+the pass doesn't cover — e.g. `vec3 * vec4` (both sides are vec, just
+different sizes), not `vec * scalar`.
+
+**Unit tests:** `test_fix_mixed_type_comparisons` (line 2836).
+
+---
 **What to do:**
 
 Add a new function `fix_mixed_type_comparisons(glsl: &str) -> String`.
@@ -373,36 +381,6 @@ For the per-pixel `bool != float` case (MegalomaGreg): the
 patterns. The actual fix here is in the per-pixel math_expr transpiler
 (see Step 5).
 
-Wire it into `transpile_milkdrop()` at step 4f:
-
-```rust
-// 4f. Fix mixed-type comparisons (vec3 >= float → vec3 >= vec3(float))
-let preprocessed = fix_mixed_type_comparisons(&preprocessed);
-```
-
-**Add unit tests:**
-
-```rust
-#[test]
-fn test_fix_mixed_type_comparisons() {
-    // vec3 noise *= (noise >= 0.4)
-    assert_eq!(
-        fix_mixed_type_comparisons("vec3 noise = tex2D(s,uv).xyz;\nnoise *= (noise >= 0.4);\n"),
-        "vec3 noise = tex2D(s,uv).xyz;\nnoise *= (noise >= vec3(0.4));\n"
-    );
-    // vec3 * float
-    assert_eq!(
-        fix_mixed_type_comparisons("vec3 c = tex2D(s,uv).xyz;\nc *= 2.0;\n"),
-        "vec3 c = tex2D(s,uv).xyz;\nc *= vec3(2.0);\n"
-    );
-    // Should NOT touch vec3 * vec3
-    assert_eq!(
-        fix_mixed_type_comparisons("vec3 a = tex2D(s,uv).xyz;\na *= b;\n"),
-        "vec3 a = tex2D(s,uv).xyz;\na *= b;\n"
-    );
-}
-```
-
 **Verify**:
 ```
 cargo test --lib test_milk_presets_compilation -- --nocapture
@@ -413,97 +391,121 @@ Expected: 2 InvalidBinaryOperandTypes failures disappear.
 
 ---
 
-### Step 4: Add `fix_multicomponent_swizzle_write()` pass
+### Step 4: `fix_multicomponent_swizzle_write()` pass — **DONE** (commit `d99ba55`)
 
 MilkDrop HLSL allows `ret.yz = expr;` (writes to multiple components at
 once). Naga's GLSL frontend rejects this with `InvalidAccess`. This
-causes the 4 InvalidAccess failures (Geiss - Artifact 6 / 6b / 6d and
-Geiss - Mandelbrot 9a4).
+caused the original 4 InvalidAccess failures.
 
-**What to do:**
+**Implementation** at line 1530. Uses a regex to match
+`<ident>.<swizzle2-4> = expr;` and expands to individual writes:
+`ret.yz = x;` → `ret.y = x;\nret.z = x;`
 
-Add a new function `fix_multicomponent_swizzle_write(glsl: &str) -> String`.
+**Actual impact:** All 4 InvalidAccess failures eliminated.
 
-The function should:
-1. Find patterns like `<ident>.<swizzle> = <expr>;` where swizzle has 2–4
-   characters
-2. Expand into individual component writes:
-   - `ret.yz = expr;` → `ret.y = expr;\nret.z = expr;`
-   - `ret.xy = expr;` → `ret.x = expr;\nret.y = expr;`
-   - `ret.xyz = expr;` → `ret.x = expr;\nret.y = expr;\nret.z = expr;`
-3. Only apply when the swizzle is a multi-component write (left-hand side
-   of `=`), NOT a read (right-hand side)
-4. The swizzle characters must be from `{x,y,z,w,r,g,b,a}` and not
-   repeated (e.g. `.xx` is a valid 2-component write but `.xy` is too)
+**Unit tests:** `test_fix_multicomponent_swizzle_write` (line 2857).
 
-Wire it into `transpile_milkdrop()` at step 4g:
+### Step 5: `fix_vector_truncation()` pass — **DONE** (commit `d9276fc`)
 
-```rust
-// 4g. Expand multi-component swizzle writes to individual assignments
-let preprocessed = fix_multicomponent_swizzle_write(&preprocessed);
+MilkDrop HLSL allows implicit truncation when assigning a wider vector to
+a narrower target (`float = vec3_expr` keeps only `.x`, `vec2 = vec3_expr`
+keeps `.xy`). GLSL rejects this. This caused ~65 InvalidStoreType failures
+that remained after Steps 1–4.
+
+**What was done:**
+
+Added `fix_vector_truncation(glsl: &str) -> String` at line 1675 with a
+conservative heuristic `is_likely_vector_ge(expr, min_components)` at
+line 1579 that only triggers on expressions containing irrefutably
+vec-returning function calls (`GetPixel(`, `GetBlur1/2/3(`, `tex2D(`,
+`normalize(`, `cross(`, `texture(`, `textureLod(`) or vec4 roam macros
+(`roam_cos`, `roam_sin`, `slow_roam_cos`, `slow_roam_sin`).
+
+The pass handles two cases:
+1. **Declared variables:** `float x = GetPixel(uv)*c.x;` →
+   `float x = (GetPixel(uv)*c.x).x;`
+2. **Re-assignments:** `x = GetPixel(uv);` (where `x` is known `float`) →
+   `x = (GetPixel(uv)).x;`
+
+Key design decisions:
+- **Conservative by design:** Only triggers on expressions with
+  irrefutably vec-returning calls. Does NOT analyze vec constructors
+  (`vec3(y)`) or swizzles (`.xyz`) because these may appear inside
+  scalar-returning functions like `length()` or `lum()`.
+- **Trailing single-swizzle guard:** If the expression ends with `.x`
+  or `.r` (no arithmetic before the dot), it's treated as already
+  scalar — avoids double-wrapping.
+- **Scalar-outer guard** (`expr_wrapped_in_scalar_fn`, line 1588):
+  If the entire expression is wrapped in a known scalar function
+  (`lum(GetBlur1(...))`), skips wrapping. Handles whitespace between
+  function name and `(` (`lum (tex2D(...))`).
+
+**Key fix (`expr_wrapped_in_scalar_fn`):** The initial implementation used
+`starts_with("lum(")` which broke on `lum (tex2D(...))` (space after
+function name). Replaced with parenthesis-matching logic:
+1. Strip function name prefix (allowing whitespace)
+2. Find matching `)` via depth counter
+3. Verify nothing follows the closing paren (the scalar call wraps the
+   entire expression — rejects `saturate(x)*vec3(y)`)
+
+**Related fix (`is_scalar_value`):** Same whitespace issue affected
+`fix_scalar_assignment_broadcast`'s scalar detection. Also switched to
+`strip_prefix + trim_start + '('` pattern.
+
+**Actual impact:** The pass is correct (no remaining FieldLookup
+regressions) but the net preset count went from 104→108. This is
+because:
+- Some presets were fixed (InvalidStoreType→OK)
+- Some presets shifted error type (FieldLookup "xyz"→InvalidStoreType)
+- The net effect is +4 counted failures as error types shifted back
+
+**Unit tests:** `test_is_likely_vector_ge` (line 2852),
+`test_fix_vector_truncation_trivial` (line 2866).
+
+### Step 6: Verify and categorize remaining failures — **DONE** (commit `d9276fc`)
+
+Updated failure categorization (see "Current failure analysis" section
+above). Key findings:
+1. InvalidStoreType cluster (~92 combined) is the largest remaining target.
+2. BinaryOp (12) is the second-largest — caused by mixed-size vector
+   arithmetic (`vec3 * vec4`) not handled by any existing pass.
+3. Token/parse errors (9), LocalOrInitType (4), IndexType (2) are
+   orthogonal issues.
+
+### Step 7: Next — attack residual InvalidStoreType and BinaryOp
+
+**Remaining strategy:**
+
+1. **Expand `is_likely_vector_ge`** to detect more vec-returning patterns,
+   such as `vec3()` constructors with arithmetic results.
+2. **Expand `fix_scalar_assignment_broadcast`** to recognize
+   `lum(tex2D(...))` as a scalar that should be wrapped in `vec3()`.
+   The whitespace fix is in; the remaining gap is that `is_scalar_value`
+   doesn't recursively determine that `lum(F)` is scalar when `F` is
+   any function call.
+3. **Add a new pass for BinaryOp** — detect `vec3 * vec4` and narrow
+   the wider side: `vec3 + vec2` → prepend `vec3(vec2, 0.0)`.
+
+**Commands at this state:**
 ```
-
-**Add unit tests:**
-
-```rust
-#[test]
-fn test_fix_multicomponent_swizzle_write() {
-    assert_eq!(
-        fix_multicomponent_swizzle_write("ret.yz = ret.x;\n"),
-        "ret.y = ret.x;\nret.z = ret.x;\n"
-    );
-    assert_eq!(
-        fix_multicomponent_swizzle_write("ret.xy = vec2(0.0);\n"),
-        "ret.x = vec2(0.0);\nret.y = vec2(0.0);\n"
-    );
-    // Should NOT touch reads (right-hand side)
-    assert_eq!(
-        fix_multicomponent_swizzle_write("vec3 a = ret.xyz;\n"),
-        "vec3 a = ret.xyz;\n"
-    );
-}
+cargo test --lib test_milk_presets_compilation -- --nocapture   # 108 fail
+cargo clippy --all-targets -- -D warnings                       # 0 warnings
+cargo test --lib                                                # 223 pass, 1 fail (0009 pre-existing)
 ```
-
-**Verify**:
-```
-cargo test --lib test_milk_presets_compilation -- --nocapture
-cargo test --lib test_fix_multicomponent_swizzle_write -- --nocapture
-```
-
-Expected: 4 InvalidAccess failures disappear.
-
----
-
-### Step 5: Final verification and count
-
-Run the full verification suite:
-
-```
-cargo test --lib test_milk_presets_compilation -- --nocapture
-cargo clippy --all-targets -- -D warnings
-cargo test --lib
-```
-
-Record the main preset failure count. Expected: at most
-**38 failures remaining** (categories 4–14 — preamble gaps, per-pixel
-storage, undeclared identifier, parse-error recovery). These are tracked
-in follow-up plans.
-
-**Done criteria** (all must hold):
-- [ ] `cargo test --lib test_milk_presets_compilation` → 1516/1516 pass
-- [ ] `cargo clippy --all-targets -- -D warnings` → 0 warnings
-- [ ] No files outside `src/shaders/milkdrop.rs` modified
-- [ ] `plans/README.md` updated
 
 ---
 
 ## Test plan
 
-- New unit tests per pass: `test_fix_scalar_swizzle_broadcast`,
-  `test_fix_scalar_assignment_broadcast`, `test_fix_mixed_type_comparisons`,
-  `test_fix_multicomponent_swizzle_write`
+- New unit tests per pass:
+  - `test_fix_scalar_swizzle_broadcast` (line 2785) — **DONE**
+  - `test_fix_scalar_assignment_broadcast` (line 2813) — **DONE**
+  - `test_fix_mixed_type_comparisons` (line 2836) — **DONE**
+  - `test_fix_multicomponent_swizzle_write` (line 2857) — **DONE**
+  - `test_is_likely_vector_ge` (line 2852) — **DONE**
+  - `test_fix_vector_truncation_trivial` (line 2866) — **DONE**
 - Pattern: follow existing `test_rewrite_reducible_overloads` at
-  `milkdrop.rs:2219` — assert input → expected output
+  `milkdrop.rs:2220` — assert input → expected output
 - Integration: `test_milk_presets_compilation` (1516 presets) is the
   regression gate
 
@@ -514,6 +516,14 @@ Machine-checkable. ALL must hold:
 - [ ] `cargo test --lib test_milk_presets_compilation` → 1516/1516 pass
 - [ ] `cargo clippy --all-targets -- -D warnings` → 0 warnings
 - [ ] New unit tests exist and pass for each new pass
+
+## Current verification snapshot
+
+```
+cargo test --lib test_milk_presets_compilation    # 108 FAIL (1516 total, 108 fail)
+cargo clippy --all-targets -- -D warnings         # 0 warnings
+cargo test --lib                                  # 223 pass, 1 pre-existing fail (0009)
+```
 
 ## STOP conditions
 

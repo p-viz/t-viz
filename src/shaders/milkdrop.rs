@@ -585,10 +585,10 @@ pub fn generate_milkdrop_preamble() -> String {
         "#define aspect vec4(resolution.x / resolution.y, 1.0, 1.0, resolution.y / resolution.x)\n",
     );
     preamble.push_str("#define texsize vec4(resolution.y > 0.0 ? resolution.x * (1080.0 / resolution.y) : resolution.x, 1080.0, 1.0 / (resolution.y > 0.0 ? resolution.x * (1080.0 / resolution.y) : resolution.x), 1.0 / 1080.0)\n");
-    preamble.push_str("#define slow_roam_cos (cos(time*0.005))\n");
-    preamble.push_str("#define slow_roam_sin (sin(time*0.005))\n");
-    preamble.push_str("#define roam_cos (cos(time*0.3))\n");
-    preamble.push_str("#define roam_sin (sin(time*0.3))\n");
+    preamble.push_str("#define slow_roam_cos vec4(cos(time*0.005), cos(time*0.005+1.256), cos(time*0.005+2.256), cos(time*0.005+3.256))\n");
+    preamble.push_str("#define slow_roam_sin vec4(sin(time*0.005), sin(time*0.005+1.256), sin(time*0.005+2.256), sin(time*0.005+3.256))\n");
+    preamble.push_str("#define roam_cos vec4(cos(time*0.3), cos(time*0.3+1.256), cos(time*0.3+2.256), cos(time*0.3+3.256))\n");
+    preamble.push_str("#define roam_sin vec4(sin(time*0.3), sin(time*0.3+1.256), sin(time*0.3+2.256), sin(time*0.3+3.256))\n");
     // Phase 5 backlog: Originally defined as `vec4(0.0)` to match original
     // projectM's MilkDropUniforms layout (rand_preset was historically a vec4
     // describing random preset state). However, several presets in the
@@ -1314,6 +1314,263 @@ fn fix_for_loop_int_init(trimmed: &str) -> String {
     result
 }
 
+/// Build a map from variable name to its declared type ("float", "vec2", "vec3", "vec4").
+/// Includes known MilkDrop built-in scalars.
+fn build_var_types(glsl: &str) -> HashMap<String, String> {
+    let mut vars: HashMap<String, String> = [
+        "time", "bass", "mid", "treble", "total_energy", "spectral_flux",
+        "delta_time", "rad", "ang", "bass_att", "mid_att", "treble_att",
+        "total_energy_att", "use_it",
+    ]
+    .into_iter()
+    .map(|n| (n.to_string(), "float".to_string()))
+    .collect();
+
+    let type_prefixes = ["float ", "vec2 ", "vec3 ", "vec4 "];
+    for line in glsl.lines() {
+        let trimmed = line.trim();
+        for prefix in &type_prefixes {
+            if let Some(rest) = trimmed.strip_prefix(prefix) {
+                let name_part = if let Some(eq_pos) = rest.find('=') {
+                    &rest[..eq_pos]
+                } else if let Some(semi_pos) = rest.find(';') {
+                    &rest[..semi_pos]
+                } else {
+                    rest
+                };
+                let ty = prefix.trim_end();
+                // Handle comma-separated declarations like `float crisp, blur;`
+                for name in name_part.split(',') {
+                    let name = name.trim();
+                    if !name.is_empty() && !name.contains('(') && !name.contains('[') {
+                        vars.insert(name.to_string(), ty.to_string());
+                    }
+                }
+            }
+        }
+    }
+    vars
+}
+
+/// Rewrite scalar swizzle broadcasts like `float_var.xxx` → `vec3(float_var)`,
+/// `float_var.xx` → `vec2(float_var)`, `float_var.x` → `float_var`.
+/// MilkDrop HLSL allows `.xxx` on scalars as a broadcast; GLSL has no field lookup on scalars.
+fn fix_scalar_swizzle_broadcast(glsl: &str) -> String {
+    let var_types = build_var_types(glsl);
+    let re = Regex::new(r"\b([a-zA-Z_]\w*)\.([xyzrgbawXYZRGBAW]{1,4})\b").unwrap();
+
+    re.replace_all(glsl, |caps: &regex::Captures| {
+        let ident = &caps[1];
+        let swizzle = &caps[2];
+        if var_types.get(ident).is_some_and(|t| t == "float") {
+            match swizzle.len() {
+                1 => ident.to_string(),
+                2 => format!("vec2({})", ident),
+                3 => format!("vec3({})", ident),
+                4 => format!("vec4({})", ident),
+                _ => caps[0].to_string(),
+            }
+        } else {
+            caps[0].to_string()
+        }
+    })
+    .to_string()
+}
+
+fn is_scalar_value(expr: &str, var_types: &HashMap<String, String>) -> bool {
+    let e = expr.trim();
+    if e.parse::<f64>().is_ok() {
+        return true;
+    }
+    if let Some(ty) = var_types.get(e) {
+        return ty == "float";
+    }
+    let known_funcs = [
+        "lum(", "dot(", "length(", "sqr(", "above(", "below(", "bnot(", "inv(", "b2n(",
+    ];
+    for f in &known_funcs {
+        if e.starts_with(f) {
+            return true;
+        }
+    }
+    false
+}
+
+fn vec_dim<'a>(name: &str, var_types: &'a HashMap<String, String>) -> Option<&'a str> {
+    var_types
+        .get(name)
+        .map(|s| s.as_str())
+        .filter(|t| *t != "float")
+}
+
+/// Wrap scalar RHS in `vecN(...)` for `vec var = scalar_expr;` initialisations
+/// and compound assignments like `vec *= scalar`.
+fn fix_scalar_assignment_broadcast(glsl: &str) -> String {
+    let var_types = build_var_types(glsl);
+    let mut result = String::with_capacity(glsl.len());
+
+    let assign_re =
+        Regex::new(r"^([a-zA-Z_]\w*)\s*(\*=|/=|\+=|-=|=)\s*(.+);$").unwrap();
+
+    for line in glsl.lines() {
+        let trimmed = line.trim();
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let mut handled = false;
+
+        // Case 1: vec_type var = expr;
+        for prefix in &["vec2 ", "vec3 ", "vec4 "] {
+            if let Some(rest) = trimmed.strip_prefix(prefix)
+                && let Some(eq_pos) = rest.find('=') {
+                    let name = rest[..eq_pos].trim();
+                    let val = rest[eq_pos + 1..].trim_end_matches(';').trim();
+                    if !name.contains(',') && !name.contains('(') && is_scalar_value(val, &var_types)
+                    {
+                        let dim = prefix.trim();
+                        result.push_str(&format!(
+                            "{}{} {} = {}({});\n",
+                            indent, dim, name, dim, val
+                        ));
+                        handled = true;
+                        break;
+                    }
+                }
+        }
+        if handled {
+            continue;
+        }
+
+        // Case 2: var = expr; or var op= expr;
+        if let Some(caps) = assign_re.captures(trimmed) {
+            let var_name = caps.get(1).unwrap().as_str();
+            let op = caps.get(2).unwrap().as_str();
+            let expr = caps.get(3).unwrap().as_str().trim();
+
+            if let Some(dim) = vec_dim(var_name, &var_types)
+                && is_scalar_value(expr, &var_types)
+            {
+                result.push_str(&format!(
+                    "{}{} {} {}({});\n",
+                    indent, var_name, op, dim, expr
+                ));
+                handled = true;
+            }
+        }
+
+        if !handled {
+            result.push_str(line);
+            result.push('\n');
+        }
+    }
+
+    result
+}
+
+/// Fix mixed-type comparisons and arithmetic where a vec variable is compared
+/// with a scalar literal (e.g. `noise >= 0.4` → `noise >= vec3(0.4)`).
+/// Also handles compound assignments (e.g. `c *= 2.0` → `c *= vec3(2.0)`)
+/// as a belt-and-suspenders measure (Step 2 may have already caught these).
+fn fix_mixed_type_comparisons(glsl: &str) -> String {
+    let var_types = build_var_types(glsl);
+    let vec_names: Vec<(String, String)> = var_types
+        .iter()
+        .filter(|(_, ty)| ty.as_str() != "float")
+        .map(|(n, ty)| (n.clone(), ty.clone()))
+        .collect();
+
+    if vec_names.is_empty() {
+        return glsl.to_string();
+    }
+
+    let mut result = String::with_capacity(glsl.len());
+
+    for line in glsl.lines() {
+        let mut processed = line.to_string();
+
+        for (var_name, dim) in &vec_names {
+            let escaped = regex::escape(var_name);
+
+            // Pattern 1: var <comp_op> literal
+            let re_comp = Regex::new(&format!(
+                r"(\b{}\s*(?:>=|<=|>|<|==|!=)\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)",
+                escaped
+            ))
+            .unwrap();
+            processed = re_comp
+                .replace_all(&processed, |caps: &regex::Captures| {
+                    format!("{}{}({})", &caps[1], dim, &caps[2])
+                })
+                .to_string();
+
+            // Pattern 2: literal <comp_op> var
+            let re_comp2 = Regex::new(&format!(
+                r"(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(?:>=|<=|>|<|==|!=)\s*({}\b)",
+                escaped
+            ))
+            .unwrap();
+            processed = re_comp2
+                .replace_all(&processed, |caps: &regex::Captures| {
+                    format!("{}({}) {} {}", dim, &caps[1], &caps[2], var_name)
+                })
+                .to_string();
+
+            // Pattern 3: var <compound_arith> literal (e.g. `c *= 2.0`)
+            let re_compound = Regex::new(&format!(
+                r"(\b{}\s*(?:\*=|/=|\+=|-=))\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)",
+                escaped
+            ))
+            .unwrap();
+            processed = re_compound
+                .replace_all(&processed, |caps: &regex::Captures| {
+                    format!("{} {}({})", &caps[1], dim, &caps[2])
+                })
+                .to_string();
+        }
+
+        result.push_str(&processed);
+        result.push('\n');
+    }
+
+    result
+}
+
+/// Expand multi-component swizzle writes like `ret.yz = expr;` into individual
+/// component assignments (`ret.y = expr;\nret.z = expr;`). MilkDrop HLSL allows
+/// multi-component writes; Naga's GLSL frontend rejects them.
+fn fix_multicomponent_swizzle_write(glsl: &str) -> String {
+    let re = Regex::new(r"\b([a-zA-Z_]\w*)\.([xyzrgbawXYZRGBAW]{2,4})\s*=").unwrap();
+    let mut result = String::with_capacity(glsl.len());
+
+    for line in glsl.lines() {
+        if let Some(caps) = re.captures(line) {
+            let var_name = caps.get(1).unwrap().as_str();
+            let swizzle = caps.get(2).unwrap().as_str();
+            let after_assign = &line[caps.get(0).unwrap().end()..];
+
+            if let Some(semi_pos) = after_assign.find(';') {
+                let expr = after_assign[..semi_pos].trim();
+
+                let mut expanded = String::new();
+                let indent = &line[..line.len() - line.trim_start().len()];
+                for ch in swizzle.chars() {
+                    expanded.push_str(&format!(
+                        "{}{}.{} = {};\n",
+                        indent, var_name, ch, expr
+                    ));
+                }
+                result.push_str(&expanded);
+            } else {
+                result.push_str(line);
+                result.push('\n');
+            }
+        } else {
+            result.push_str(line);
+            result.push('\n');
+        }
+    }
+
+    result
+}
+
 /// Transpile a MilkDrop shader (warp or composite) to WGSL using the
 /// preamble-first approach.
 /// `is_composite` controls whether rad/ang vertex attribute declarations
@@ -1370,6 +1627,18 @@ pub fn transpile_milkdrop(
     // `vec3 X, Y;` then later re-declares `float X = ...;`. GLSL forbids
     // re-declaration in the same scope; MilkDrop's loose typing allows it.
     let preprocessed = fix_variable_shadowing(&preprocessed);
+
+    // 4d. Rewrite scalar swizzle broadcasts (e.g. `float_var.xxx` → `vec3(float_var)`)
+    let preprocessed = fix_scalar_swizzle_broadcast(&preprocessed);
+
+    // 4e. Broadcast scalar RHS in vec assignments (e.g. `vec3 var = 0.0` → `vec3 var = vec3(0.0)`)
+    let preprocessed = fix_scalar_assignment_broadcast(&preprocessed);
+
+    // 4f. Fix mixed-type comparisons (vec3 >= float → vec3 >= vec3(float))
+    let preprocessed = fix_mixed_type_comparisons(&preprocessed);
+
+    // 4g. Expand multi-component swizzle writes to individual assignments
+    let preprocessed = fix_multicomponent_swizzle_write(&preprocessed);
 
     // 5. Inject MilkDrop preamble
     let injected = generate_milkdrop_injection(&preprocessed, tex_wrap, is_composite);
@@ -2331,6 +2600,97 @@ void main() {
         assert_eq!(
             rewrite_reducible_overloads("void main() { vec2 a = _tviz_max_vec2_f(b, 0.5); }"),
             "void main() { vec2 a = _tviz_max_vec2_f(b, 0.5); }"
+        );
+    }
+
+    // ── Type-aware coercion pass tests ──
+
+    #[test]
+    fn test_fix_scalar_swizzle_broadcast() {
+        // float xxx → vec3(xxx)
+        assert_eq!(
+            fix_scalar_swizzle_broadcast("float x = saturate(1.0 - v*3.0);\nret = lerp(ret, pic, x.xxx);"),
+            "float x = saturate(1.0 - v*3.0);\nret = lerp(ret, pic, vec3(x));"
+        );
+        // .yy → vec2
+        assert_eq!(
+            fix_scalar_swizzle_broadcast("float a = dot(n, n);\nvec2 b = a.yy;"),
+            "float a = dot(n, n);\nvec2 b = vec2(a);"
+        );
+        // .rbg → vec3
+        assert_eq!(
+            fix_scalar_swizzle_broadcast("float s = sin(t);\nvec3 c = s.rbg;"),
+            "float s = sin(t);\nvec3 c = vec3(s);"
+        );
+        // Should NOT touch vec3 variables
+        assert_eq!(
+            fix_scalar_swizzle_broadcast("vec3 v = tex2D(s, uv);\nret = v.xxx;"),
+            "vec3 v = tex2D(s, uv);\nret = v.xxx;"
+        );
+        // Comma-separated float declarations
+        assert_eq!(
+            fix_scalar_swizzle_broadcast("float crisp, blur;\nret = max(ret, crisp.xxx);"),
+            "float crisp, blur;\nret = max(ret, vec3(crisp));"
+        );
+    }
+
+    #[test]
+    fn test_fix_scalar_assignment_broadcast() {
+        // vec3 = float literal
+        assert_eq!(
+            fix_scalar_assignment_broadcast("vec3 noise = 0.0;\n"),
+            "vec3 noise = vec3(0.0);\n"
+        );
+        // vec3 = scalar variable
+        assert_eq!(
+            fix_scalar_assignment_broadcast("float l = lum(c);\nvec3 noise = l;\n"),
+            "float l = lum(c);\nvec3 noise = vec3(l);\n"
+        );
+        // vec3 *= scalar (compound)
+        assert_eq!(
+            fix_scalar_assignment_broadcast("vec3 n = vec3(0.0);\nn *= 0.5;\n"),
+            "vec3 n = vec3(0.0);\nn *= vec3(0.5);\n"
+        );
+        // Should NOT touch vec3 = vec3 expr
+        assert_eq!(
+            fix_scalar_assignment_broadcast("vec3 a = tex2D(s, uv).xyz;\n"),
+            "vec3 a = tex2D(s, uv).xyz;\n"
+        );
+    }
+
+    #[test]
+    fn test_fix_mixed_type_comparisons() {
+        // vec3 noise *= (noise >= 0.4)
+        assert_eq!(
+            fix_mixed_type_comparisons("vec3 noise = tex2D(s,uv).xyz;\nnoise *= (noise >= 0.4);\n"),
+            "vec3 noise = tex2D(s,uv).xyz;\nnoise *= (noise >= vec3(0.4));\n"
+        );
+        // vec3 * float (compound)
+        assert_eq!(
+            fix_mixed_type_comparisons("vec3 c = tex2D(s,uv).xyz;\nc *= 2.0;\n"),
+            "vec3 c = tex2D(s,uv).xyz;\nc *= vec3(2.0);\n"
+        );
+        // Should NOT touch vec3 * vec3
+        assert_eq!(
+            fix_mixed_type_comparisons("vec3 a = tex2D(s,uv).xyz;\na *= b;\n"),
+            "vec3 a = tex2D(s,uv).xyz;\na *= b;\n"
+        );
+    }
+
+    #[test]
+    fn test_fix_multicomponent_swizzle_write() {
+        assert_eq!(
+            fix_multicomponent_swizzle_write("ret.yz = ret.x;\n"),
+            "ret.y = ret.x;\nret.z = ret.x;\n"
+        );
+        assert_eq!(
+            fix_multicomponent_swizzle_write("ret.xy = vec2(0.0);\n"),
+            "ret.x = vec2(0.0);\nret.y = vec2(0.0);\n"
+        );
+        // Should NOT touch reads (right-hand side)
+        assert_eq!(
+            fix_multicomponent_swizzle_write("vec3 a = ret.xyz;\n"),
+            "vec3 a = ret.xyz;\n"
         );
     }
 

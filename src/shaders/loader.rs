@@ -8,9 +8,16 @@ pub use crate::renderer::RenderConfig;
 /// Curated allow-list for the webgpu-milk vertical slice: MilkDrop presets
 /// (matched by file name) whose warp/composite shaders are transpiled by
 /// webgpu-milk against the frozen render contract instead of the HLSL→GLSL
-/// rewriter path. Kept empty until golden-diff validation promotes presets
-/// in; the existing rewriter path remains the default for everything else.
-const WGPU_MILK_SLICE_PRESETS: &[&str] = &[];
+/// rewriter path. Seed set: e2e-ok presets whose warp/composite reference only
+/// inputs the contract already maps (uv, sampler_main) — i.e. render correctly
+/// with the first-slice mapping. The rewriter path remains the default for
+/// everything else.
+const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
+    "Geiss - Bipolar 2 Enhanced.milk",
+    "Geiss - De La Moutard 1.milk",
+    "Geiss - Downward Spiral - color invert mirror x.milk",
+    "Zylot - In death there is life (surface reflection mix).milk",
+];
 
 fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {
     let (_entry_name, content, format) = super::zip_loader::read_shader_from_zip(zip_path)?;
@@ -925,5 +932,81 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         assert!(fs.contains("struct Uniforms"));
         assert!(fs.contains("@group(0) @binding(3)"), "feedback tex at 3");
         assert!(fs.contains("vec4f(ret, 1.0)"), "writes ret color");
+    }
+
+    #[test]
+    fn webgpu_milk_slice_preset_compiles_and_inits() {
+        // Vertical-slice compile+run gate: an allow-listed preset must load
+        // through the webgpu-milk contract path, compile its warp/composite
+        // fragment pipelines against t-viz's vertex shaders + bind group, and
+        // initialize the MilkDrop effect. Skipped when no GPU adapter.
+        let (device, _queue, has_gpu) = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                flags: wgpu::InstanceFlags::default(),
+                memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+                backend_options: wgpu::BackendOptions::default(),
+                display: None,
+            });
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await;
+            if let Ok(adapter) = adapter {
+                if let Ok((device, queue)) = adapter
+                    .request_device(&wgpu::DeviceDescriptor::default())
+                    .await
+                {
+                    (Some(device), Some(queue), true)
+                } else {
+                    (None, None, false)
+                }
+            } else {
+                (None, None, false)
+            }
+        });
+        if !has_gpu {
+            return;
+        }
+        let dev = device.as_ref().unwrap();
+
+        let render_config = crate::renderer::RenderConfig {
+            width: 800,
+            height: 600,
+            grid_width: 80,
+            grid_height: 24,
+            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            transition_speed: crate::renderer::TransitionSpeed::Standard,
+            grid_refresh_rate: 60,
+            enable_profiling: false,
+        };
+
+        let path = std::path::PathBuf::from(
+            "presets/debugging/milkdrop/Geiss - Bipolar 2 Enhanced.milk",
+        );
+        let text = std::fs::read_to_string(&path).expect("slice preset file present");
+        let mut source = ShaderSource {
+            name: "Geiss - Bipolar 2 Enhanced".to_string(),
+            path,
+            format: ShaderFormat::MilkDrop,
+            source: text,
+            isf_metadata: None,
+            shadertoy_metadata: None,
+            hash: 42001,
+            cached_wgsl: None,
+            cached_warp_wgsl: None,
+            cached_comp_wgsl: None,
+            cached_per_pixel_wgsl: None,
+        };
+        assert!(
+            WGPU_MILK_SLICE_PRESETS.contains(&source.path.file_name().unwrap().to_str().unwrap()),
+            "preset must be allow-listed for the contract path"
+        );
+
+        let effect_res = load_shader_as_effect(&mut source, dev, &render_config);
+        assert!(
+            effect_res.is_ok(),
+            "slice preset failed to compile+init via webgpu-milk contract path: {:?}",
+            effect_res.err()
+        );
     }
 }

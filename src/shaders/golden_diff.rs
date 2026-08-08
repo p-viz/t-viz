@@ -124,7 +124,7 @@ pub fn build_effect_pair(
     if let Some(name) = crate::shaders::milkdrop::detect_texpack_texture(&preset) {
         let known = crate::vis::texture_registry::TextureRegistry::list_names()
             .iter()
-            .any(|n| n.eq_ignore_ascii_case(name.as_str()));
+            .any(|n| n.trim_end_matches(".jpg").eq_ignore_ascii_case(name.as_str()));
         if !known {
             eprintln!("golden_diff [TEXPACK-MISSING] texture not in texpack: {name}");
         }
@@ -348,34 +348,9 @@ mod tests {
         };
 
         // Presets promoted into WGPU_MILK_SLICE_PRESETS after passing the
-        // golden-diff gate (byte-level parity with the rewriter path).
-        const PROMOTED: &[&str] = &[
-            "Geiss - Bipolar 2 Enhanced",
-            "Geiss - De La Moutard 1",
-            "Geiss - Downward Spiral - color invert mirror x",
-            "Zylot - In death there is life (surface reflection mix)",
-            "Geiss - Bipolar 5",
-            "Geiss - Constant Velocity - glow",
-            "Geiss - Blur Mix 3",
-            "Aderrasi - Airhandler (Kali Mix) - Painterly",
-            "Aderrasi + Geiss - Airhandler",
-            "Flexi - evolved from empirical modelling",
-            "Geiss - 3 layers (Minefield Mix)",
-            "Geiss - All-Spark",
-            "Geiss - Aurora Industrialis",
-            "Geiss - Bas Relief",
-            "Geiss - Brain Zoom",
-            "Geiss - Cauldron",
-            "Geiss - Cepia Dither",
-            "Geiss - Chromatexture Paint-In 2",
-            "Geiss - Chrome",
-            "Geiss - Color Pox",
-            "Geiss - Confetti (Kaleidoscope Mix)",
-            "Geiss - Cosmic Dust 2",
-            "Geiss - Beat Dots 2",
-            "Geiss - Constant Velocity - angular blur",
-            "Flexi - predator-prey-spirals",
-        ];
+        // golden-diff gate (byte-level parity with the rewriter path). The
+        // loader constant is the single source of truth (exact filename match).
+        let promoted_set = crate::shaders::loader::WGPU_MILK_SLICE_PRESETS;
 
         // Broaden: all presets with warp/composite shader bodies (auto-discovered),
         // not just a curated handful, so the sweep doubles as a corpus survey.
@@ -386,7 +361,7 @@ mod tests {
                 .filter(|p| p.extension().is_some_and(|x| x == "milk"))
                 .filter(|p| {
                     let n = p.file_name().unwrap().to_string_lossy().into_owned();
-                    if PROMOTED.iter().any(|pr| n.starts_with(pr)) {
+                    if promoted_set.contains(&n.as_str()) {
                         return false;
                     }
                     let bytes = std::fs::read_to_string(p).unwrap_or_default();
@@ -397,7 +372,11 @@ mod tests {
                 .collect()
         };
         candidates.sort();
-        candidates.truncate(60);
+        // Full-corpus scan: all warp/composite presets (fewer than ~350).
+        let total_candidates = candidates.len();
+        eprintln!(
+            "golden_diff [scan] {total_candidates} warp/composite presets discovered"
+        );
 
         let features = test_features();
         let audio = texture::create_audio_texture(&dev);
@@ -450,7 +429,7 @@ mod tests {
             };
             compared += 1;
             let r = diff(&a, &b, config.width, config.height, padded);
-            let promoted = PROMOTED.iter().any(|p| name.starts_with(p));
+            let promoted = promoted_set.contains(&name.as_str());
             if r.mae <= 0.05 {
                 perfect += 1;
             }

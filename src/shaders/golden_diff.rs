@@ -393,6 +393,22 @@ fn dbg_divergence_census() {
     eprintln!("total classified: {total}");
 }
 
+/// Temporary: inspect contract build-fail parse errors.
+#[cfg(test)]
+#[test]
+fn dbg_parsefail() {
+    for name in [
+        "martin - mandelbox stepper.milk",
+    ] {
+        let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(name);
+        let source = std::fs::read_to_string(&path).expect("read");
+        match webgpu_milk::transpile_contract(&source) {
+            Ok(_) => eprintln!("[{name}] NOW OK"),
+            Err(e) => eprintln!("[{name}] {e}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

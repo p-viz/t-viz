@@ -25,6 +25,7 @@ pub(crate) const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
     "Aderrasi + Geiss - Airhandler (Kali Mix) - Painterly Kaleidoscope 2.milk",
     "Aderrasi + Geiss - Airhandler (Kali Mix) - Painterly Tendrils Colorfast.milk",
     "Aderrasi + Geiss - Airhandler (Painterly Relief Mix).milk",
+    "Aderrasi + Geiss - Airhandler (Square Mix).milk",
     "Flexi - evolved from empirical modelling.milk",
     "Geiss - 3 layers (Minefield Mix).milk",
     "Geiss - All-Spark.milk",
@@ -49,6 +50,8 @@ pub(crate) const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
     "Geiss - Cosmic Dust 2 - Laplacian Mix.milk",
     "Geiss - Cosmic Dust 2 - quasistatic noise (Grow Mix).milk",
     "Geiss - Cosmic Dust 2 - quasistatic noise desat trails 2.milk",
+    "Geiss - Cosmic Dust 2 - quasistatic noise desat trails.milk",
+    "Geiss - Cosmic Dust 2 - static noise.milk",
     "Geiss - Cosmic Dust 2 - Trails 5b.milk",
     "Geiss - Cosmic Dust 2 - Trails 7.milk",
     "Geiss - Beat Dots 2.milk",
@@ -126,6 +129,7 @@ pub(crate) const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
     "xmuzack + martin + Mig + EoS - look inside the stained glass flame.milk",
     "Zylot - In death there is life (Dancing Lights mix).milk",
     "Zylot - In death there is life (Geiss Layered Mix).milk",
+    "Unchained + Geiss - Furious Spirals (Blur and Glow Remix).milk",
 ];
 
 fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {

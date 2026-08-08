@@ -299,6 +299,100 @@ DiffResult {
     }
 }
 
+/// Census of remaining divergence causes (non-GPU): classify each
+/// non-promoted preset's contract WGSL into coarse cause classes.
+#[cfg(test)]
+#[test]
+fn dbg_divergence_census() {
+    use std::collections::BTreeMap;
+    let promoted = crate::shaders::loader::WGPU_MILK_SLICE_PRESETS;
+    let dir = std::fs::read_dir("presets/debugging/milkdrop").expect("preset dir");
+    let mut files: Vec<_> = dir
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "milk"))
+        .filter(|p| {
+            let n = p.file_name().unwrap().to_string_lossy().into_owned();
+            !promoted.contains(&n.as_str())
+        })
+        .collect();
+    files.sort();
+
+    let mut cause: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for path in files {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let source = std::fs::read_to_string(&path).unwrap_or_default();
+        let Ok(contract) = webgpu_milk::transpile_contract(&source) else {
+            cause.entry("contract_build_fail".into()).or_default().push(name);
+            continue;
+        };
+        let mut wgsl = String::new();
+        if let Some(w) = &contract.warp {
+            wgsl.push_str(w);
+        }
+        if let Some(c) = &contract.composite {
+            wgsl.push_str(c);
+        }
+        if wgsl.is_empty() {
+            continue; // no custom warp/comp (default-only preset)
+        }
+        let mut marks: Vec<String> = Vec::new();
+        // Unmapped inputs approximated to 0 (module-private zero-init).
+        let re = regex::Regex::new(
+            r"var<private> (\w+): (?:f32|vec[234]f) = (?:f32|vec[234]f)\(0\.0\);",
+        )
+        .unwrap();
+        let fallbacks: Vec<String> = re
+            .captures_iter(&wgsl)
+            .map(|c| c[1].to_string())
+            .collect();
+        if !fallbacks.is_empty() {
+            marks.push(format!("unmapped_inputs:{fallbacks:?}"));
+        }
+        // Unknown-function fallback used mid-expression.
+        let unknown_fn = wgsl
+            .lines()
+            .filter(|l| {
+                let t = l.trim();
+                t.contains("vec4f(0.0)") && !t.starts_with("var ") && !t.contains("return")
+            })
+            .count();
+        if unknown_fn > 0 {
+            marks.push(format!("unknown_fn_fallbacks:{unknown_fn}"));
+        }
+        // tex3D volume-atlas path.
+        if wgsl.contains("* 32.0 + floor") {
+            marks.push("tex3d_atlas".into());
+        }
+        // Per-pixel equations present in the preset.
+        let per_pixel = crate::shaders::milkdrop::parse_milk_file(&path)
+            .map(|p| !p.per_pixel_eqs.is_empty())
+            .unwrap_or(false);
+        if per_pixel {
+            marks.push("per_pixel".into());
+        }
+        let key = if marks.is_empty() {
+            "no_detected_signal (complex/compound)".into()
+        } else {
+            marks.join(" | ")
+        };
+        cause.entry(key).or_default().push(name);
+    }
+
+    let mut sorted: Vec<_> = cause.into_iter().collect();
+    sorted.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
+    eprintln!("=== divergence cause census (non-promoted warp/comp presets) ===");
+    let mut total = 0usize;
+    for (key, names) in sorted {
+        eprintln!("{:>3}  {key}", names.len());
+        for n in names.iter().take(3) {
+            eprintln!("        e.g. {n}");
+        }
+        total += names.len();
+    }
+    eprintln!("total classified: {total}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

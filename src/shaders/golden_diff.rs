@@ -285,6 +285,53 @@ DiffResult {
     }
 }
 
+/// Dump both paths' WGSL for triage (writes to `target/golden-debug`).
+#[cfg(test)]
+fn dump_pair_wgsl(path: &std::path::Path, source: &str) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+    let preset = crate::shaders::milkdrop::parse_milk_file(path).expect("parse");
+    let mut params: HashMap<String, f32> = preset.params.clone();
+    for (k, v) in &preset.q_vars { params.insert(k.clone(), *v); }
+    let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
+    let glsl = |sh: Option<&String>, default: &str, is_warp: bool| -> String {
+        if let Some(s) = sh {
+            crate::shaders::milkdrop::translate_milkdrop_hlsl_to_glsl(s, is_warp, tex_wrap, Some(&preset))
+        } else {
+            crate::shaders::milkdrop::translate_milkdrop_hlsl_to_glsl(default, is_warp, tex_wrap, Some(&preset))
+        }
+    };
+    let wd = "void main() {\n ret = GetPixel(uv);\n }";
+    let cd = "void main() {\n vec3 col = GetPixel(uv).rgb;\n ret = col;\n }";
+    let rw = crate::shaders::milkdrop::transpile_milkdrop(&glsl(preset.warp_shader.as_ref(), wd, true), tex_wrap, false).ok();
+    let rc = crate::shaders::milkdrop::transpile_milkdrop(&glsl(preset.composite_shader.as_ref(), cd, false), tex_wrap, true).ok();
+    let c = webgpu_milk::transpile_contract(source).expect("contract");
+    (rw, rc, c.warp, c.composite)
+}
+
+#[cfg(test)]
+#[test]
+fn debug_dump_cluster() {
+    let names = [
+        "Geiss - Beat Dots 2.milk",
+        "Geiss - 3 layers (Planar Mix).milk",
+        "Geiss - Constant Velocity - angular blur.milk",
+        "Geiss - El Cubismo 2.milk",
+    ];
+    for name in names {
+        let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(name);
+        let source = std::fs::read_to_string(&path).expect("read");
+        let (rw, rc, cw, cc) = dump_pair_wgsl(&path, &source);
+        let slug = name.split('.').next().unwrap_or(name).to_string();
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/golden-debug");
+        let _ = std::fs::create_dir_all(&dir);
+        for (label, w, tag) in [("warp", &rw, "r"), ("warp", &cw, "c"), ("comp", &rc, "r"), ("comp", &cc, "c")] {
+            if let Some(wg) = w {
+                let _ = std::fs::write(dir.join(format!("{slug}.{label}.{tag}.wgsl")), wg);
+            }
+        }
+    }
+    eprintln!("dumped cluster");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,6 +405,8 @@ mod tests {
             "Geiss - Color Pox",
             "Geiss - Confetti (Kaleidoscope Mix)",
             "Geiss - Cosmic Dust 2",
+            "Geiss - Beat Dots 2",
+            "Geiss - Constant Velocity - angular blur",
             "Flexi - predator-prey-spirals",
         ];
 

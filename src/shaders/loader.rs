@@ -51,6 +51,8 @@ const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
     "Geiss - Cosmic Dust 2 - quasistatic noise desat trails 2.milk",
     "Geiss - Cosmic Dust 2 - Trails 5b.milk",
     "Geiss - Cosmic Dust 2 - Trails 7.milk",
+    "Geiss - Beat Dots 2.milk",
+    "Geiss - Constant Velocity - angular blur.milk",
     "Flexi - predator-prey-spirals [stahlregens gelatine finish].milk",
 ];
 

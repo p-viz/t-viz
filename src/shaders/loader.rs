@@ -553,6 +553,7 @@ pub fn load_shader_as_effect(
         shadertoy_metadata = None;
     }
     let mut has_custom_warp = false;
+    let mut texpack_texture: Option<String> = None;
 
     let wgsl_source: String = if let Some(ref cached) = shader_source.cached_wgsl {
         if shader_source.format == ShaderFormat::MilkDrop {
@@ -695,6 +696,10 @@ pub fn load_shader_as_effect(
 
                 let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
                 has_custom_warp = preset.warp_shader.is_some();
+                // Detect the texpack texture from the original HLSL: the
+                // transpiled WGSL canonicalizes sampler names, so WGSL-based
+                // detection fails on the contract path.
+                texpack_texture = super::milkdrop::detect_texpack_texture(&preset);
 
                 // Vertical-slice path: for allow-listed presets, transpile the
                 // warp/composite shaders via webgpu-milk against the render
@@ -828,6 +833,11 @@ pub fn load_shader_as_effect(
         per_pixel_wgsl,
         has_custom_warp,
     );
+    if let crate::vis::dynamic_effect::DynamicEffect::MilkDrop(e) = &mut effect
+        && let Some(name) = texpack_texture
+    {
+        e.set_texpack_texture_name(Some(name));
+    }
     let init_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         use crate::vis::effect_trait::VisualEffect;
         effect.init(device, config);

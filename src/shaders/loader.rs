@@ -21,6 +21,15 @@ const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
     "Geiss - Constant Velocity - glow.milk",
     "Geiss - Blur Mix 3.milk",
     "Aderrasi - Airhandler (Kali Mix) - Painterly.milk",
+    "Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix.milk",
+    "Aderrasi + Geiss - Airhandler (Kali Mix) - Painterly Kaleidoscope 2.milk",
+    "Aderrasi + Geiss - Airhandler (Kali Mix) - Painterly Tendrils Colorfast.milk",
+    "Aderrasi + Geiss - Airhandler (Painterly Relief Mix).milk",
+    "Flexi - evolved from empirical modelling.milk",
+    "Geiss - 3 layers (Minefield Mix).milk",
+    "Geiss - All-Spark.milk",
+    "Geiss - All-Spark Polar.milk",
+    "Geiss - All-Spark Sinews.milk",
 ];
 
 fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {

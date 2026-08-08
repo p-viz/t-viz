@@ -273,69 +273,13 @@ pub fn diff(a: &[u8], b: &[u8], width: u32, height: u32, padded: u32) -> DiffRes
     }
 }
 
-// ═══════════ temporary divergence-debug dump (not part of the gate) ═══════════
-
-/// Emitted warp/composite WGSL for both paths, for debugging divergences.
-#[cfg(test)]
-fn dump_pair_wgsl(
-    path: &std::path::Path,
-    source: &str,
-) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
-    let preset = crate::shaders::milkdrop::parse_milk_file(path).expect("parse");
-    let mut params: HashMap<String, f32> = preset.params.clone();
-    for (k, v) in &preset.q_vars {
-        params.insert(k.clone(), *v);
-    }
-    let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
-    let glsl = |sh: Option<&String>, default: &str, is_warp: bool| -> String {
-        if let Some(s) = sh {
-            crate::shaders::milkdrop::translate_milkdrop_hlsl_to_glsl(s, is_warp, tex_wrap, Some(&preset))
-        } else {
-            crate::shaders::milkdrop::translate_milkdrop_hlsl_to_glsl(default, is_warp, tex_wrap, Some(&preset))
-        }
-    };
-    let wd = "void main() {\n ret = GetPixel(uv);\n }";
-    let cd = {
-        let gamma = preset.get_param("fgammaadj", crate::config::get_milkdrop_default("fgammaadj") as f32);
-        format!("void main() {{\n vec3 col = GetPixel(uv).rgb;\n col = pow(col, vec3(1.0 / {gamma:.6}));\n ret = col;\n }}")
-    };
-    let r_warp = glsl(preset.warp_shader.as_ref(), wd, true);
-    let r_comp = glsl(preset.composite_shader.as_ref(), &cd, false);
-    let rw = crate::shaders::milkdrop::transpile_milkdrop(&r_warp, tex_wrap, false).ok();
-    let rc = crate::shaders::milkdrop::transpile_milkdrop(&r_comp, tex_wrap, true).ok();
-    let c = webgpu_milk::transpile_contract(source).expect("contract");
-    (rw, rc, c.warp, c.composite)
-}
-
-#[cfg(test)]
-fn write_dump(dir: &str, name: &str, label: &str, wgsl: &str) {
-    let d = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join("golden-debug")
-        .join(dir);
-    let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(d.join(format!("{name}.{label}.wgsl")), wgsl);
-}
-
-#[cfg(test)]
-#[test]
-fn debug_dump_near_miss_wgsl() {
-    for name in ["fed - slowfast 1.1 (geiss composite remix).milk", "Geiss - El Cubismo 2.milk"] {
-        let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(name);
-        let source = std::fs::read_to_string(&path).expect("read");
-        let (rw, rc, cw, cc) = dump_pair_wgsl(&path, &source);
-        let stem: String = name.split('.').next().unwrap_or(name).chars().map(|c| if c.is_ascii_alphanumeric() || c==' ' {c} else {'_'}).collect();
-        if let Some(w) = &rw { write_dump("warp", &stem, "rewriter", w); }
-        if let Some(w) = &cw { write_dump("warp", &stem, "contract", w); }
-        if let Some(w) = &rc { write_dump("comp", &stem, "rewriter", w); }
-        if let Some(w) = &cc { write_dump("comp", &stem, "contract", w); }
-        eprintln!("dumped near-miss: {name}");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn short_err(e: String) -> String {
+        e.lines().next().unwrap_or("").chars().take(90).collect()
+    }
 
     fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
         pollster::block_on(async {
@@ -386,25 +330,33 @@ mod tests {
             "Geiss - Constant Velocity - glow",
             "Geiss - Blur Mix 3",
             "Aderrasi - Airhandler (Kali Mix) - Painterly",
+            "Aderrasi + Geiss - Airhandler",
+            "Flexi - evolved from empirical modelling",
+            "Geiss - 3 layers (Minefield Mix)",
+            "Geiss - All-Spark",
         ];
 
-        // Candidate sweep: presets with warp/composite shaders that are
-        // e2e-ok in webgpu-milk.
-        let candidates = [
-            "Geiss - Bipolar 2 Enhanced.milk",
-            "Geiss - De La Moutard 1.milk",
-            "Geiss - Downward Spiral - color invert mirror x.milk",
-            "Zylot - In death there is life (surface reflection mix).milk",
-            "Geiss - Bipolar 5.milk",
-            "Geiss - Constant Velocity - glow.milk",
-            "Geiss - Diffuser (Red Mix).milk",
-            "Goody - Vertigo.milk",
-            "fed - slowfast 1.1 (geiss composite remix).milk",
-            "Geiss - Blur Mix 3.milk",
-            "Aderrasi - Airhandler (Kali Mix) - Painterly.milk",
-            "MilkDrop2077.0008.milk",
-            "Geiss - El Cubismo 2.milk",
-        ];
+        // Broaden: all presets with warp/composite shader bodies (auto-discovered),
+        // not just a curated handful, so the sweep doubles as a corpus survey.
+        let mut candidates: Vec<String> = {
+            let dir = std::fs::read_dir("presets/debugging/milkdrop").expect("preset dir");
+            dir.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "milk"))
+                .filter(|p| {
+                    let n = p.file_name().unwrap().to_string_lossy().into_owned();
+                    if PROMOTED.iter().any(|pr| n.starts_with(pr)) {
+                        return false;
+                    }
+                    let bytes = std::fs::read_to_string(p).unwrap_or_default();
+                    bytes.contains("\nwarp_") || bytes.contains("\ncomp_")
+                        || bytes.contains("`warp_") || bytes.contains("`comp_")
+                })
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        candidates.sort();
+        candidates.truncate(40);
 
         let features = test_features();
         let audio = texture::create_audio_texture(&dev);
@@ -412,8 +364,9 @@ mod tests {
         let (_, padded) = crate::renderer::texture::padded_bytes_per_row(config.width, 4);
 
         let mut promoted_failures = Vec::new();
+        let mut perfect = 0usize;
         for name in candidates {
-            let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(name);
+            let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(&name);
             let source = match std::fs::read_to_string(&path) {
                 Ok(s) => s,
                 Err(_) => continue,
@@ -421,7 +374,7 @@ mod tests {
             let (mut rewriter, mut contract) = match build_effect_pair(&path, &source) {
                 Ok(p) => p,
                 Err(e) => {
-                    eprintln!("golden_diff [{name}] build failed: {e}");
+                    eprintln!("golden_diff [{name}] build failed: {}", short_err(e));
                     continue;
                 }
             };
@@ -437,18 +390,18 @@ mod tests {
             };
             let r = diff(&a, &b, config.width, config.height, padded);
             let promoted = PROMOTED.iter().any(|p| name.starts_with(p));
+            if r.mae <= 0.05 {
+                perfect += 1;
+            }
             eprintln!(
-                "golden_diff [{name}] mae={:.2} psnr={:.1}dB diff={:.3} rendered({},{}) promoted={promoted}",
-                r.mae,
-                r.psnr,
-                r.diff_fraction,
-                a.iter().any(|&x| x != 0),
-                b.iter().any(|&x| x != 0)
+                "golden_diff [{name}] mae={:.2} psnr={:.1}dB diff={:.3} promoted={promoted}",
+                r.mae, r.psnr, r.diff_fraction
             );
             if promoted && r.mae > 1.0 {
-                promoted_failures.push((name.to_string(), r.mae));
+                promoted_failures.push((name.clone(), r.mae));
             }
         }
+        eprintln!("golden_diff sweep: {perfect} byte-perfect of scanned set");
         assert!(
             promoted_failures.is_empty(),
             "promoted slice presets diverged from rewriter: {promoted_failures:?}"

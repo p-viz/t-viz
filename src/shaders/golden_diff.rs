@@ -319,6 +319,8 @@ mod tests {
             eprintln!("golden_diff: SKIPPED (no GPU adapter)");
             return;
         };
+        // Deterministic rand_frame across the two variants' render loops.
+        crate::renderer::set_rand_frame_seed(Some(0xDEAD_BEEF));
 
         let config = RenderConfig {
             width: 160,
@@ -389,7 +391,6 @@ mod tests {
         let mut promoted_failures = Vec::new();
         let mut perfect = 0usize;
         let mut compared = 0usize;
-        let mut rand_frame_dep = 0usize;
         let mut rewriter_exempt = 0usize; // rewriter path fails: cannot golden-diff (plan-001 set)
         let mut contract_build_fail = 0usize;
         let mut rewriter_init_fail = 0usize;
@@ -416,22 +417,6 @@ mod tests {
                 continue;
             }
         };
-            // rand_frame is a per-frame random uniform (thread RNG in the host),
-            // so the two variants see different values -> MAE is RNG noise.
-            let uses_rand_frame = webgpu_milk::transpile_contract(&source)
-                .ok()
-                .map(|c| {
-                    [c.warp.as_deref(), c.composite.as_deref()]
-                        .into_iter()
-                        .flatten()
-                        .any(|w| w.contains("params.rand_frame"))
-                })
-                .unwrap_or(false);
-            if uses_rand_frame {
-                rand_frame_dep += 1;
-                eprintln!("golden_diff [{name}] rand_frame-dependent (nondeterministic, not scored)");
-                continue;
-            }
             let rewriter_res = render_to_rgba(&mut rewriter, &dev, &q, &config, &features, 3, &audio.view);
             let contract_res = render_to_rgba(&mut contract, &dev, &q, &config, &features, 3, &audio.view);
             let (a, b) = match (rewriter_res, contract_res) {
@@ -462,9 +447,10 @@ mod tests {
             }
         }
         eprintln!(
-            "golden_diff sweep summary: compared={compared} byte_perfect={perfect} rand_frame_dep={rand_frame_dep} rewriter_exempt={rewriter_exempt} \
+            "golden_diff sweep summary: compared={compared} byte_perfect={perfect} rewriter_exempt={rewriter_exempt} \\
              contract_build_fail={contract_build_fail} rewriter_init_fail={rewriter_init_fail} contract_init_fail={contract_init_fail}"
         );
+        crate::renderer::set_rand_frame_seed(None);
         assert!(
             promoted_failures.is_empty(),
             "promoted slice presets diverged from rewriter: {promoted_failures:?}"
@@ -473,6 +459,7 @@ mod tests {
 
     #[test]
     fn golden_diff_seeded_preset_parity() {
+        crate::renderer::set_rand_frame_seed(Some(0xDEAD_BEEF));
         let Some((dev, q)) = device() else {
             eprintln!("golden_diff_seeded: SKIPPED (no GPU adapter)");
             return;

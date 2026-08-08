@@ -278,7 +278,7 @@ pub fn diff(a: &[u8], b: &[u8], width: u32, height: u32, padded: u32) -> DiffRes
     } else {
         10.0 * (255.0_f64 * 255.0 / mse).log10() as f32
     };
-    DiffResult {
+DiffResult {
         mae,
         psnr,
         diff_fraction: diff_pixels as f32 / total.max(1) as f32,
@@ -356,6 +356,7 @@ mod tests {
             "Geiss - Color Pox",
             "Geiss - Confetti (Kaleidoscope Mix)",
             "Geiss - Cosmic Dust 2",
+            "Flexi - predator-prey-spirals",
         ];
 
         // Broaden: all presets with warp/composite shader bodies (auto-discovered),
@@ -388,6 +389,7 @@ mod tests {
         let mut promoted_failures = Vec::new();
         let mut perfect = 0usize;
         let mut compared = 0usize;
+        let mut rand_frame_dep = 0usize;
         let mut rewriter_exempt = 0usize; // rewriter path fails: cannot golden-diff (plan-001 set)
         let mut contract_build_fail = 0usize;
         let mut rewriter_init_fail = 0usize;
@@ -401,19 +403,35 @@ mod tests {
             let (mut rewriter, mut contract) = match build_effect_pair(&path, &source) {
                 Ok(p) => p,
                 Err(e) => {
-                    // Build failures split by side: "rewriter ..." vs "contract: ..."
-                    // (and "per_pixel:" which is rewriter-side).
-                    let se = short_err(e);
-                    if se.starts_with("rewriter") || se.starts_with("per_pixel") {
-                        rewriter_exempt += 1;
-                        eprintln!("golden_diff [{name}] rewriter-exempt (cannot golden-diff)");
-                    } else {
-                        contract_build_fail += 1;
-                        eprintln!("golden_diff [{name}] contract build failed: {se}");
-                    }
-                    continue;
+// Build failures split by side: "rewriter ..." vs "contract: ..."
+                // (and "per_pixel:" which is rewriter-side).
+                let se = short_err(e);
+                if se.starts_with("rewriter") || se.starts_with("per_pixel") {
+                    rewriter_exempt += 1;
+                    eprintln!("golden_diff [{name}] rewriter-exempt (cannot golden-diff)");
+                } else {
+                    contract_build_fail += 1;
+                    eprintln!("golden_diff [{name}] contract build failed: {se}");
                 }
-            };
+                continue;
+            }
+        };
+            // rand_frame is a per-frame random uniform (thread RNG in the host),
+            // so the two variants see different values -> MAE is RNG noise.
+            let uses_rand_frame = webgpu_milk::transpile_contract(&source)
+                .ok()
+                .map(|c| {
+                    [c.warp.as_deref(), c.composite.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .any(|w| w.contains("params.rand_frame"))
+                })
+                .unwrap_or(false);
+            if uses_rand_frame {
+                rand_frame_dep += 1;
+                eprintln!("golden_diff [{name}] rand_frame-dependent (nondeterministic, not scored)");
+                continue;
+            }
             let rewriter_res = render_to_rgba(&mut rewriter, &dev, &q, &config, &features, 3, &audio.view);
             let contract_res = render_to_rgba(&mut contract, &dev, &q, &config, &features, 3, &audio.view);
             let (a, b) = match (rewriter_res, contract_res) {
@@ -444,7 +462,7 @@ mod tests {
             }
         }
         eprintln!(
-            "golden_diff sweep summary: compared={compared} byte_perfect={perfect} rewriter_exempt={rewriter_exempt} \
+            "golden_diff sweep summary: compared={compared} byte_perfect={perfect} rand_frame_dep={rand_frame_dep} rewriter_exempt={rewriter_exempt} \
              contract_build_fail={contract_build_fail} rewriter_init_fail={rewriter_init_fail} contract_init_fail={contract_init_fail}"
         );
         assert!(

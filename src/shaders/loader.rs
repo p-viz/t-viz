@@ -51,6 +51,7 @@ const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
     "Geiss - Cosmic Dust 2 - quasistatic noise desat trails 2.milk",
     "Geiss - Cosmic Dust 2 - Trails 5b.milk",
     "Geiss - Cosmic Dust 2 - Trails 7.milk",
+    "Flexi - predator-prey-spirals [stahlregens gelatine finish].milk",
 ];
 
 fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {

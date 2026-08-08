@@ -5,6 +5,13 @@ use super::{Diagnostic, ShaderFormat, ShaderSource};
 
 pub use crate::renderer::RenderConfig;
 
+/// Curated allow-list for the webgpu-milk vertical slice: MilkDrop presets
+/// (matched by file name) whose warp/composite shaders are transpiled by
+/// webgpu-milk against the frozen render contract instead of the HLSL→GLSL
+/// rewriter path. Kept empty until golden-diff validation promotes presets
+/// in; the existing rewriter path remains the default for everything else.
+const WGPU_MILK_SLICE_PRESETS: &[&str] = &[];
+
 fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {
     let (_entry_name, content, format) = super::zip_loader::read_shader_from_zip(zip_path)?;
 
@@ -573,58 +580,94 @@ pub fn load_shader_as_effect(
                 let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
                 has_custom_warp = preset.warp_shader.is_some();
 
-                let warp_glsl = if let Some(ref custom_warp) = preset.warp_shader {
-                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                        custom_warp,
-                        true,
-                        tex_wrap,
-                        Some(&preset),
-                    )
-                } else {
-                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                        "void main() {\n\
+                // Vertical-slice path: for allow-listed presets, transpile the
+                // warp/composite shaders via webgpu-milk against the render
+                // contract. On any failure we silently fall back to the
+                // existing rewriter path below.
+                let slice_name = shader_source
+                    .path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                if WGPU_MILK_SLICE_PRESETS.contains(&slice_name.as_str())
+                    && let Ok(out) = webgpu_milk::transpile_contract(&shader_source.source)
+                {
+                    warp_wgsl = out.warp;
+                    comp_wgsl = out.composite;
+                    if let Some(w) = &warp_wgsl {
+                        shader_source.cached_warp_wgsl = Some(w.clone());
+                    }
+                    if let Some(c) = &comp_wgsl {
+                        shader_source.cached_comp_wgsl = Some(c.clone());
+                    }
+                }
+
+                let warp_glsl = if warp_wgsl.is_none() {
+                    if let Some(ref custom_warp) = preset.warp_shader {
+                        super::milkdrop::translate_milkdrop_hlsl_to_glsl(
+                            custom_warp,
+                            true,
+                            tex_wrap,
+                            Some(&preset),
+                        )
+                    } else {
+                        super::milkdrop::translate_milkdrop_hlsl_to_glsl(
+                            "void main() {\n\
                              ret = GetPixel(uv);\n\
                          }",
-                        true,
-                        tex_wrap,
-                        Some(&preset),
-                    )
-                };
-                let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap, false)
-                    .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
-                warp_wgsl = Some(w_wgsl.clone());
-                shader_source.cached_warp_wgsl = Some(w_wgsl);
-
-                let comp_glsl = if let Some(ref custom_comp) = preset.composite_shader {
-                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                        custom_comp,
-                        false,
-                        tex_wrap,
-                        Some(&preset),
-                    )
+                            true,
+                            tex_wrap,
+                            Some(&preset),
+                        )
+                    }
                 } else {
-                    let gamma = preset.get_param(
-                        "fgammaadj",
-                        crate::config::get_milkdrop_default("fgammaadj") as f32,
-                    );
-                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                        &format!(
-                            "void main() {{\n\
+                    String::new()
+                };
+                if warp_wgsl.is_none() && !warp_glsl.is_empty() {
+                    let w_wgsl =
+                        super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap, false)
+                            .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
+                    warp_wgsl = Some(w_wgsl.clone());
+                    shader_source.cached_warp_wgsl = Some(w_wgsl);
+                }
+
+                let comp_glsl = if comp_wgsl.is_none() {
+                    if let Some(ref custom_comp) = preset.composite_shader {
+                        super::milkdrop::translate_milkdrop_hlsl_to_glsl(
+                            custom_comp,
+                            false,
+                            tex_wrap,
+                            Some(&preset),
+                        )
+                    } else {
+                        let gamma = preset.get_param(
+                            "fgammaadj",
+                            crate::config::get_milkdrop_default("fgammaadj") as f32,
+                        );
+                        super::milkdrop::translate_milkdrop_hlsl_to_glsl(
+                            &format!(
+                                "void main() {{\n\
                             vec3 col = GetPixel(uv).rgb;\n\
                             col = pow(col, vec3(1.0 / {:.6}));\n\
                             ret = col;\n\
                         }}",
-                            gamma
-                        ),
-                        false,
-                        tex_wrap,
-                        Some(&preset),
-                    )
+                                gamma
+                            ),
+                            false,
+                            tex_wrap,
+                            Some(&preset),
+                        )
+                    }
+                } else {
+                    String::new()
                 };
-                let c_wgsl = super::milkdrop::transpile_milkdrop(&comp_glsl, tex_wrap, true)
-                    .map_err(|e| format!("Composite GLSL to WGSL error: {}", e))?;
-                comp_wgsl = Some(c_wgsl.clone());
-                shader_source.cached_comp_wgsl = Some(c_wgsl);
+                if comp_wgsl.is_none() && !comp_glsl.is_empty() {
+                    let c_wgsl = super::milkdrop::transpile_milkdrop(&comp_glsl, tex_wrap, true)
+                        .map_err(|e| format!("Composite GLSL to WGSL error: {}", e))?;
+                    comp_wgsl = Some(c_wgsl.clone());
+                    shader_source.cached_comp_wgsl = Some(c_wgsl);
+                }
 
                 let pp_wgsl = if !preset.per_pixel_eqs.is_empty() {
                     let w = super::milkdrop::transpile_per_pixel(&preset.per_pixel_eqs).map_err(
@@ -864,5 +907,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             "Failed to compile cached WGSL (transpilation bypass failed): {:?}",
             effect_res.err()
         );
+    }
+
+    #[test]
+    fn webgpu_milk_contract_emits_fragment_for_milkdrop() {
+        // The vertical-slice contract path: webgpu-milk transpiles a MilkDrop
+        // warp/composite shader body to a fragment module targeting the frozen
+        // render contract (Uniforms at binding 0, sampler_main at 3/24).
+        let milk = "per_frame_1=` a = 1.0;\n\
+                    comp_1=ret = saturate(lerp(tex2D(sampler_main, uv).rgb, vec3(bass), 0.5));\n";
+        let out = webgpu_milk::transpile_contract(milk).expect("contract transpile");
+        let fs = out
+            .composite
+            .expect("composite WGSL emitted for a comp_* preset");
+        assert!(fs.contains("@fragment"), "must be a fragment module:\n{fs}");
+        assert!(fs.contains("fn fs_main"));
+        assert!(fs.contains("struct Uniforms"));
+        assert!(fs.contains("@group(0) @binding(3)"), "feedback tex at 3");
+        assert!(fs.contains("vec4f(ret, 1.0)"), "writes ret color");
     }
 }

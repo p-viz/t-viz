@@ -8,15 +8,17 @@ pub use crate::renderer::RenderConfig;
 /// Curated allow-list for the webgpu-milk vertical slice: MilkDrop presets
 /// (matched by file name) whose warp/composite shaders are transpiled by
 /// webgpu-milk against the frozen render contract instead of the HLSL→GLSL
-/// rewriter path. Seed set: e2e-ok presets whose warp/composite reference only
-/// inputs the contract already maps (uv, sampler_main) — i.e. render correctly
-/// with the first-slice mapping. The rewriter path remains the default for
+/// rewriter path. Presets are promoted here after passing the golden-diff gate
+/// (`golden_diff::tests::golden_diff_rewriter_vs_contract`) — byte-level output
+/// parity with the rewriter. The rewriter path remains the default for
 /// everything else.
 const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
     "Geiss - Bipolar 2 Enhanced.milk",
     "Geiss - De La Moutard 1.milk",
     "Geiss - Downward Spiral - color invert mirror x.milk",
     "Zylot - In death there is life (surface reflection mix).milk",
+    "Geiss - Bipolar 5.milk",
+    "Geiss - Constant Velocity - glow.milk",
 ];
 
 fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {
@@ -632,9 +634,8 @@ pub fn load_shader_as_effect(
                     String::new()
                 };
                 if warp_wgsl.is_none() && !warp_glsl.is_empty() {
-                    let w_wgsl =
-                        super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap, false)
-                            .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
+                    let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap, false)
+                        .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
                     warp_wgsl = Some(w_wgsl.clone());
                     shader_source.cached_warp_wgsl = Some(w_wgsl);
                 }
@@ -980,9 +981,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             enable_profiling: false,
         };
 
-        let path = std::path::PathBuf::from(
-            "presets/debugging/milkdrop/Geiss - Bipolar 2 Enhanced.milk",
-        );
+        let path =
+            std::path::PathBuf::from("presets/debugging/milkdrop/Geiss - Bipolar 2 Enhanced.milk");
         let text = std::fs::read_to_string(&path).expect("slice preset file present");
         let mut source = ShaderSource {
             name: "Geiss - Bipolar 2 Enhanced".to_string(),

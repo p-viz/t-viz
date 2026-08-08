@@ -334,6 +334,16 @@ mod tests {
             "Flexi - evolved from empirical modelling",
             "Geiss - 3 layers (Minefield Mix)",
             "Geiss - All-Spark",
+            "Geiss - Aurora Industrialis",
+            "Geiss - Bas Relief",
+            "Geiss - Brain Zoom",
+            "Geiss - Cauldron",
+            "Geiss - Cepia Dither",
+            "Geiss - Chromatexture Paint-In 2",
+            "Geiss - Chrome",
+            "Geiss - Color Pox",
+            "Geiss - Confetti (Kaleidoscope Mix)",
+            "Geiss - Cosmic Dust 2",
         ];
 
         // Broaden: all presets with warp/composite shader bodies (auto-discovered),
@@ -356,7 +366,7 @@ mod tests {
                 .collect()
         };
         candidates.sort();
-        candidates.truncate(40);
+        candidates.truncate(60);
 
         let features = test_features();
         let audio = texture::create_audio_texture(&dev);
@@ -365,6 +375,11 @@ mod tests {
 
         let mut promoted_failures = Vec::new();
         let mut perfect = 0usize;
+        let mut compared = 0usize;
+        let mut rewriter_exempt = 0usize; // rewriter path fails: cannot golden-diff (plan-001 set)
+        let mut contract_build_fail = 0usize;
+        let mut rewriter_init_fail = 0usize;
+        let mut contract_init_fail = 0usize;
         for name in candidates {
             let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(&name);
             let source = match std::fs::read_to_string(&path) {
@@ -374,20 +389,35 @@ mod tests {
             let (mut rewriter, mut contract) = match build_effect_pair(&path, &source) {
                 Ok(p) => p,
                 Err(e) => {
-                    eprintln!("golden_diff [{name}] build failed: {}", short_err(e));
+                    // Build failures split by side: "rewriter ..." vs "contract: ..."
+                    // (and "per_pixel:" which is rewriter-side).
+                    let se = short_err(e);
+                    if se.starts_with("rewriter") || se.starts_with("per_pixel") {
+                        rewriter_exempt += 1;
+                        eprintln!("golden_diff [{name}] rewriter-exempt (cannot golden-diff)");
+                    } else {
+                        contract_build_fail += 1;
+                        eprintln!("golden_diff [{name}] contract build failed: {se}");
+                    }
                     continue;
                 }
             };
-            let (a, b) = match (
-                render_to_rgba(&mut rewriter, &dev, &q, &config, &features, 3, &audio.view),
-                render_to_rgba(&mut contract, &dev, &q, &config, &features, 3, &audio.view),
-            ) {
+            let rewriter_res = render_to_rgba(&mut rewriter, &dev, &q, &config, &features, 3, &audio.view);
+            let contract_res = render_to_rgba(&mut contract, &dev, &q, &config, &features, 3, &audio.view);
+            let (a, b) = match (rewriter_res, contract_res) {
                 (Ok(a), Ok(b)) => (a, b),
-                (Err(e), _) | (_, Err(e)) => {
-                    eprintln!("golden_diff [{name}] render failed: {e}");
+                (Err(e), _) => {
+                    rewriter_init_fail += 1;
+                    eprintln!("golden_diff [{name}] rewriter init failed: {e}");
+                    continue;
+                }
+                (_, Err(e)) => {
+                    contract_init_fail += 1;
+                    eprintln!("golden_diff [{name}] contract init failed: {e}");
                     continue;
                 }
             };
+            compared += 1;
             let r = diff(&a, &b, config.width, config.height, padded);
             let promoted = PROMOTED.iter().any(|p| name.starts_with(p));
             if r.mae <= 0.05 {
@@ -401,7 +431,10 @@ mod tests {
                 promoted_failures.push((name.clone(), r.mae));
             }
         }
-        eprintln!("golden_diff sweep: {perfect} byte-perfect of scanned set");
+        eprintln!(
+            "golden_diff sweep summary: compared={compared} byte_perfect={perfect} rewriter_exempt={rewriter_exempt} \
+             contract_build_fail={contract_build_fail} rewriter_init_fail={rewriter_init_fail} contract_init_fail={contract_init_fail}"
+        );
         assert!(
             promoted_failures.is_empty(),
             "promoted slice presets diverged from rewriter: {promoted_failures:?}"

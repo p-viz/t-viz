@@ -5,6 +5,33 @@ use super::{Diagnostic, ShaderFormat, ShaderSource};
 
 pub use crate::renderer::RenderConfig;
 
+/// MilkDrop warp/composite transpiler selection: the allow-listed contract
+/// path vs the rewriter path. `Auto` follows [`WGPU_MILK_SLICE_PRESETS`];
+/// `Contract`/`Rewriter` force one path for A/B visual testing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MilkdropTranspilerMode {
+    Auto,
+    Contract,
+    Rewriter,
+}
+
+static MILKDROP_TRANSPILER: std::sync::Mutex<MilkdropTranspilerMode> =
+    std::sync::Mutex::new(MilkdropTranspilerMode::Auto);
+
+/// Override the MilkDrop transpiler selection (set once at startup from the CLI).
+pub fn set_milkdrop_transpiler(mode: MilkdropTranspilerMode) {
+    *MILKDROP_TRANSPILER.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+}
+
+/// Whether the webgpu-milk contract path should be used for this preset file.
+fn use_contract_path(slice_name: &str) -> bool {
+    match *MILKDROP_TRANSPILER.lock().unwrap_or_else(|e| e.into_inner()) {
+        MilkdropTranspilerMode::Contract => true,
+        MilkdropTranspilerMode::Rewriter => false,
+        MilkdropTranspilerMode::Auto => WGPU_MILK_SLICE_PRESETS.contains(&slice_name),
+    }
+}
+
 /// Curated allow-list for the webgpu-milk vertical slice: MilkDrop presets
 /// (matched by file name) whose warp/composite shaders are transpiled by
 /// webgpu-milk against the frozen render contract instead of the HLSL→GLSL
@@ -727,7 +754,7 @@ pub fn load_shader_as_effect(
                     .and_then(|s| s.to_str())
                     .unwrap_or("")
                     .to_string();
-                if WGPU_MILK_SLICE_PRESETS.contains(&slice_name.as_str())
+                if use_contract_path(&slice_name)
                     && let Ok(out) = webgpu_milk::transpile_contract(&shader_source.source)
                 {
                     warp_wgsl = out.warp;
@@ -1048,6 +1075,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             "Failed to compile cached WGSL (transpilation bypass failed): {:?}",
             effect_res.err()
         );
+    }
+
+    #[test]
+    fn milkdrop_transpiler_override_selects_path() {
+        // Rewriter override must disable even allow-listed presets' contract path.
+        set_milkdrop_transpiler(MilkdropTranspilerMode::Rewriter);
+        assert!(!use_contract_path("Geiss - Bipolar 2 Enhanced.milk"));
+        // Contract override must enable non-allow-listed presets too.
+        set_milkdrop_transpiler(MilkdropTranspilerMode::Contract);
+        assert!(use_contract_path("Not in list.milk"));
+        // Auto follows the allow-list.
+        set_milkdrop_transpiler(MilkdropTranspilerMode::Auto);
+        assert!(use_contract_path("Geiss - Bipolar 2 Enhanced.milk"));
+        assert!(!use_contract_path("Not in list.milk"));
     }
 
     #[test]

@@ -78,6 +78,11 @@ pub struct Cli {
     /// Enable microphone input capture instead of loopback.
     #[arg(long, default_value = "off", value_parser = parse_toggle)]
     pub mic: Toggle,
+
+    /// Force the MilkDrop transpiler path for A/B visual testing: auto (allow-list),
+    /// contract (webgpu-milk), or rewriter.
+    #[arg(long, default_value = "auto")]
+    pub milkdrop_transpiler: String,
 }
 
 #[cfg(test)]

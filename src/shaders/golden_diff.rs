@@ -117,7 +117,7 @@ fn engine8(
     preset: &crate::shaders::milkdrop::MilkDropPreset,
     params: &HashMap<String, f32>,
 ) -> MathEngine {
-    MathEngine::new(
+    MathEngine::with_rand_seed(
         &preset.per_frame_init_eqs,
         &preset.per_frame_eqs,
         &preset.per_vertex_eqs,
@@ -127,6 +127,7 @@ fn engine8(
         &preset.custom_shape_init_eqs,
         &preset.custom_shape_per_frame_eqs,
         params.clone(),
+        0x7E57_BEEF,
     )
 }
 
@@ -269,6 +270,66 @@ pub fn diff(a: &[u8], b: &[u8], width: u32, height: u32, padded: u32) -> DiffRes
         mae,
         psnr,
         diff_fraction: diff_pixels as f32 / total.max(1) as f32,
+    }
+}
+
+// ═══════════ temporary divergence-debug dump (not part of the gate) ═══════════
+
+/// Emitted warp/composite WGSL for both paths, for debugging divergences.
+#[cfg(test)]
+fn dump_pair_wgsl(
+    path: &std::path::Path,
+    source: &str,
+) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+    let preset = crate::shaders::milkdrop::parse_milk_file(path).expect("parse");
+    let mut params: HashMap<String, f32> = preset.params.clone();
+    for (k, v) in &preset.q_vars {
+        params.insert(k.clone(), *v);
+    }
+    let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
+    let glsl = |sh: Option<&String>, default: &str, is_warp: bool| -> String {
+        if let Some(s) = sh {
+            crate::shaders::milkdrop::translate_milkdrop_hlsl_to_glsl(s, is_warp, tex_wrap, Some(&preset))
+        } else {
+            crate::shaders::milkdrop::translate_milkdrop_hlsl_to_glsl(default, is_warp, tex_wrap, Some(&preset))
+        }
+    };
+    let wd = "void main() {\n ret = GetPixel(uv);\n }";
+    let cd = {
+        let gamma = preset.get_param("fgammaadj", crate::config::get_milkdrop_default("fgammaadj") as f32);
+        format!("void main() {{\n vec3 col = GetPixel(uv).rgb;\n col = pow(col, vec3(1.0 / {gamma:.6}));\n ret = col;\n }}")
+    };
+    let r_warp = glsl(preset.warp_shader.as_ref(), wd, true);
+    let r_comp = glsl(preset.composite_shader.as_ref(), &cd, false);
+    let rw = crate::shaders::milkdrop::transpile_milkdrop(&r_warp, tex_wrap, false).ok();
+    let rc = crate::shaders::milkdrop::transpile_milkdrop(&r_comp, tex_wrap, true).ok();
+    let c = webgpu_milk::transpile_contract(source).expect("contract");
+    (rw, rc, c.warp, c.composite)
+}
+
+#[cfg(test)]
+fn write_dump(dir: &str, name: &str, label: &str, wgsl: &str) {
+    let d = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("golden-debug")
+        .join(dir);
+    let _ = std::fs::create_dir_all(&d);
+    let _ = std::fs::write(d.join(format!("{name}.{label}.wgsl")), wgsl);
+}
+
+#[cfg(test)]
+#[test]
+fn debug_dump_near_miss_wgsl() {
+    for name in ["fed - slowfast 1.1 (geiss composite remix).milk", "Geiss - El Cubismo 2.milk"] {
+        let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(name);
+        let source = std::fs::read_to_string(&path).expect("read");
+        let (rw, rc, cw, cc) = dump_pair_wgsl(&path, &source);
+        let stem: String = name.split('.').next().unwrap_or(name).chars().map(|c| if c.is_ascii_alphanumeric() || c==' ' {c} else {'_'}).collect();
+        if let Some(w) = &rw { write_dump("warp", &stem, "rewriter", w); }
+        if let Some(w) = &cw { write_dump("warp", &stem, "contract", w); }
+        if let Some(w) = &rc { write_dump("comp", &stem, "rewriter", w); }
+        if let Some(w) = &cc { write_dump("comp", &stem, "contract", w); }
+        eprintln!("dumped near-miss: {name}");
     }
 }
 

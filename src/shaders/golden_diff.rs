@@ -323,6 +323,8 @@ mod tests {
             "Zylot - In death there is life (surface reflection mix)",
             "Geiss - Bipolar 5",
             "Geiss - Constant Velocity - glow",
+            "Geiss - Blur Mix 3",
+            "Aderrasi - Airhandler (Kali Mix) - Painterly",
         ];
 
         // Candidate sweep: presets with warp/composite shaders that are

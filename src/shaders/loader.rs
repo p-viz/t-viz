@@ -19,6 +19,8 @@ const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
     "Zylot - In death there is life (surface reflection mix).milk",
     "Geiss - Bipolar 5.milk",
     "Geiss - Constant Velocity - glow.milk",
+    "Geiss - Blur Mix 3.milk",
+    "Aderrasi - Airhandler (Kali Mix) - Painterly.milk",
 ];
 
 fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {

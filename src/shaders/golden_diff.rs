@@ -93,6 +93,13 @@ pub fn build_effect_pair(
 
     let contract = webgpu_milk::transpile_contract(source).map_err(|e| format!("contract: {e}"))?;
 
+    // Mirror the loader: when a preset has no custom warp/composite shader,
+    // webgpu-milk returns `None` and the renderer falls back to the default
+    // (identity warp / gamma composite). Use the rewriter's compiled defaults
+    // for the absent part so both variants render identically there.
+    let c_warp = contract.warp.or_else(|| Some(r_warp.clone()));
+    let c_comp = contract.composite.or_else(|| Some(r_comp.clone()));
+
     let rewriter = MilkDropEffect::new(
         "golden-rewriter".to_string(),
         engine8(&preset, &params),
@@ -104,8 +111,8 @@ pub fn build_effect_pair(
     let contract_effect = MilkDropEffect::new(
         "golden-contract".to_string(),
         engine8(&preset, &params),
-        contract.warp,
-        contract.composite,
+        c_warp,
+        c_comp,
         per_pixel,
         has_custom_warp,
     );
@@ -144,13 +151,18 @@ pub fn render_to_rgba(
 ) -> Result<Vec<u8>, String> {
     use crate::vis::effect_trait::VisualEffect as _;
     // An unsupported shader binding can panic during pipeline creation; treat
-    // that as a render failure rather than crashing the sweep.
+    // that as a render failure rather than crashing the sweep, and surface the
+    // real panic message for triage.
     let init_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         effect.init(device, config);
-    }))
-    .is_ok();
-    if !init_ok {
-        return Err("effect.init panicked (likely unsupported sampler binding)".to_string());
+    }));
+    if let Err(payload) = init_ok {
+        let msg = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_string());
+        return Err(format!("effect.init panicked: {msg}"));
     }
     let target = texture::create_render_texture(device, config);
 

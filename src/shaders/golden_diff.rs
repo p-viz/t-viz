@@ -117,7 +117,21 @@ pub fn build_effect_pair(
         has_custom_warp,
     );
 
-    Ok((rewriter, contract_effect))
+    // Bind the real texpack texture (detected from the original HLSL) to both
+    // variants so texpack-dependent presets compare fairly. Log textures that
+    // aren't in the built-in texpack so they can be added.
+    let mut pair = (rewriter, contract_effect);
+    if let Some(name) = crate::shaders::milkdrop::detect_texpack_texture(&preset) {
+        let known = crate::vis::texture_registry::TextureRegistry::list_names()
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name.as_str()));
+        if !known {
+            eprintln!("golden_diff [TEXPACK-MISSING] texture not in texpack: {name}");
+        }
+        pair.0.set_texpack_texture_name(Some(name.clone()));
+        pair.1.set_texpack_texture_name(Some(name));
+    }
+    Ok(pair)
 }
 
 fn engine8(

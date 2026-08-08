@@ -176,6 +176,13 @@ impl MilkDropEffect {
         self.texpack_texture_name.as_deref()
     }
 
+    /// Override the texture-pack texture name before `init()`. The harness
+    /// (and slice loader) detects it from the original HLSL where the WGSL
+    /// emission canonicalizes the sampler name away.
+    pub fn set_texpack_texture_name(&mut self, name: Option<String>) {
+        self.texpack_texture_name = name;
+    }
+
     /// GPU texture view for the texture-pack texture loaded for this preset.
     /// `None` if the preset doesn't reference any texpack texture or if the
     /// texture name wasn't found in the registry.
@@ -688,7 +695,9 @@ impl VisualEffect for MilkDropEffect {
             vol_hq: (vol_tex, vol_view),
         });
 
-        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(device));
+        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(
+            device,
+        ));
         let sampler = pipeline::create_linear_sampler(device);
         self.sampler = Some(sampler);
 
@@ -704,10 +713,10 @@ impl VisualEffect for MilkDropEffect {
             self.warp_wgsl_source.as_deref(),
             self.composite_wgsl_source.as_deref(),
         ];
-        let texpack_sources_ref: Vec<&str> =
-            texpack_sources.iter().filter_map(|s| *s).collect();
-        let detected_name =
-            crate::shaders::milkdrop::detect_texpack_texture_in_sources(&texpack_sources_ref);
+        let texpack_sources_ref: Vec<&str> = texpack_sources.iter().filter_map(|s| *s).collect();
+        let detected_name = self.texpack_texture_name.clone().or_else(|| {
+            crate::shaders::milkdrop::detect_texpack_texture_in_sources(&texpack_sources_ref)
+        });
         if let Some(ref name) = detected_name.clone() {
             if self.texture_registry.contains(name) {
                 if let Some(view) = self.texture_registry.ensure_loaded_view_only(name) {
@@ -715,10 +724,10 @@ impl VisualEffect for MilkDropEffect {
                 }
             } else {
                 // Allocate the GPU texture but defer the upload to update().
-                if let Some(view) = self.texture_registry.create_empty_texpack_texture(
-                    name,
-                    device,
-                ) {
+                if let Some(view) = self
+                    .texture_registry
+                    .create_empty_texpack_texture(name, device)
+                {
                     self.texpack_texture_view = Some(view);
                 }
             }
@@ -947,7 +956,8 @@ impl VisualEffect for MilkDropEffect {
         if let Some(ref name) = self.texpack_texture_name
             && self.texpack_texture_view.is_some()
         {
-            self.texture_registry.upload_pending_texpack_texture(name, queue);
+            self.texture_registry
+                .upload_pending_texpack_texture(name, queue);
         }
 
         if !self.noise_initialized {

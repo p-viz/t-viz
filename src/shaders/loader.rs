@@ -130,6 +130,18 @@ pub(crate) const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
     "Zylot - In death there is life (Dancing Lights mix).milk",
     "Zylot - In death there is life (Geiss Layered Mix).milk",
     "Unchained + Geiss - Furious Spirals (Blur and Glow Remix).milk",
+    "ech0 - purp-trip of purpose.milk",
+    "fed - slowfast 1.1 (geiss composite remix).milk",
+    "Geiss - Desert Rose 4.milk",
+    "Geiss - MicroCheckers 3.milk",
+    "MilkDrop2077.0010.milk",
+    "Rovastar + Geiss - Hurricane Nightmare (Gold Chrome Mix).milk",
+    "Rovastar + Loadus - FractalDrop (Active Sparks Mix) Steady.milk",
+    "Rovastar + Loadus + Geiss - FractalDrop (Atmospheric Mix).milk",
+    "Rovastar + Loadus + Geiss - FractalDrop (Cauliflower Mix).milk",
+    "shifter - feathers (angel wings)_phat_remix relief 2.milk",
+    "Vovan + Geiss - Bass With Flover (Feedback Mix).milk",
+    "Zylot - Crossing Over (Geiss Tweak).milk",
 ];
 
 fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {

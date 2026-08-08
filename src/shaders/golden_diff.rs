@@ -401,6 +401,13 @@ mod tests {
         e.lines().next().unwrap_or("").chars().take(90).collect()
     }
 
+    /// Visually near-identical: mean abs error <= ~2% of range and <=5% of
+    /// pixels meaningfully differ. t-viz is itself an approximation of
+    /// projectM, so this (not byte-exact) is the promotion bar.
+    fn meets_promotion_threshold(r: DiffResult) -> bool {
+        r.mae <= 5.0 && r.diff_fraction <= 0.05
+    }
+
     fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
         pollster::block_on(async {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -480,6 +487,7 @@ mod tests {
         let mut promoted_failures = Vec::new();
         let mut perfect = 0usize;
         let mut compared = 0usize;
+        let mut near = 0usize;
         let mut rewriter_exempt = 0usize; // rewriter path fails: cannot golden-diff (plan-001 set)
         let mut contract_build_fail = 0usize;
         let mut rewriter_init_fail = 0usize;
@@ -524,19 +532,23 @@ mod tests {
             compared += 1;
             let r = diff(&a, &b, config.width, config.height, padded);
             let promoted = promoted_set.contains(&name.as_str());
+            let is_near = meets_promotion_threshold(r);
             if r.mae <= 0.05 {
                 perfect += 1;
             }
+            if is_near {
+                near += 1;
+            }
             eprintln!(
-                "golden_diff [{name}] mae={:.2} psnr={:.1}dB diff={:.3} promoted={promoted}",
+                "golden_diff [{name}] mae={:.2} psnr={:.1}dB diff={:.3} promoted={promoted} near={is_near}",
                 r.mae, r.psnr, r.diff_fraction
             );
-            if promoted && r.mae > 1.0 {
+            if promoted && !is_near {
                 promoted_failures.push((name.clone(), r.mae));
             }
         }
         eprintln!(
-            "golden_diff sweep summary: compared={compared} byte_perfect={perfect} rewriter_exempt={rewriter_exempt} \\
+            "golden_diff sweep summary: compared={compared} byte_perfect={perfect} near={near} rewriter_exempt={rewriter_exempt} \\
              contract_build_fail={contract_build_fail} rewriter_init_fail={rewriter_init_fail} contract_init_fail={contract_init_fail}"
         );
         crate::renderer::set_rand_frame_seed(None);

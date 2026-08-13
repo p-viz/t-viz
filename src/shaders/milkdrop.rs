@@ -851,15 +851,12 @@ pub fn generate_milkdrop_functions(tex_wrap: bool) -> String {
         .push_str("vec3 hlsl_lerp(int x, vec3 y, float a) { return mix(vec3(float(x)), y, a); }\n");
     funcs
         .push_str("vec4 hlsl_lerp(int x, vec4 y, float a) { return mix(vec4(float(x)), y, a); }\n");
-    funcs.push_str(
-        "vec2 hlsl_lerp(int x, vec2 y, float a) { return mix(vec2(float(x)), y, a); }\n",
-    );
+    funcs
+        .push_str("vec2 hlsl_lerp(int x, vec2 y, float a) { return mix(vec2(float(x)), y, a); }\n");
     // Backlog item: shifter - liquid circuitry uses `lerp(GetBlur1(uv3).z +
     // GetBlur3(uv3).z, ret, ret)` which is `lerp(float, vec3, vec3)`. Naga
     // can't auto-promote the first arg, so we need this overload.
-    funcs.push_str(
-        "vec3 hlsl_lerp(float x, vec3 y, vec3 a) { return mix(vec3(x), y, a); }\n\n",
-    );
+    funcs.push_str("vec3 hlsl_lerp(float x, vec3 y, vec3 a) { return mix(vec3(x), y, a); }\n\n");
 
     // Pow overloads
     funcs.push_str("float hlsl_pow(float x, float y) { return pow(x, y); }\n");
@@ -1149,8 +1146,7 @@ fn fix_variable_shadowing(glsl: &str) -> String {
     // These represent "re-declarations" that override earlier multi-name decls.
     let mut declared_names = std::collections::HashSet::new();
     let type_prefixes = [
-        "float ", "int ", "bool ", "vec2 ", "vec3 ", "vec4 ",
-        "mat2 ", "mat3 ", "mat4 ",
+        "float ", "int ", "bool ", "vec2 ", "vec3 ", "vec4 ", "mat2 ", "mat3 ", "mat4 ",
     ];
     for line in &lines {
         let trimmed = line.trim();
@@ -1203,10 +1199,7 @@ fn fix_variable_shadowing(glsl: &str) -> String {
             {
                 let indent = &line[..line.len() - line.trim_start().len()];
                 let int_val = f as i64;
-                result.push_str(&format!(
-                    "{}int {} = {};\n",
-                    indent, name, int_val
-                ));
+                result.push_str(&format!("{}int {} = {};\n", indent, name, int_val));
                 continue;
             }
         }
@@ -1264,10 +1257,7 @@ fn fix_variable_shadowing(glsl: &str) -> String {
                         } else {
                             let indent = &line[..line.len() - line.trim_start().len()];
                             let ty = prefix.trim_end();
-                            result.push_str(&format!(
-                                "{} {} {};\n",
-                                indent, ty, kept.join(", ")
-                            ));
+                            result.push_str(&format!("{} {} {};\n", indent, ty, kept.join(", ")));
                             rewritten = true;
                             break;
                         }
@@ -1300,7 +1290,12 @@ fn fix_for_loop_int_init(trimmed: &str) -> String {
                     if let Ok(f) = lit.parse::<f64>() {
                         let int_lit = f as i64;
                         let prefix_len = trimmed.len() - remaining.len();
-                        let consumed = prefix_len + 4 + name.len() + 1 + (rest.len() - eq_rest.len()) + lit_end;
+                        let consumed = prefix_len
+                            + 4
+                            + name.len()
+                            + 1
+                            + (rest.len() - eq_rest.len())
+                            + lit_end;
                         result.push_str(&format!("int {} = {}", name, int_lit));
                         remaining = &trimmed[consumed..];
                         continue;
@@ -1318,9 +1313,20 @@ fn fix_for_loop_int_init(trimmed: &str) -> String {
 /// Includes known MilkDrop built-in scalars.
 fn build_var_types(glsl: &str) -> HashMap<String, String> {
     let mut vars: HashMap<String, String> = [
-        "time", "bass", "mid", "treble", "total_energy", "spectral_flux",
-        "delta_time", "rad", "ang", "bass_att", "mid_att", "treble_att",
-        "total_energy_att", "use_it",
+        "time",
+        "bass",
+        "mid",
+        "treble",
+        "total_energy",
+        "spectral_flux",
+        "delta_time",
+        "rad",
+        "ang",
+        "bass_att",
+        "mid_att",
+        "treble_att",
+        "total_energy_att",
+        "use_it",
     ]
     .into_iter()
     .map(|n| (n.to_string(), "float".to_string()))
@@ -1412,8 +1418,7 @@ fn fix_scalar_assignment_broadcast(glsl: &str) -> String {
     let var_types = build_var_types(glsl);
     let mut result = String::with_capacity(glsl.len());
 
-    let assign_re =
-        Regex::new(r"^([a-zA-Z_]\w*)\s*(\*=|/=|\+=|-=|=)\s*(.+);$").unwrap();
+    let assign_re = Regex::new(r"^([a-zA-Z_]\w*)\s*(\*=|/=|\+=|-=|=)\s*(.+);$").unwrap();
 
     for line in glsl.lines() {
         let trimmed = line.trim();
@@ -1423,20 +1428,17 @@ fn fix_scalar_assignment_broadcast(glsl: &str) -> String {
         // Case 1: vec_type var = expr;
         for prefix in &["vec2 ", "vec3 ", "vec4 "] {
             if let Some(rest) = trimmed.strip_prefix(prefix)
-                && let Some(eq_pos) = rest.find('=') {
-                    let name = rest[..eq_pos].trim();
-                    let val = rest[eq_pos + 1..].trim_end_matches(';').trim();
-                    if !name.contains(',') && !name.contains('(') && is_scalar_value(val, &var_types)
-                    {
-                        let dim = prefix.trim();
-                        result.push_str(&format!(
-                            "{}{} {} = {}({});\n",
-                            indent, dim, name, dim, val
-                        ));
-                        handled = true;
-                        break;
-                    }
+                && let Some(eq_pos) = rest.find('=')
+            {
+                let name = rest[..eq_pos].trim();
+                let val = rest[eq_pos + 1..].trim_end_matches(';').trim();
+                if !name.contains(',') && !name.contains('(') && is_scalar_value(val, &var_types) {
+                    let dim = prefix.trim();
+                    result.push_str(&format!("{}{} {} = {}({});\n", indent, dim, name, dim, val));
+                    handled = true;
+                    break;
                 }
+            }
         }
         if handled {
             continue;
@@ -1555,10 +1557,7 @@ fn fix_multicomponent_swizzle_write(glsl: &str) -> String {
                 let mut expanded = String::new();
                 let indent = &line[..line.len() - line.trim_start().len()];
                 for ch in swizzle.chars() {
-                    expanded.push_str(&format!(
-                        "{}{}.{} = {};\n",
-                        indent, var_name, ch, expr
-                    ));
+                    expanded.push_str(&format!("{}{}.{} = {};\n", indent, var_name, ch, expr));
                 }
                 result.push_str(&expanded);
             } else {
@@ -1580,9 +1579,26 @@ fn fix_multicomponent_swizzle_write(glsl: &str) -> String {
 fn expr_wrapped_in_scalar_fn(expr: &str) -> bool {
     let trimmed = expr.trim();
     let scalar_outer = [
-        "lum", "length", "saturate", "abs", "fract", "floor", "ceil",
-        "trunc", "round", "sqrt", "dot", "distance", "sign", "int",
-        "get_fft", "get_fft_hz", "above", "below", "bnot", "equal",
+        "lum",
+        "length",
+        "saturate",
+        "abs",
+        "fract",
+        "floor",
+        "ceil",
+        "trunc",
+        "round",
+        "sqrt",
+        "dot",
+        "distance",
+        "sign",
+        "int",
+        "get_fft",
+        "get_fft_hz",
+        "above",
+        "below",
+        "bnot",
+        "equal",
     ];
     for fname in &scalar_outer {
         if let Some(rest) = trimmed.strip_prefix(fname) {
@@ -1632,7 +1648,11 @@ fn is_likely_vector_ge(expr: &str, min_components: usize) -> bool {
             let before_dot = trimmed[..dot_pos].trim_end();
             // If the part before `.x` contains no arithmetic, the swizzle
             // applies to the whole expression (e.g. `GetPixel(uv).x`).
-            if !before_dot.contains('+') && !before_dot.contains('-') && !before_dot.contains('*') && !before_dot.contains('/') {
+            if !before_dot.contains('+')
+                && !before_dot.contains('-')
+                && !before_dot.contains('*')
+                && !before_dot.contains('/')
+            {
                 return false;
             }
         }
@@ -1640,8 +1660,13 @@ fn is_likely_vector_ge(expr: &str, min_components: usize) -> bool {
 
     // Known vec-returning function calls (always return vec3+)
     let vec_funcs = [
-        "GetPixel(", "GetBlur1(", "GetBlur2(", "GetBlur3(",
-        "tex2D(", "normalize(", "cross(",
+        "GetPixel(",
+        "GetBlur1(",
+        "GetBlur2(",
+        "GetBlur3(",
+        "tex2D(",
+        "normalize(",
+        "cross(",
     ];
     // texture(...) returns vec4
     let vec4_funcs = ["texture(", "textureLod("];
@@ -1676,12 +1701,8 @@ fn is_likely_vector_ge(expr: &str, min_components: usize) -> bool {
 /// GLSL requires explicit swizzle truncation.
 fn fix_vector_truncation(glsl: &str) -> String {
     let var_types = build_var_types(glsl);
-    let decl_re = Regex::new(
-        r"^(float|vec2|vec3|vec4)\s+([a-zA-Z_]\w*)\s*=\s*(.+);$"
-    ).unwrap();
-    let assign_re = Regex::new(
-        r"^([a-zA-Z_]\w*)\s*=\s*(.+);$"
-    ).unwrap();
+    let decl_re = Regex::new(r"^(float|vec2|vec3|vec4)\s+([a-zA-Z_]\w*)\s*=\s*(.+);$").unwrap();
+    let assign_re = Regex::new(r"^([a-zA-Z_]\w*)\s*=\s*(.+);$").unwrap();
 
     let mut result = String::with_capacity(glsl.len());
 
@@ -1711,9 +1732,7 @@ fn fix_vector_truncation(glsl: &str) -> String {
         }
 
         // Case 2: re-assignment: `x = expr;` where x's declared type is narrower
-        if !handled
-            && let Some(caps) = assign_re.captures(trimmed)
-        {
+        if !handled && let Some(caps) = assign_re.captures(trimmed) {
             let name = caps.get(1).unwrap().as_str();
             let expr = caps.get(2).unwrap().as_str();
             if let Some(decl_ty) = var_types.get(name) {
@@ -1724,10 +1743,7 @@ fn fix_vector_truncation(glsl: &str) -> String {
                     _ => None,
                 };
                 if let Some(swiz) = twiddle {
-                    result.push_str(&format!(
-                        "{}{} = ({}).{};\n",
-                        indent, name, expr, swiz
-                    ));
+                    result.push_str(&format!("{}{} = ({}).{};\n", indent, name, expr, swiz));
                     handled = true;
                 }
             }
@@ -1855,7 +1871,9 @@ pub fn transpile_milkdrop(
                 }
                 if (start as usize) >= pos {
                     let relative_start = (start as usize) - pos;
-                    if let Some((line, col)) = super::milkdrop_rewriter::lookup_original_position(relative_start) {
+                    if let Some((line, col)) =
+                        super::milkdrop_rewriter::lookup_original_position(relative_start)
+                    {
                         formatted_err = format!("line {}, col {}: {}", line, col, e);
                     }
                 }
@@ -1909,12 +1927,20 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
             trimmed
         };
 
-        let eq_rewritten = crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(clean_line);
+        let eq_rewritten =
+            crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions(clean_line);
+        // Tolerate the common malformed leading-dot shorthand `.-53` -> `-.53`
+        // (a `.` immediately before a negative literal) seen in some presets.
+        let eq_rewritten = eq_rewritten.replace(".-", "-.");
 
         let tokens = match crate::shaders::math_expr::tokenize(&eq_rewritten) {
             Ok(toks) => toks,
             Err(e) => {
-                return Err(format!("line: {}, col: 1: Tokenization error: {}", line_idx + 1, e));
+                return Err(format!(
+                    "line: {}, col: 1: Tokenization error: {}",
+                    line_idx + 1,
+                    e
+                ));
             }
         };
 
@@ -1926,7 +1952,11 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
         let parsed = match parser.parse_expr_line() {
             Ok(expr) => expr,
             Err(e) => {
-                return Err(format!("line: {}, col: 1: Parse error: {}", line_idx + 1, e));
+                return Err(format!(
+                    "line: {}, col: 1: Parse error: {}",
+                    line_idx + 1,
+                    e
+                ));
             }
         };
 
@@ -1947,19 +1977,122 @@ pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
 
     let mut excluded = std::collections::HashSet::new();
     for name in &[
-        "void", "float", "int", "bool", "vec2", "vec3", "vec4", "main", "discard", "return",
-        "struct", "true", "false", "const", "uniform", "buffer", "in", "out",
-        "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqr", "sqrt", "pow", "exp",
-        "log", "log10", "abs", "sign", "min", "max", "trunc", "fract", "round", "clamp",
-        "mix", "above", "below", "sigmoid", "bnot", "bor", "band", "shr", "shl", "b2n", "inv",
-        "hlsl_if", "hlsl_int", "hlsl_pow", "hlsl_lerp", "rand", "GetBlur1", "GetBlur2", "GetBlur3",
-        "GetPixel", "texture", "sampler2D", "dot", "length", "normalize",
-        "dx", "dy", "cx", "cy", "sx", "sy", "warp", "zoom", "rot", "thresh", "dx_r", "dy_r",
-        "rx", "ry", "bass_thresh", "rot_residual", "du", "dv", "dist", "ang2", "mult", "zm",
-        "foo", "x", "y", "rad", "ang", "uv_in", "fragColor",
-        "time", "bass", "mid", "treble", "treb", "vol", "bass_att", "mid_att", "treble_att",
-        "treb_att", "total_energy", "total_energy_att", "vol_att", "spectral_flux", "beat",
-        "delta_time", "resolution", "q_vars", "fps", "frame", "progress", "aspect", "texsize",
+        "void",
+        "float",
+        "int",
+        "bool",
+        "vec2",
+        "vec3",
+        "vec4",
+        "main",
+        "discard",
+        "return",
+        "struct",
+        "true",
+        "false",
+        "const",
+        "uniform",
+        "buffer",
+        "in",
+        "out",
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "atan2",
+        "sqr",
+        "sqrt",
+        "pow",
+        "exp",
+        "log",
+        "log10",
+        "abs",
+        "sign",
+        "min",
+        "max",
+        "trunc",
+        "fract",
+        "round",
+        "clamp",
+        "mix",
+        "above",
+        "below",
+        "sigmoid",
+        "bnot",
+        "bor",
+        "band",
+        "shr",
+        "shl",
+        "b2n",
+        "inv",
+        "hlsl_if",
+        "hlsl_int",
+        "hlsl_pow",
+        "hlsl_lerp",
+        "rand",
+        "GetBlur1",
+        "GetBlur2",
+        "GetBlur3",
+        "GetPixel",
+        "texture",
+        "sampler2D",
+        "dot",
+        "length",
+        "normalize",
+        "dx",
+        "dy",
+        "cx",
+        "cy",
+        "sx",
+        "sy",
+        "warp",
+        "zoom",
+        "rot",
+        "thresh",
+        "dx_r",
+        "dy_r",
+        "rx",
+        "ry",
+        "bass_thresh",
+        "rot_residual",
+        "du",
+        "dv",
+        "dist",
+        "ang2",
+        "mult",
+        "zm",
+        "foo",
+        "x",
+        "y",
+        "rad",
+        "ang",
+        "uv_in",
+        "fragColor",
+        "time",
+        "bass",
+        "mid",
+        "treble",
+        "treb",
+        "vol",
+        "bass_att",
+        "mid_att",
+        "treble_att",
+        "treb_att",
+        "total_energy",
+        "total_energy_att",
+        "vol_att",
+        "spectral_flux",
+        "beat",
+        "delta_time",
+        "resolution",
+        "q_vars",
+        "fps",
+        "frame",
+        "progress",
+        "aspect",
+        "texsize",
     ] {
         excluded.insert(name.to_string());
     }
@@ -2092,14 +2225,24 @@ pub fn translate_milkdrop_hlsl_to_glsl(
     {
         let log_dir = std::path::Path::new("presets/debugging/tests/milk_presets_compilation");
         if log_dir.exists() {
-            let stem = p.path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown");
+            let stem = p
+                .path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("unknown");
             let suffix = if is_warp { "warp" } else { "comp" };
             let log_path = log_dir.join(format!("{}_{}.trace.txt", stem, suffix));
             let mut content = String::new();
             for t in list {
                 content.push_str(&format!(
                     "stage={} | line={} col={} start={} end={}\n- {}\n+ {}\n\n",
-                    t.stage, t.span.line, t.span.col, t.span.start, t.span.end, t.original, t.replacement
+                    t.stage,
+                    t.span.line,
+                    t.span.col,
+                    t.span.start,
+                    t.span.end,
+                    t.original,
+                    t.replacement
                 ));
             }
             let _ = std::fs::write(&log_path, content);
@@ -2466,9 +2609,7 @@ mod tests {
     #[test]
     fn test_detect_texpack_texture_no_match() {
         // sampler_main / sampler_noise_lq are NOT texpack names
-        let sources = &[
-            "ret = tex2D(sampler_main, uv_in) + tex2D(sampler_noise_lq, uv_in * 0.1);",
-        ];
+        let sources = &["ret = tex2D(sampler_main, uv_in) + tex2D(sampler_noise_lq, uv_in * 0.1);"];
         assert_eq!(detect_texpack_texture_in_sources(sources), None);
     }
 
@@ -2784,7 +2925,9 @@ void main() {
     fn test_fix_scalar_swizzle_broadcast() {
         // float xxx → vec3(xxx)
         assert_eq!(
-            fix_scalar_swizzle_broadcast("float x = saturate(1.0 - v*3.0);\nret = lerp(ret, pic, x.xxx);"),
+            fix_scalar_swizzle_broadcast(
+                "float x = saturate(1.0 - v*3.0);\nret = lerp(ret, pic, x.xxx);"
+            ),
             "float x = saturate(1.0 - v*3.0);\nret = lerp(ret, pic, vec3(x));"
         );
         // .yy → vec2
@@ -2877,9 +3020,15 @@ void main() {
         assert!(!is_likely_vector_ge("length(uv - vec2(0.5))", 2));
         // Should be false: saturate() with trailing arithmetic — has vec3()
         // but we deliberately don't check vec constructors.
-        assert!(!is_likely_vector_ge("saturate(b1-b2)*5.40*vec3(1.0,0.7,0.3)", 2));
+        assert!(!is_likely_vector_ge(
+            "saturate(b1-b2)*5.40*vec3(1.0,0.7,0.3)",
+            2
+        ));
         // Should be false: same reason
-        assert!(!is_likely_vector_ge("saturate(b1-b2)*5.40*vec3(1.0,0.7,0.3)", 3));
+        assert!(!is_likely_vector_ge(
+            "saturate(b1-b2)*5.40*vec3(1.0,0.7,0.3)",
+            3
+        ));
         // Should be false: tex2D wrapped in lum (with space)
         assert!(!is_likely_vector_ge("lum (tex2D(s, uv))", 2));
         // Should be false: tex2D wrapped in lum (no space)
@@ -3233,31 +3382,53 @@ void main() {
         for entry in std::fs::read_dir(dir).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
-            if path.extension().is_none_or(|e| e != "milk") { continue; }
+            if path.extension().is_none_or(|e| e != "milk") {
+                continue;
+            }
             let name = path.file_name().unwrap().to_str().unwrap().to_string();
-            let preset = match super::parse_milk_file(&path) { Ok(p) => p, Err(_) => continue };
+            let preset = match super::parse_milk_file(&path) {
+                Ok(p) => p,
+                Err(_) => continue,
+            };
             for (label, hlsl, is_warp) in [
                 ("WARP", &preset.warp_shader, true),
                 ("COMP", &preset.composite_shader, false),
             ] {
-                let hlsl = match hlsl { Some(h) => h, None => continue };
-                let glsl = super::translate_milkdrop_hlsl_to_glsl(hlsl, is_warp, false, Some(&preset));
+                let hlsl = match hlsl {
+                    Some(h) => h,
+                    None => continue,
+                };
+                let glsl =
+                    super::translate_milkdrop_hlsl_to_glsl(hlsl, is_warp, false, Some(&preset));
                 if let Err(e) = super::transpile_milkdrop(&glsl, false, !is_warp) {
                     let s = format!("{:?}", e);
-                    let cat = if s.contains("InvalidBinaryOperandTypes") { "BinaryOp" }
-                    else if s.contains("LocalVariable") || s.contains("InitializerType") { "LocalOrInitType" }
-                    else if s.contains("InvalidIndexType") { "IndexType" }
-                    else if s.contains("InvalidToken") || s.contains("ExpectedToken") { "Token" }
-                    else if s.contains("SemanticError") {
-                        if s.contains("FieldLookup") { "FieldLookup" }
-                        else { "SemanticOther" }
-                    } else { "Other" };
-                    cats.entry(cat.to_string()).or_default().push(format!("{}/{}", label, name));
+                    let cat = if s.contains("InvalidBinaryOperandTypes") {
+                        "BinaryOp"
+                    } else if s.contains("LocalVariable") || s.contains("InitializerType") {
+                        "LocalOrInitType"
+                    } else if s.contains("InvalidIndexType") {
+                        "IndexType"
+                    } else if s.contains("InvalidToken") || s.contains("ExpectedToken") {
+                        "Token"
+                    } else if s.contains("SemanticError") {
+                        if s.contains("FieldLookup") {
+                            "FieldLookup"
+                        } else {
+                            "SemanticOther"
+                        }
+                    } else {
+                        "Other"
+                    };
+                    cats.entry(cat.to_string())
+                        .or_default()
+                        .push(format!("{}/{}", label, name));
                 }
             }
         }
         let mut sorted: Vec<_> = cats.into_iter().collect();
         sorted.sort_by_key(|b| std::cmp::Reverse(b.1.len()));
-        for (c, n) in &sorted { println!("cat: {:30} {:3}", c, n.len()); }
+        for (c, n) in &sorted {
+            println!("cat: {:30} {:3}", c, n.len());
+        }
     }
 }

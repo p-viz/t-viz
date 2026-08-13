@@ -20,7 +20,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Rust** edition 2024 — entire application; no other languages used in source
 - **WGSL** — native GPU shaders for built-in presets (equaliser bars, spectrogram, glitch, crossfade, fullscreen quad) located at `src/vis/shaders/*.wgsl`
 - **GLSL** (ShaderToy / ISF formats) — external preset format transpiled to WGSL at load time via Naga
-- **HLSL** (MilkDrop `.milk` format) — legacy preset format translated to GLSL then transpiled to WGSL
+- **MilkDrop (`.milk` format)** — legacy preset format: warp/composite shaders are transpiled by **webgpu-milk** (HLSL→WGSL render contract) by default, with the HLSL→GLSL rewriter (`milkdrop_rewriter.rs`) as an automatic fallback and via `--milkdrop-transpiler rewriter` for A/B testing (see `plans/002`)
 - **JSON** — ShaderToy JSON preset format parsed with `serde_json`
 ## Runtime & Platform
 - **Rust** — compiled binary, no external runtime required
@@ -180,7 +180,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 | `EqBinCenters` | 512 logarithmic EQ bins (20Hz–16kHz) with Gaussian averaging | `src/fft/eq_bins.rs` |
 | `AudioFeatures` | Bass/mid/treble, spectral flux, beat, 512 bins, waveform, RMS | `src/fft/features.rs` |
 | `BeatDetector` | Energy-based onset detection with rolling history | `src/fft/features.rs` |
-| `EffectRegistry` | Preset catalog, MRU cache (max 10), background prefetch | `src/vis/effect_registry.rs` |
+| `EffectRegistry` | Preset catalog, MRU cache (cap 32), background prefetch | `src/vis/effect_registry.rs` |
 | `VisualEffect` trait | `init()` / `update()` / `render()` + binding methods | `src/vis/effect_trait.rs` |
 | `DynamicEffect` | Runtime-compiled shader effect (WGSL, GLSL, MilkDrop, ISF) | `src/vis/dynamic_effect.rs` |
 | `GpuRenderer` | Headless wgpu instance, render targets, crossfade, readback | `src/renderer/gpu.rs` |
@@ -190,7 +190,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ## Pattern Overview
 - **Single-threaded event loop** with one background decode thread (`AudioPlayer`) and one optional file watcher thread (`HotReloadHandler`)
 - **Push audio, pull FFT** — decode thread pushes to ring buffer; main loop reads from dedicated FFT snapshot buffer
-- **On-demand shader compilation** — effects are compiled lazily and cached in an LRU (max 10)
+- **On-demand shader compilation** — effects are compiled lazily and cached in an LRU (cap 32)
 - **Background prefetch** — adjacent presets are compiled ahead of time via `std::thread::spawn`
 - **Module layering** — each `src/*` directory exposes a `mod.rs` that re-exports public types; `src/lib.rs` re-exports all modules for testability
 ## Layers
@@ -265,7 +265,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Channels:** 10 iChannel bindings (iChannel0 = audio texture), feedback texture, ISF uniforms, MilkDrop Q uniforms
 ### `EffectRegistry` (`src/vis/effect_registry.rs`)
 - **Purpose:** Catalog of all registered presets with on-demand compilation and LRU caching
-- **Cache limit:** Dynamic — `15.max(presets.len() / 2)` entries (scales with preset count)
+- **Cache limit:** `15.max(presets.len() / 2).min(32)` — bounded to keep total GPU footprint under ~1GB (each effect owns ~10–30MB of GPU resources; see `MAX_CACHED_EFFECTS`)
 - **Prefetch:** Background thread compiles adjacent presets (previous/next in playlist sequence)
 - **Built-ins:** "Equaliser Bars" and "Spectrogram" registered first, then external presets
 ### `ShaderFormat` (`src/shaders/mod.rs`)
@@ -302,7 +302,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **FFT size:** Fixed at 4096 samples (`FFT_SIZE` in `src/fft/eq_bins.rs`).
 - **EQ bins:** Fixed at 512 bins (`NUM_EQ_BINS`) covering 20Hz–16kHz logarithmic.
 - **Ring buffer:** 65536 frames for cpal playback (~1.37s at 48000Hz stereo).
-- **Effect cache:** Max 10 compiled effects in LRU cache.
+- **Effect cache:** Max 32 compiled effects in LRU (capped to bound VRAM; each effect owns ~10–30MB of GPU resources). See `src/vis/effect_registry.rs::MAX_CACHED_EFFECTS`.
 ## Anti-Patterns
 ### Engine wraps AudioEngine with thin delegation (REMOVED)
 - **What happened:** `Engine` was a thin wrapper around `AudioEngine` with no additional orchestration logic.

@@ -5,8 +5,9 @@ between states. The columns mirror the table format used in the AGENTS.md
 roadmap summary (when present).
 
 | ID  | Title                                            | Status      | Priority | Effort | Risk  | Category | Notes                                           |
-|-----|--------------------------------------------------|-------------|----------|--------|-------|----------|-------------------------------------------------|
-| 001 | Add type-aware coercion passes to fix shader failures | In progress | P1       | L      | MED   | bug      | 108/1516 presets fail; 7 passes landed (d99ba55, d9276fc); see failure table in plan |
+|-----|--------------------------------------------------|-------------|----------|-------|-------|----------|-------------------------------------------------|
+| 001 | Add type-aware coercion passes to fix shader failures | Superseded | P1       | L      | MED   | bug      | Rewriter-compat effort; retired in favour of 002 (webgpu-milk default) |
+| 002 | Rewriter retirement policy (golden-diff exemption) | Landed    | P0       | M      | MED   | decision | webgpu-milk is default for all MilkDrop presets; rewriter kept as fallback + `--milkdrop-transpiler` override |
 
 ## Status legend
 

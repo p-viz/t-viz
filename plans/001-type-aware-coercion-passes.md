@@ -1,5 +1,12 @@
 # Plan 001: Add type-aware coercion passes to fix remaining shader compilation failures
 
+> **Status: SUPERSEDED (2026) by `plans/002-rewriter-retirement-policy.md`.**
+> The HLSL→GLSL rewriter this plan was improving is no longer the default
+> MilkDrop path — webgpu-milk (contract emission) now is. The 108/1516 failures
+> below are the "rewriter-exempt" set in plan 002, covered by webgpu-milk's own
+> e2e gate instead of golden-diff. The coercion passes landed here remain in
+> `src/shaders/milkdrop.rs` as part of the rewriter *fallback* path.
+
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before moving to the
 > next step. If anything in the "STOP conditions" section occurs, stop and

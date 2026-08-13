@@ -1,7 +1,7 @@
 # Plan 002: Rewriter retirement policy (golden-diff exemption)
 
-> Status: Draft — decision record for how webgpu-milk's contract emission
-> replaces t-viz's HLSL→GLSL rewriter path without completing plan 001.
+> Status: **Landed** — the retirement default is live (see below). Sections
+> marked "Deferred" are follow-up work, not blockers.
 
 ## Context
 

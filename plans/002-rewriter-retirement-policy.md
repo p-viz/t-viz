@@ -38,11 +38,21 @@ covers the corpus to an acceptable quality — **without** finishing plan 001.
    is validated by **user A/B testing against projectM** once t-viz runs
    wgsl-in end-to-end.
 
-3. **Runtime selection.** The loader uses the contract emission for
-   allow-listed presets and falls back to the rewriter otherwise (already
-   implemented + texpack fix landed). Retirement = flip the fallback so
-   un-listed presets are logged/triaged rather than silently kept on the
-   rewriter.
+3. **Runtime selection.** Retirement is now **defaulted on**: `Auto` uses the
+   webgpu-milk contract path for *every* preset, falling back to the rewriter
+   only when contract transpile fails. `--milkdrop-transpiler rewriter` forces
+   the legacy path (and `contract` forces the contract path) for A/B testing.
+   `EXCLUDED_MILKDROP_PRESETS` skips presets that hard-crash the renderer
+   (Mandelbrot 9a4/9c2) until the wgpu readback-lifecycle bug is fixed.
+
+## Deferred (not blockers)
+
+- **Per-pixel equation presets (~7)** — `transpile_per_pixel` is t-viz-native
+  and shared by both transpilers; independent of warp/comp choice. Separate
+  workstream.
+- **Framed Geometry** — indexmap out-of-bounds panic in the prefetch thread.
+- **Mandelbrot 9a4/9c2** — renderer readback double-map crash; excluded.
+- **mandelbox stepper** — fails on `static`/matrix in both paths.
 
 ## Current numbers (baseline)
 

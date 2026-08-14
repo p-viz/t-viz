@@ -3297,6 +3297,30 @@ void main() {
                     .validate(&module)
                     .unwrap_or_else(|e| panic!("Naga validation error on per_pixel for {preset_name}:\n{pp_wgsl}\nError: {e:?}"));
             }
+
+            if let Some(ref warp_wgsl) = contract.warp {
+                let module = naga::front::wgsl::parse_str(warp_wgsl)
+                    .unwrap_or_else(|e| panic!("Naga WGSL parse error on warp for {preset_name}:\n{warp_wgsl}\nError: {e:?}"));
+                let mut validator = naga::valid::Validator::new(
+                    naga::valid::ValidationFlags::all(),
+                    naga::valid::Capabilities::all(),
+                );
+                validator
+                    .validate(&module)
+                    .unwrap_or_else(|e| panic!("Naga validation error on warp for {preset_name}:\n{warp_wgsl}\nError: {e:?}"));
+            }
+
+            if let Some(ref comp_wgsl) = contract.composite {
+                let module = naga::front::wgsl::parse_str(comp_wgsl)
+                    .unwrap_or_else(|e| panic!("Naga WGSL parse error on comp for {preset_name}:\n{comp_wgsl}\nError: {e:?}"));
+                let mut validator = naga::valid::Validator::new(
+                    naga::valid::ValidationFlags::all(),
+                    naga::valid::Capabilities::all(),
+                );
+                validator
+                    .validate(&module)
+                    .unwrap_or_else(|e| panic!("Naga validation error on comp for {preset_name}:\n{comp_wgsl}\nError: {e:?}"));
+            }
         }
     }
 

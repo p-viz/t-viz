@@ -165,8 +165,8 @@ pub fn log_shader_error_with(preset_name: &str, reason: &str, ctx: Option<&Shade
     }
 }
 
-use std::sync::LazyLock;
 use regex::Regex;
+use std::sync::LazyLock;
 
 static RE_LINE_COL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\bline\s*[:\s]\s*(\d+)\b(?:\s*,\s*\bcol\s*[:\s]\s*(\d+)\b)?").unwrap()

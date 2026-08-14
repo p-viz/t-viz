@@ -1,6 +1,6 @@
+use image::GenericImageView;
 use std::collections::HashMap;
 use std::sync::LazyLock;
-use image::GenericImageView;
 use wgpu::util::DeviceExt;
 
 static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(|| {
@@ -212,11 +212,7 @@ impl TextureRegistry {
     /// Phase 5: Upload the JPEG data into a previously-created empty texpack
     /// texture. Call this from a context that has a `queue` (typically the
     /// first `update()` call) after `create_empty_texpack_texture()`.
-    pub fn upload_pending_texpack_texture(
-        &self,
-        name: &str,
-        queue: &wgpu::Queue,
-    ) -> bool {
+    pub fn upload_pending_texpack_texture(&self, name: &str, queue: &wgpu::Queue) -> bool {
         let lower = name.to_lowercase();
         let data = match TEXTURE_DATA.get(&lower) {
             Some(d) => d,

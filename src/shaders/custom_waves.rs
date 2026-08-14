@@ -312,8 +312,8 @@ pub fn evaluate_waves(
 mod tests {
     use super::*;
     use crate::fft::features::AudioFeatures;
-    use crate::shaders::math_expr::parse_equations;
     use crate::shaders::math_engine::MathEngine;
+    use crate::shaders::math_expr::parse_equations;
     use std::collections::HashMap;
 
     fn features_with_waveform(value: f32) -> AudioFeatures {

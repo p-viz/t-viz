@@ -124,7 +124,10 @@ pub fn build_effect_pair(
     if let Some(name) = crate::shaders::milkdrop::detect_texpack_texture(&preset) {
         let known = crate::vis::texture_registry::TextureRegistry::list_names()
             .iter()
-            .any(|n| n.trim_end_matches(".jpg").eq_ignore_ascii_case(name.as_str()));
+            .any(|n| {
+                n.trim_end_matches(".jpg")
+                    .eq_ignore_ascii_case(name.as_str())
+            });
         if !known {
             eprintln!("golden_diff [TEXPACK-MISSING] texture not in texpack: {name}");
         }
@@ -292,7 +295,7 @@ pub fn diff(a: &[u8], b: &[u8], width: u32, height: u32, padded: u32) -> DiffRes
     } else {
         10.0 * (255.0_f64 * 255.0 / mse).log10() as f32
     };
-DiffResult {
+    DiffResult {
         mae,
         psnr,
         diff_fraction: diff_pixels as f32 / total.max(1) as f32,
@@ -323,7 +326,10 @@ fn dbg_divergence_census() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let source = std::fs::read_to_string(&path).unwrap_or_default();
         let Ok(contract) = webgpu_milk::transpile_contract(&source) else {
-            cause.entry("contract_build_fail".into()).or_default().push(name);
+            cause
+                .entry("contract_build_fail".into())
+                .or_default()
+                .push(name);
             continue;
         };
         let mut wgsl = String::new();
@@ -342,10 +348,7 @@ fn dbg_divergence_census() {
             r"var<private> (\w+): (?:f32|vec[234]f) = (?:f32|vec[234]f)\(0\.0\);",
         )
         .unwrap();
-        let fallbacks: Vec<String> = re
-            .captures_iter(&wgsl)
-            .map(|c| c[1].to_string())
-            .collect();
+        let fallbacks: Vec<String> = re.captures_iter(&wgsl).map(|c| c[1].to_string()).collect();
         if !fallbacks.is_empty() {
             marks.push(format!("unmapped_inputs:{fallbacks:?}"));
         }
@@ -397,9 +400,7 @@ fn dbg_divergence_census() {
 #[cfg(test)]
 #[test]
 fn dbg_parsefail() {
-    for name in [
-        "martin - mandelbox stepper.milk",
-    ] {
+    for name in ["martin - mandelbox stepper.milk"] {
         let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(name);
         let source = std::fs::read_to_string(&path).expect("read");
         match webgpu_milk::transpile_contract(&source) {
@@ -482,8 +483,10 @@ mod tests {
                         return false;
                     }
                     let bytes = std::fs::read_to_string(p).unwrap_or_default();
-                    bytes.contains("\nwarp_") || bytes.contains("\ncomp_")
-                        || bytes.contains("`warp_") || bytes.contains("`comp_")
+                    bytes.contains("\nwarp_")
+                        || bytes.contains("\ncomp_")
+                        || bytes.contains("`warp_")
+                        || bytes.contains("`comp_")
                 })
                 .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
                 .collect()
@@ -491,9 +494,7 @@ mod tests {
         candidates.sort();
         // Full-corpus scan: all warp/composite presets (fewer than ~350).
         let total_candidates = candidates.len();
-        eprintln!(
-            "golden_diff [scan] {total_candidates} warp/composite presets discovered"
-        );
+        eprintln!("golden_diff [scan] {total_candidates} warp/composite presets discovered");
 
         let features = test_features();
         let audio = texture::create_audio_texture(&dev);
@@ -517,21 +518,23 @@ mod tests {
             let (mut rewriter, mut contract) = match build_effect_pair(&path, &source) {
                 Ok(p) => p,
                 Err(e) => {
-// Build failures split by side: "rewriter ..." vs "contract: ..."
-                // (and "per_pixel:" which is rewriter-side).
-                let se = short_err(e);
-                if se.starts_with("rewriter") || se.starts_with("per_pixel") {
-                    rewriter_exempt += 1;
-                    eprintln!("golden_diff [{name}] rewriter-exempt (cannot golden-diff)");
-                } else {
-                    contract_build_fail += 1;
-                    eprintln!("golden_diff [{name}] contract build failed: {se}");
+                    // Build failures split by side: "rewriter ..." vs "contract: ..."
+                    // (and "per_pixel:" which is rewriter-side).
+                    let se = short_err(e);
+                    if se.starts_with("rewriter") || se.starts_with("per_pixel") {
+                        rewriter_exempt += 1;
+                        eprintln!("golden_diff [{name}] rewriter-exempt (cannot golden-diff)");
+                    } else {
+                        contract_build_fail += 1;
+                        eprintln!("golden_diff [{name}] contract build failed: {se}");
+                    }
+                    continue;
                 }
-                continue;
-            }
-        };
-            let rewriter_res = render_to_rgba(&mut rewriter, &dev, &q, &config, &features, 3, &audio.view);
-            let contract_res = render_to_rgba(&mut contract, &dev, &q, &config, &features, 3, &audio.view);
+            };
+            let rewriter_res =
+                render_to_rgba(&mut rewriter, &dev, &q, &config, &features, 3, &audio.view);
+            let contract_res =
+                render_to_rgba(&mut contract, &dev, &q, &config, &features, 3, &audio.view);
             let (a, b) = match (rewriter_res, contract_res) {
                 (Ok(a), Ok(b)) => (a, b),
                 (Err(e), _) => {

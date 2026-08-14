@@ -1,6 +1,6 @@
-use std::collections::HashSet;
-use evalexpr::Node;
 use crate::shaders::milkdrop_rewriter::rewrite_buffer_expressions;
+use evalexpr::Node;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
@@ -23,14 +23,25 @@ impl Default for Span {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOpKind {
-    Add, Sub, Mul, Div, Mod,
-    Eq, Ne, Lt, Gt, Le, Ge,
-    And, Or,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    And,
+    Or,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnaryOpKind {
-    Neg, Not,
+    Neg,
+    Not,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,7 +171,12 @@ impl Expr {
                     BinOpKind::And => "&&",
                     BinOpKind::Or => "||",
                 };
-                format!("(({}) {} ({}))", lhs.to_evalexpr_string(), op_str, rhs.to_evalexpr_string())
+                format!(
+                    "(({}) {} ({}))",
+                    lhs.to_evalexpr_string(),
+                    op_str,
+                    rhs.to_evalexpr_string()
+                )
             }
             Expr::UnaryOp(kind, rhs, _) => {
                 let op_str = match kind {
@@ -183,7 +199,13 @@ impl Expr {
                         BinOpKind::Mod => "%",
                         _ => unreachable!(),
                     };
-                    format!("{} = ((({}) {} ({})))", lhs, lhs, op_str, rhs.to_evalexpr_string())
+                    format!(
+                        "{} = ((({}) {} ({})))",
+                        lhs,
+                        lhs,
+                        op_str,
+                        rhs.to_evalexpr_string()
+                    )
                 } else {
                     format!("{} = ({})", lhs, rhs.to_evalexpr_string())
                 }
@@ -199,13 +221,32 @@ impl Expr {
 pub enum TokenKind {
     Number(f64),
     Ident(String),
-    Eq, PlusEq, MinusEq, MulEq, DivEq, ModEq,
-    Plus, Minus, Mul, Div, Mod,
-    EqEq, Ne, Lt, Gt, Le, Ge,
-    AmpAmp, BarBar, Amp, Bar,
+    Eq,
+    PlusEq,
+    MinusEq,
+    MulEq,
+    DivEq,
+    ModEq,
+    Plus,
+    Minus,
+    Mul,
+    Div,
+    Mod,
+    EqEq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    AmpAmp,
+    BarBar,
+    Amp,
+    Bar,
     Bang,
-    Comma, Semicolon,
-    LParen, RParen,
+    Comma,
+    Semicolon,
+    LParen,
+    RParen,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -244,7 +285,8 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, String> {
         let start_col = col;
 
         // Number (including decimals and scientific notation)
-        if c.is_ascii_digit() || (c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit()) {
+        if c.is_ascii_digit() || (c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit())
+        {
             let mut s = String::new();
             let mut has_dot = false;
             let mut has_e = false;
@@ -273,10 +315,17 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, String> {
                     break;
                 }
             }
-            let val = s.parse::<f64>().map_err(|e| format!("Failed to parse number '{}': {}", s, e))?;
+            let val = s
+                .parse::<f64>()
+                .map_err(|e| format!("Failed to parse number '{}': {}", s, e))?;
             tokens.push(Token {
                 kind: TokenKind::Number(val),
-                span: Span { start: start_pos, end: i, line: start_line, col: start_col },
+                span: Span {
+                    start: start_pos,
+                    end: i,
+                    line: start_line,
+                    col: start_col,
+                },
             });
             continue;
         }
@@ -296,7 +345,12 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, String> {
             }
             tokens.push(Token {
                 kind: TokenKind::Ident(s),
-                span: Span { start: start_pos, end: i, line: start_line, col: start_col },
+                span: Span {
+                    start: start_pos,
+                    end: i,
+                    line: start_line,
+                    col: start_col,
+                },
             });
             continue;
         }
@@ -324,7 +378,12 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, String> {
                 i += 2;
                 tokens.push(Token {
                     kind: k,
-                    span: Span { start: start_pos, end: i, line: start_line, col: start_col },
+                    span: Span {
+                        start: start_pos,
+                        end: i,
+                        line: start_line,
+                        col: start_col,
+                    },
                 });
                 continue;
             }
@@ -347,13 +406,23 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, String> {
             ';' => TokenKind::Semicolon,
             '(' => TokenKind::LParen,
             ')' => TokenKind::RParen,
-            _ => return Err(format!("Unexpected character '{}' at line {}, col {}", c, line, col)),
+            _ => {
+                return Err(format!(
+                    "Unexpected character '{}' at line {}, col {}",
+                    c, line, col
+                ));
+            }
         };
         update_pos(c, &mut line, &mut col);
         i += 1;
         tokens.push(Token {
             kind,
-            span: Span { start: start_pos, end: i, line: start_line, col: start_col },
+            span: Span {
+                start: start_pos,
+                end: i,
+                line: start_line,
+                col: start_col,
+            },
         });
     }
 
@@ -390,8 +459,17 @@ impl Parser {
         if self.check(kind) {
             Ok(self.next_token().unwrap())
         } else {
-            let (line, col) = self.peek().map(|t| (t.span.line, t.span.col)).unwrap_or((0, 0));
-            Err(format!("Expected token {:?}, found {:?} at line {}, col {}", kind, self.peek().map(|t| &t.kind), line, col))
+            let (line, col) = self
+                .peek()
+                .map(|t| (t.span.line, t.span.col))
+                .unwrap_or((0, 0));
+            Err(format!(
+                "Expected token {:?}, found {:?} at line {}, col {}",
+                kind,
+                self.peek().map(|t| &t.kind),
+                line,
+                col
+            ))
         }
     }
 
@@ -495,7 +573,10 @@ impl Parser {
                             span,
                         };
                     } else {
-                        return Err(format!("LHS of assignment must be an identifier at line {}, col {}", tok.span.line, tok.span.col));
+                        return Err(format!(
+                            "LHS of assignment must be an identifier at line {}, col {}",
+                            tok.span.line, tok.span.col
+                        ));
                     }
                 } else {
                     lhs = Expr::BinOp(kind, Box::new(lhs), Box::new(rhs), span);
@@ -509,7 +590,10 @@ impl Parser {
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
-        let tok = self.peek().ok_or_else(|| "Unexpected EOF".to_string())?.clone();
+        let tok = self
+            .peek()
+            .ok_or_else(|| "Unexpected EOF".to_string())?
+            .clone();
 
         match &tok.kind {
             TokenKind::Number(val) => {
@@ -578,7 +662,10 @@ impl Parser {
                 };
                 Ok(Expr::UnaryOp(op, Box::new(rhs), span))
             }
-            _ => Err(format!("Unexpected token {:?} at line {}, col {}", tok.kind, tok.span.line, tok.span.col)),
+            _ => Err(format!(
+                "Unexpected token {:?} at line {}, col {}",
+                tok.kind, tok.span.line, tok.span.col
+            )),
         }
     }
 }
@@ -600,8 +687,18 @@ pub fn transform(expr: Expr) -> Expr {
                     name: "float".to_string(),
                     args: vec![Expr::BinOp(
                         BinOpKind::And,
-                        Box::new(Expr::BinOp(BinOpKind::Ne, lhs, Box::new(Expr::Number(0.0, span.clone())), span.clone())),
-                        Box::new(Expr::BinOp(BinOpKind::Ne, rhs, Box::new(Expr::Number(0.0, span.clone())), span.clone())),
+                        Box::new(Expr::BinOp(
+                            BinOpKind::Ne,
+                            lhs,
+                            Box::new(Expr::Number(0.0, span.clone())),
+                            span.clone(),
+                        )),
+                        Box::new(Expr::BinOp(
+                            BinOpKind::Ne,
+                            rhs,
+                            Box::new(Expr::Number(0.0, span.clone())),
+                            span.clone(),
+                        )),
                         span.clone(),
                     )],
                     span: span.clone(),
@@ -611,8 +708,18 @@ pub fn transform(expr: Expr) -> Expr {
                     name: "float".to_string(),
                     args: vec![Expr::BinOp(
                         BinOpKind::Or,
-                        Box::new(Expr::BinOp(BinOpKind::Ne, lhs, Box::new(Expr::Number(0.0, span.clone())), span.clone())),
-                        Box::new(Expr::BinOp(BinOpKind::Ne, rhs, Box::new(Expr::Number(0.0, span.clone())), span.clone())),
+                        Box::new(Expr::BinOp(
+                            BinOpKind::Ne,
+                            lhs,
+                            Box::new(Expr::Number(0.0, span.clone())),
+                            span.clone(),
+                        )),
+                        Box::new(Expr::BinOp(
+                            BinOpKind::Ne,
+                            rhs,
+                            Box::new(Expr::Number(0.0, span.clone())),
+                            span.clone(),
+                        )),
                         span.clone(),
                     )],
                     span: span.clone(),
@@ -638,7 +745,11 @@ pub fn transform(expr: Expr) -> Expr {
                 Expr::UnaryOp(kind, rhs, span)
             }
         }
-        Expr::Call { mut name, mut args, span } => {
+        Expr::Call {
+            mut name,
+            mut args,
+            span,
+        } => {
             let lower_name = name.to_lowercase();
             if is_known_func(&lower_name) {
                 name = lower_name;
@@ -675,7 +786,12 @@ pub fn transform(expr: Expr) -> Expr {
             let args = args.into_iter().map(transform).collect();
             Expr::Call { name, args, span }
         }
-        Expr::Assign { mut lhs, op, rhs, span } => {
+        Expr::Assign {
+            mut lhs,
+            op,
+            rhs,
+            span,
+        } => {
             if lhs == "in" {
                 lhs = "_in".to_string();
             }
@@ -821,9 +937,12 @@ fn lowercase_all_idents(expr: Expr) -> Expr {
     match expr {
         Expr::Number(val, span) => Expr::Number(val, span),
         Expr::Ident(name, span) => Expr::Ident(name.to_lowercase(), span),
-        Expr::BinOp(kind, lhs, rhs, span) => {
-            Expr::BinOp(kind, Box::new(lowercase_all_idents(*lhs)), Box::new(lowercase_all_idents(*rhs)), span)
-        }
+        Expr::BinOp(kind, lhs, rhs, span) => Expr::BinOp(
+            kind,
+            Box::new(lowercase_all_idents(*lhs)),
+            Box::new(lowercase_all_idents(*rhs)),
+            span,
+        ),
         Expr::UnaryOp(kind, rhs, span) => {
             Expr::UnaryOp(kind, Box::new(lowercase_all_idents(*rhs)), span)
         }

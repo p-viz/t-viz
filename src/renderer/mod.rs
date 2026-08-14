@@ -13,7 +13,7 @@ pub use render_graph::{
 pub use texture::AudioTexture;
 pub use texture::RenderTexture;
 pub use uniform::ShaderUniforms;
-pub use uniform::{set_rand_frame_seed, TransitionUniforms};
+pub use uniform::{TransitionUniforms, set_rand_frame_seed};
 
 #[derive(Clone)]
 pub struct RenderConfig {

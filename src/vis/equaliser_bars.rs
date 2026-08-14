@@ -49,8 +49,7 @@ impl VisualEffect for EqualiserBarsEffect {
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Equaliser Bind Group Layout"),
             entries: &crate::vis::dynamic_effect::create_base_layout_entries(
-                /* include_milkdrop_ichannels= */ true,
-                /* has_isf= */ false,
+                /* include_milkdrop_ichannels= */ true, /* has_isf= */ false,
                 /* has_milkdrop= */ false,
             ),
         });
@@ -71,7 +70,9 @@ impl VisualEffect for EqualiserBarsEffect {
             }),
         );
 
-        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(device));
+        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(
+            device,
+        ));
         let dummy_view = crate::vis::bind_group::dummy_view_helper(&self.dummy_texture);
         let sampler = create_linear_sampler(device);
         self.sampler = Some(sampler);

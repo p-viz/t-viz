@@ -14,9 +14,7 @@ pub fn set_rand_frame_seed(seed: Option<u64>) {
 
 /// SplitMix64 finaliser: deterministic unit value for `(seed, time, k)`.
 fn det_rand_unit(seed: u64, time: f32, k: u32) -> f32 {
-    let mut x = seed
-        ^ (time.to_bits() as u64)
-        ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut x = seed ^ (time.to_bits() as u64) ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^= x >> 31;
@@ -26,7 +24,12 @@ fn det_rand_unit(seed: u64, time: f32, k: u32) -> f32 {
 /// Deterministic — or, at runtime, random — `rand_frame` for one frame.
 fn make_rand_frame(time: f32) -> [f32; 4] {
     if let Some(seed) = *RAND_FRAME_SEED.lock().unwrap_or_else(|e| e.into_inner()) {
-        [det_rand_unit(seed, time, 1), det_rand_unit(seed, time, 2), det_rand_unit(seed, time, 3), det_rand_unit(seed, time, 4)]
+        [
+            det_rand_unit(seed, time, 1),
+            det_rand_unit(seed, time, 2),
+            det_rand_unit(seed, time, 3),
+            det_rand_unit(seed, time, 4),
+        ]
     } else {
         [
             rand::random::<f32>(),

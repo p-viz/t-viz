@@ -99,7 +99,9 @@ impl VisualEffect for ShaderToyEffect {
             }),
         );
 
-        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(device));
+        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(
+            device,
+        ));
         let sampler = pipeline::create_linear_sampler(device);
         self.sampler = Some(sampler);
 

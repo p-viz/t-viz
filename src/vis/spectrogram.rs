@@ -84,8 +84,7 @@ impl VisualEffect for SpectrogramEffect {
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Spectrogram Bind Group Layout"),
             entries: &crate::vis::dynamic_effect::create_base_layout_entries(
-                /* include_milkdrop_ichannels= */ true,
-                /* has_isf= */ false,
+                /* include_milkdrop_ichannels= */ true, /* has_isf= */ false,
                 /* has_milkdrop= */ false,
             ),
         });
@@ -105,7 +104,9 @@ impl VisualEffect for SpectrogramEffect {
             usage: wgpu::BufferUsages::STORAGE,
         });
 
-        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(device));
+        self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(
+            device,
+        ));
         let dummy_view = crate::vis::bind_group::dummy_view_helper(&self.dummy_texture);
 
         let bind_group = crate::vis::bind_group::recreate_bind_group(
@@ -120,7 +121,9 @@ impl VisualEffect for SpectrogramEffect {
             self.sampler.as_ref().expect("sampler: set in init()"),
             &self.dummy_texture,
             &dummy_view,
-            self.texture_view.as_ref().expect("texture_view: set in init()"),
+            self.texture_view
+                .as_ref()
+                .expect("texture_view: set in init()"),
             &self.name,
         );
 

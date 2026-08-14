@@ -173,7 +173,9 @@ fn merge_config(cli: Cli, config: Settings) -> Cli {
             cli.mic
         },
         milkdrop_transpiler: if cli.milkdrop_transpiler == "auto" {
-            config.milkdrop_transpiler.unwrap_or(cli.milkdrop_transpiler)
+            config
+                .milkdrop_transpiler
+                .unwrap_or(cli.milkdrop_transpiler)
         } else {
             cli.milkdrop_transpiler
         },

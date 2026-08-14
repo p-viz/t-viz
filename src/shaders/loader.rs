@@ -20,7 +20,9 @@ static MILKDROP_TRANSPILER: std::sync::Mutex<MilkdropTranspilerMode> =
 
 /// Override the MilkDrop transpiler selection (set once at startup from the CLI).
 pub fn set_milkdrop_transpiler(mode: MilkdropTranspilerMode) {
-    *MILKDROP_TRANSPILER.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+    *MILKDROP_TRANSPILER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = mode;
 }
 
 /// Whether the webgpu-milk contract path is used. Retirement default: yes for
@@ -28,7 +30,9 @@ pub fn set_milkdrop_transpiler(mode: MilkdropTranspilerMode) {
 /// `Rewriter` forces the legacy path for A/B testing.
 fn use_contract_path() -> bool {
     !matches!(
-        *MILKDROP_TRANSPILER.lock().unwrap_or_else(|e| e.into_inner()),
+        *MILKDROP_TRANSPILER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()),
         MilkdropTranspilerMode::Rewriter
     )
 }
@@ -38,10 +42,8 @@ fn use_contract_path() -> bool {
 /// skipped rather than rendered. Kept minimal; extended as more are found.
 /// These are separate from presets that merely fail to compile (those are
 /// caught and logged to shader-errors.log).
-pub(crate) const EXCLUDED_MILKDROP_PRESETS: &[&str] = &[
-    "Geiss - Mandelbrot 9a4.milk",
-    "Geiss - Mandelbrot 9c2.milk",
-];
+pub(crate) const EXCLUDED_MILKDROP_PRESETS: &[&str] =
+    &["Geiss - Mandelbrot 9a4.milk", "Geiss - Mandelbrot 9c2.milk"];
 
 /// Curated allow-list for the webgpu-milk vertical slice: MilkDrop presets
 /// verified (by the golden-diff gate) to render at byte or near-identical

@@ -172,7 +172,15 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                     break;
                 }
             }
-            tokens.push(Token::Preprocessor(prep, Span { start: start_idx, end: i, line: start_line, col: start_col }));
+            tokens.push(Token::Preprocessor(
+                prep,
+                Span {
+                    start: start_idx,
+                    end: i,
+                    line: start_line,
+                    col: start_col,
+                },
+            ));
             continue;
         }
 
@@ -196,7 +204,15 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                     break;
                 }
             }
-            tokens.push(Token::Comment(comment, Span { start: start_idx, end: i, line: start_line, col: start_col }));
+            tokens.push(Token::Comment(
+                comment,
+                Span {
+                    start: start_idx,
+                    end: i,
+                    line: start_line,
+                    col: start_col,
+                },
+            ));
             continue;
         }
 
@@ -226,7 +242,15 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                     col += 1;
                 }
             }
-            tokens.push(Token::Comment(comment, Span { start: start_idx, end: i, line: start_line, col: start_col }));
+            tokens.push(Token::Comment(
+                comment,
+                Span {
+                    start: start_idx,
+                    end: i,
+                    line: start_line,
+                    col: start_col,
+                },
+            ));
             continue;
         }
 
@@ -247,7 +271,15 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                     col += 1;
                 }
             }
-            tokens.push(Token::Whitespace(ws, Span { start: start_idx, end: i, line: start_line, col: start_col }));
+            tokens.push(Token::Whitespace(
+                ws,
+                Span {
+                    start: start_idx,
+                    end: i,
+                    line: start_line,
+                    col: start_col,
+                },
+            ));
             continue;
         }
 
@@ -262,7 +294,15 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                 i += 1;
                 col += 1;
             }
-            tokens.push(Token::Identifier(ident, Span { start: start_idx, end: i, line: start_line, col: start_col }));
+            tokens.push(Token::Identifier(
+                ident,
+                Span {
+                    start: start_idx,
+                    end: i,
+                    line: start_line,
+                    col: start_col,
+                },
+            ));
             continue;
         }
 
@@ -303,7 +343,15 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                 i += 1;
                 col += 1;
             }
-            tokens.push(Token::Number(num, Span { start: start_idx, end: i, line: start_line, col: start_col }));
+            tokens.push(Token::Number(
+                num,
+                Span {
+                    start: start_idx,
+                    end: i,
+                    line: start_line,
+                    col: start_col,
+                },
+            ));
             continue;
         }
 
@@ -336,7 +384,15 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                     break;
                 }
             }
-            tokens.push(Token::StringLiteral(s, Span { start: start_idx, end: i, line: start_line, col: start_col }));
+            tokens.push(Token::StringLiteral(
+                s,
+                Span {
+                    start: start_idx,
+                    end: i,
+                    line: start_line,
+                    col: start_col,
+                },
+            ));
             continue;
         }
 
@@ -373,7 +429,15 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                 col += 1;
             }
         }
-        tokens.push(Token::Punctuation(p, Span { start: start_idx, end: i, line: start_line, col: start_col }));
+        tokens.push(Token::Punctuation(
+            p,
+            Span {
+                start: start_idx,
+                end: i,
+                line: start_line,
+                col: start_col,
+            },
+        ));
     }
 
     tokens
@@ -494,15 +558,21 @@ pub fn comment_out_samplers(tokens: &mut Vec<Token>, trace: &mut Option<Vec<Rewr
                         let original_tokens = tokens[i..=k].to_vec();
                         let span_str = tokens_to_string(&original_tokens);
                         let commented = format!("// {}", span_str.replace('\n', "\n// "));
-                        
+
                         let combined_span = Span {
                             start: original_tokens.first().unwrap().span().start,
                             end: original_tokens.last().unwrap().span().end,
                             line: original_tokens.first().unwrap().span().line,
                             col: original_tokens.first().unwrap().span().col,
                         };
-                        add_trace(trace, "comment_out_samplers", combined_span, span_str, commented.clone());
-                        
+                        add_trace(
+                            trace,
+                            "comment_out_samplers",
+                            combined_span,
+                            span_str,
+                            commented.clone(),
+                        );
+
                         tokens.splice(i..=k, vec![Token::Comment(commented, *span)]);
                         continue;
                     }
@@ -649,10 +719,16 @@ pub fn process_comma_vectors(tokens: &mut Vec<Token>, trace: &mut Option<Vec<Rew
                         .into_iter()
                         .map(|arg| {
                             let mut a = arg;
-                            while a.first().is_some_and(|t| matches!(t, Token::Whitespace(_, _))) {
+                            while a
+                                .first()
+                                .is_some_and(|t| matches!(t, Token::Whitespace(_, _)))
+                            {
                                 a.remove(0);
                             }
-                            while a.last().is_some_and(|t| matches!(t, Token::Whitespace(_, _))) {
+                            while a
+                                .last()
+                                .is_some_and(|t| matches!(t, Token::Whitespace(_, _)))
+                            {
                                 a.pop();
                             }
                             a
@@ -664,11 +740,17 @@ pub fn process_comma_vectors(tokens: &mut Vec<Token>, trace: &mut Option<Vec<Rew
                             return false;
                         }
                         if t_list.len() == 1 {
-                            return matches!(t_list[0], Token::Identifier(_, _) | Token::Number(_, _));
+                            return matches!(
+                                t_list[0],
+                                Token::Identifier(_, _) | Token::Number(_, _)
+                            );
                         }
                         if t_list.len() == 2 {
                             return matches!(t_list[0], Token::Punctuation(ref p, _) if p == "-" || p == "+")
-                                && matches!(t_list[1], Token::Identifier(_, _) | Token::Number(_, _));
+                                && matches!(
+                                    t_list[1],
+                                    Token::Identifier(_, _) | Token::Number(_, _)
+                                );
                         }
                         false
                     }
@@ -692,9 +774,15 @@ pub fn process_comma_vectors(tokens: &mut Vec<Token>, trace: &mut Option<Vec<Rew
                         replacement.push(Token::Punctuation(",".to_string(), item_span));
                         replacement.extend(args[1].clone());
                         replacement.push(Token::Punctuation(")".to_string(), item_span));
-                        
+
                         let rep_str = tokens_to_string(&replacement);
-                        add_trace(trace, "process_comma_vectors", combined_span, orig_str, rep_str);
+                        add_trace(
+                            trace,
+                            "process_comma_vectors",
+                            combined_span,
+                            orig_str,
+                            rep_str,
+                        );
 
                         tokens.splice(i..=close, replacement);
                         continue;
@@ -715,7 +803,13 @@ pub fn process_comma_vectors(tokens: &mut Vec<Token>, trace: &mut Option<Vec<Rew
                         replacement.push(Token::Punctuation(")".to_string(), item_span));
 
                         let rep_str = tokens_to_string(&replacement);
-                        add_trace(trace, "process_comma_vectors", combined_span, orig_str, rep_str);
+                        add_trace(
+                            trace,
+                            "process_comma_vectors",
+                            combined_span,
+                            orig_str,
+                            rep_str,
+                        );
 
                         tokens.splice(i..=close, replacement);
                         continue;
@@ -747,7 +841,13 @@ pub fn process_rand_frame(tokens: &mut Vec<Token>, trace: &mut Option<Vec<Rewrit
             };
             if !has_dot {
                 let item_span = *span;
-                add_trace(trace, "process_rand_frame", item_span, "rand_frame".to_string(), "rand_frame.x".to_string());
+                add_trace(
+                    trace,
+                    "process_rand_frame",
+                    item_span,
+                    "rand_frame".to_string(),
+                    "rand_frame.x".to_string(),
+                );
                 tokens.insert(i + 1, Token::Punctuation(".".to_string(), item_span));
                 tokens.insert(i + 2, Token::Identifier("x".to_string(), item_span));
                 i += 2;
@@ -813,7 +913,13 @@ pub fn process_assignments(tokens: &mut Vec<Token>, trace: &mut Option<Vec<Rewri
                         replacement.push(Token::Punctuation(")".to_string(), item_span));
 
                         let rep_str = tokens_to_string(&replacement);
-                        add_trace(trace, "process_assignments", combined_span, orig_str, rep_str);
+                        add_trace(
+                            trace,
+                            "process_assignments",
+                            combined_span,
+                            orig_str,
+                            rep_str,
+                        );
 
                         tokens.splice(eq_idx..semi, replacement);
                         i = semi + 4;
@@ -865,7 +971,13 @@ pub fn process_ret_local(tokens: &mut Vec<Token>, trace: &mut Option<Vec<Rewrite
                             col: original_tokens.first().unwrap().span().col,
                         };
 
-                        add_trace(trace, "process_ret_local", combined_span, orig_str, "local_fragColor.xyz".to_string());
+                        add_trace(
+                            trace,
+                            "process_ret_local",
+                            combined_span,
+                            orig_str,
+                            "local_fragColor.xyz".to_string(),
+                        );
 
                         tokens.insert(val_idx + 1, Token::Punctuation(".".to_string(), item_span));
                         tokens.insert(val_idx + 2, Token::Identifier("xyz".to_string(), item_span));
@@ -1054,13 +1166,27 @@ pub fn process_implicit_swizzles(tokens: &mut Vec<Token>, trace: &mut Option<Vec
                                     };
 
                                     let mut replacement = original_tokens;
-                                    replacement.push(Token::Punctuation(".".to_string(), item_span));
-                                    replacement.push(Token::Identifier("xy".to_string(), item_span));
+                                    replacement
+                                        .push(Token::Punctuation(".".to_string(), item_span));
+                                    replacement
+                                        .push(Token::Identifier("xy".to_string(), item_span));
                                     let rep_str = tokens_to_string(&replacement);
-                                    add_trace(trace, "process_implicit_swizzles", combined_span, orig_str, rep_str);
+                                    add_trace(
+                                        trace,
+                                        "process_implicit_swizzles",
+                                        combined_span,
+                                        orig_str,
+                                        rep_str,
+                                    );
 
-                                    stmt.insert(close + 1, Token::Punctuation(".".to_string(), item_span));
-                                    stmt.insert(close + 2, Token::Identifier("xy".to_string(), item_span));
+                                    stmt.insert(
+                                        close + 1,
+                                        Token::Punctuation(".".to_string(), item_span),
+                                    );
+                                    stmt.insert(
+                                        close + 2,
+                                        Token::Identifier("xy".to_string(), item_span),
+                                    );
                                     i = close + 3;
                                     continue;
                                 }

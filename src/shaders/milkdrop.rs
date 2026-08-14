@@ -3167,17 +3167,13 @@ void main() {
         let mut draws = Vec::new();
         engine.evaluate_custom_geometry(&feats, &mut verts, &mut draws);
 
-        let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
-        if let Some(ref w) = preset.warp_shader {
-            let g = super::translate_milkdrop_hlsl_to_glsl(w, true, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap, false);
-            assert!(r.is_ok(), "warp transpile failed: {:?}", r.err());
-        }
-        if let Some(ref c) = preset.composite_shader {
-            let g = super::translate_milkdrop_hlsl_to_glsl(c, false, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap, true);
-            assert!(r.is_ok(), "composite transpile failed: {:?}", r.err());
-        }
+        let path = dir.join("MilkDrop2077.0001.milk");
+        let source = std::fs::read_to_string(&path).expect("read preset");
+        let contract = webgpu_milk::transpile_contract(&source);
+        assert!(contract.is_ok(), "webgpu-milk contract transpile failed: {:?}", contract.err());
+        let c = contract.unwrap();
+        assert!(c.warp.is_some(), "warp shader WGSL missing");
+        assert!(c.composite.is_some(), "composite shader WGSL missing");
     }
 
     #[test]
@@ -3216,16 +3212,91 @@ void main() {
         let mut draws = Vec::new();
         engine.evaluate_custom_geometry(&feats, &mut verts, &mut draws);
 
-        let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
-        if let Some(ref w) = preset.warp_shader {
-            let g = super::translate_milkdrop_hlsl_to_glsl(w, true, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap, false);
-            assert!(r.is_ok(), "warp transpile failed: {:?}", r.err());
-        }
-        if let Some(ref c) = preset.composite_shader {
-            let g = super::translate_milkdrop_hlsl_to_glsl(c, false, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap, true);
-            assert!(r.is_ok(), "composite transpile failed: {:?}", r.err());
+        let path = dir.join("MilkDrop2077.0009.milk");
+        let source = std::fs::read_to_string(&path).expect("read preset");
+        let contract = webgpu_milk::transpile_contract(&source);
+        assert!(contract.is_ok(), "webgpu-milk contract transpile failed: {:?}", contract.err());
+        let c = contract.unwrap();
+        assert!(c.warp.is_some(), "warp shader WGSL missing");
+        assert!(c.composite.is_some(), "composite shader WGSL missing");
+    }
+
+    #[test]
+    fn test_per_pixel_contract_presets() {
+        let dir = md_presets_dir();
+        let target_presets = [
+            "Telek - Spiral Tabletop (New and Improved!).milk",
+            "yin - 080 - Dream Universe.milk",
+            "baked - TraPped EnCounter.milk",
+            "Fumbling_Foo & Flexi, Martin, Orb, Unchained - Harmony Nova v2a.milk",
+            "EoS - ddg_phat_mix - Bitcore Tweak.milk",
+            "shifter - pulsar.milk",
+            "MilkDrop2077.0009.milk",
+            "Flexi - predator-prey-spirals [stahlregens gelatine finish].milk",
+            "yin - 340 - Under the sun (resonant consciousness 2005).milk",
+            "Idiot - Tentacle Dreams.milk",
+            "martin - sparky caleidoscope.milk",
+            "yin - 160 - Controversial.milk",
+            "yin - 170 - Take a deep breath.milk",
+            "yin - 200 - The all seeing eye.milk",
+            "yin - 220 - Enter the silence.milk",
+            "Flexi + fiShbRaiN - operation fatcap II.milk",
+            "Idiot & Rovastar - Harlequin Trapped In Marphet's Vortex 2.milk",
+            "Idiot - What Shall Come.milk",
+            "Idiot & Rovastar - Rainpainting (Cave Remix (Remix)).milk",
+            "idiot - Nothing Yet - 03 - The worst of the pack.milk",
+            "shifter - liquid circuitry.milk",
+            "Idiot - Typomatic (Remix 2).milk",
+            "idiot - Nucleus.milk",
+            "yin - 191 - Temporal singularities.milk",
+            "Rozzor and Idiot - Any Other Deep Rising.milk",
+            "Zylot & Rovastar - Sully's Trip (The Worstest Mix).milk",
+            "Idiot - What Is.milk",
+            "Idiot - MOTIVATION!.milk",
+            "yin - 190 - Temporal fluctuations.milk",
+            "Flexi + Martin - dive.milk",
+            "Idiot - Star Of Annon.milk",
+            "idiot - Shadows of Annon.milk",
+            "idiot - Dwarf of Annon (before the star).milk",
+            "yin - 060 - PLU.milk",
+            "Mstress & Juppy - Dancers In The Dark.milk",
+            "Idiot - Tentacle Dreams (Remix).milk",
+            "Rozzor + Idiot - Any Other Deep Rising.milk",
+            "raron, martin + flexi - squatting.milk",
+            "Mstress & Darius - Pursuing The Sunset.milk",
+            "yin - 150 - Pap says there's no centrifugal.milk",
+            "idiot - Waterfalls (remix2).milk",
+            "MilkDrop2077.0006.milk",
+            "yin - 010 - Symphonic innerverse.milk",
+            "yin - 120 - Resonant consciousness.milk",
+            "Goody - Ego Decontructor.milk",
+            "Idiot - Subnormal Trance (Remix).milk",
+            "Idiot & Che - Various Abstract Effects.milk",
+            "idiot - Spectrum.milk",
+            "Idiot & Zylot - Unhealthy Love (Idiot's STDs Mix).milk",
+        ];
+
+        for preset_name in &target_presets {
+            let path = dir.join(preset_name);
+            if !path.exists() {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {preset_name}: {e}"));
+            let contract = webgpu_milk::transpile_contract(&source)
+                .unwrap_or_else(|e| panic!("transpile_contract failed for {preset_name}: {e}"));
+
+            if let Some(ref pp_wgsl) = contract.per_pixel {
+                let module = naga::front::wgsl::parse_str(pp_wgsl)
+                    .unwrap_or_else(|e| panic!("Naga WGSL parse error on per_pixel for {preset_name}:\n{pp_wgsl}\nError: {e:?}"));
+                let mut validator = naga::valid::Validator::new(
+                    naga::valid::ValidationFlags::all(),
+                    naga::valid::Capabilities::all(),
+                );
+                validator
+                    .validate(&module)
+                    .unwrap_or_else(|e| panic!("Naga validation error on per_pixel for {preset_name}:\n{pp_wgsl}\nError: {e:?}"));
+            }
         }
     }
 
@@ -3375,6 +3446,7 @@ void main() {
 
     /// Categorize remaining failures.
     #[test]
+    #[ignore]
     fn debug_invalid_store_types() {
         use std::collections::HashMap;
         let dir = std::path::Path::new("presets/debugging/milkdrop");

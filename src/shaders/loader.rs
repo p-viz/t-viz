@@ -772,11 +772,15 @@ pub fn load_shader_as_effect(
                 {
                     warp_wgsl = out.warp;
                     comp_wgsl = out.composite;
+                    per_pixel_wgsl = out.per_pixel;
                     if let Some(w) = &warp_wgsl {
                         shader_source.cached_warp_wgsl = Some(w.clone());
                     }
                     if let Some(c) = &comp_wgsl {
                         shader_source.cached_comp_wgsl = Some(c.clone());
+                    }
+                    if let Some(p) = &per_pixel_wgsl {
+                        shader_source.cached_per_pixel_wgsl = Some(p.clone());
                     }
                 }
 
@@ -845,7 +849,9 @@ pub fn load_shader_as_effect(
                     shader_source.cached_comp_wgsl = Some(c_wgsl);
                 }
 
-                let pp_wgsl = if !preset.per_pixel_eqs.is_empty() {
+                let pp_wgsl = if per_pixel_wgsl.is_some() {
+                    per_pixel_wgsl
+                } else if !preset.per_pixel_eqs.is_empty() {
                     let w = super::milkdrop::transpile_per_pixel(&preset.per_pixel_eqs).map_err(
                         |e| {
                             format!(

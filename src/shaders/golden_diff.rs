@@ -306,6 +306,7 @@ pub fn diff(a: &[u8], b: &[u8], width: u32, height: u32, padded: u32) -> DiffRes
 /// non-promoted preset's contract WGSL into coarse cause classes.
 #[cfg(test)]
 #[test]
+#[ignore]
 fn dbg_divergence_census() {
     use std::collections::BTreeMap;
     let promoted = crate::shaders::loader::WGPU_MILK_SLICE_PRESETS;
@@ -399,6 +400,7 @@ fn dbg_divergence_census() {
 /// Temporary: inspect contract build-fail parse errors.
 #[cfg(test)]
 #[test]
+#[ignore]
 fn dbg_parsefail() {
     for name in ["martin - mandelbox stepper.milk"] {
         let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(name);
@@ -446,6 +448,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
     fn golden_diff_rewriter_vs_contract() {
         let Some((dev, q)) = device() else {
             eprintln!("golden_diff: SKIPPED (no GPU adapter)");

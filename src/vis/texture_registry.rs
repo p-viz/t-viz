@@ -318,5 +318,6 @@ mod tests {
         assert_eq!(normalize_key("clouds.jpg"), "clouds");
         assert_eq!(normalize_key("CLOUDS.JPEG"), "clouds");
         assert_eq!(normalize_key("Image415.jpg"), "image415");
+        assert_eq!(normalize_key("plane.png"), "plane");
     }
 }

@@ -138,9 +138,9 @@ pub fn detect_texpack_texture(preset: &MilkDropPreset) -> Option<String> {
     // shader with no texture pack references), so omit.
 
     for name in TEXPACK_NAMES {
-        // Match `sampler_<name>` or `sampler_fw_<name>` or `sampler_bw_<name>`,
+        // Match `sampler_<name>` or `sampler_fw_<name>` or `sampler_fc_<name>` etc.
         // preceded by a word boundary so we don't catch e.g. `mysampler_lichen`.
-        let pattern = format!(r"\bsampler(?:_fw|_bw)?_{}\b", regex::escape(name));
+        let pattern = format!(r"\bsampler(?:_fw|_fc|_bw|_bc|_pw|_pc)?_{}\b", regex::escape(name));
         if let Ok(re) = regex::Regex::new(&pattern) {
             for source in &sources {
                 if re.is_match(source) {
@@ -156,7 +156,7 @@ pub fn detect_texpack_texture(preset: &MilkDropPreset) -> Option<String> {
 /// Useful for callers that don't have a parsed preset (e.g. tests).
 pub fn detect_texpack_texture_in_sources(sources: &[&str]) -> Option<String> {
     for name in TEXPACK_NAMES {
-        let pattern = format!(r"\bsampler(?:_fw|_bw)?_{}\b", regex::escape(name));
+        let pattern = format!(r"\bsampler(?:_fw|_fc|_bw|_bc|_pw|_pc)?_{}\b", regex::escape(name));
         if let Ok(re) = regex::Regex::new(&pattern) {
             for source in sources {
                 if re.is_match(source) {

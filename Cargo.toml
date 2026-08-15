@@ -31,8 +31,8 @@ toml = "0.8"
 zip = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
-# webgpu-milk: contract-targeted MilkDrop HLSL -> WGSL transpilation (vertical slice).
-webgpu-milk = { path = "../webgpu-milk/crates/webgpu-milk" }
+# l-viz: contract-targeted MilkDrop HLSL -> WGSL transpilation (vertical slice).
+l-viz = { path = "../webgpu-milk/crates/l-viz" }
 
 [lints.clippy]
 approx_constant = "allow"

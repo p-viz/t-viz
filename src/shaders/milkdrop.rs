@@ -3187,8 +3187,8 @@ void main() {
 
         let path = dir.join("MilkDrop2077.0001.milk");
         let source = std::fs::read_to_string(&path).expect("read preset");
-        let contract = webgpu_milk::transpile_contract(&source);
-        assert!(contract.is_ok(), "webgpu-milk contract transpile failed: {:?}", contract.err());
+        let contract = l_viz::transpile_contract(&source);
+        assert!(contract.is_ok(), "l-viz contract transpile failed: {:?}", contract.err());
         let c = contract.unwrap();
         assert!(c.warp.is_some(), "warp shader WGSL missing");
         assert!(c.composite.is_some(), "composite shader WGSL missing");
@@ -3232,8 +3232,8 @@ void main() {
 
         let path = dir.join("MilkDrop2077.0009.milk");
         let source = std::fs::read_to_string(&path).expect("read preset");
-        let contract = webgpu_milk::transpile_contract(&source);
-        assert!(contract.is_ok(), "webgpu-milk contract transpile failed: {:?}", contract.err());
+        let contract = l_viz::transpile_contract(&source);
+        assert!(contract.is_ok(), "l-viz contract transpile failed: {:?}", contract.err());
         let c = contract.unwrap();
         assert!(c.warp.is_some(), "warp shader WGSL missing");
         assert!(c.composite.is_some(), "composite shader WGSL missing");
@@ -3304,7 +3304,7 @@ void main() {
             }
             let source = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("failed to read {preset_name}: {e}"));
-            let contract = webgpu_milk::transpile_contract(&source)
+            let contract = l_viz::transpile_contract(&source)
                 .unwrap_or_else(|e| panic!("transpile_contract failed for {preset_name}: {e}"));
 
             if let Some(ref pp_wgsl) = contract.per_pixel {

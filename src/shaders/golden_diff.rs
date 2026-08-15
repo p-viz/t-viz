@@ -91,10 +91,10 @@ pub fn build_effect_pair(
         )
     };
 
-    let contract = webgpu_milk::transpile_contract(source).map_err(|e| format!("contract: {e}"))?;
+    let contract = l_viz::transpile_contract(source).map_err(|e| format!("contract: {e}"))?;
 
     // Mirror the loader: when a preset has no custom warp/composite shader,
-    // webgpu-milk returns `None` and the renderer falls back to the default
+    // l-viz returns `None` and the renderer falls back to the default
     // (identity warp / gamma composite). Use the rewriter's compiled defaults
     // for the absent part so both variants render identically there.
     let c_warp = contract.warp.or_else(|| Some(r_warp.clone()));
@@ -326,7 +326,7 @@ fn dbg_divergence_census() {
     for path in files {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let source = std::fs::read_to_string(&path).unwrap_or_default();
-        let Ok(contract) = webgpu_milk::transpile_contract(&source) else {
+        let Ok(contract) = l_viz::transpile_contract(&source) else {
             cause
                 .entry("contract_build_fail".into())
                 .or_default()
@@ -405,7 +405,7 @@ fn dbg_parsefail() {
     for name in ["martin - mandelbox stepper.milk"] {
         let path = std::path::PathBuf::from("presets/debugging/milkdrop").join(name);
         let source = std::fs::read_to_string(&path).expect("read");
-        match webgpu_milk::transpile_contract(&source) {
+        match l_viz::transpile_contract(&source) {
             Ok(_) => eprintln!("[{name}] NOW OK"),
             Err(e) => eprintln!("[{name}] {e}"),
         }

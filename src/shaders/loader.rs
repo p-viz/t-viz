@@ -760,11 +760,11 @@ pub fn load_shader_as_effect(
                 texpack_texture = super::milkdrop::detect_texpack_texture(&preset);
 
                 // Vertical-slice path: for allow-listed presets, transpile the
-                // warp/composite shaders via webgpu-milk against the render
+                // warp/composite shaders via l-viz against the render
                 // contract. On any failure we silently fall back to the
                 // existing rewriter path below.
                 if use_contract_path()
-                    && let Ok(out) = webgpu_milk::transpile_contract(&shader_source.source)
+                    && let Ok(out) = l_viz::transpile_contract(&shader_source.source)
                 {
                     warp_wgsl = out.warp;
                     comp_wgsl = out.composite;
@@ -1105,13 +1105,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     #[test]
-    fn webgpu_milk_contract_emits_fragment_for_milkdrop() {
-        // The vertical-slice contract path: webgpu-milk transpiles a MilkDrop
+    fn l_viz_contract_emits_fragment_for_milkdrop() {
+        // The vertical-slice contract path: l-viz transpiles a MilkDrop
         // warp/composite shader body to a fragment module targeting the frozen
         // render contract (Uniforms at binding 0, sampler_main at 3/24).
         let milk = "per_frame_1=` a = 1.0;\n\
                     comp_1=ret = saturate(lerp(tex2D(sampler_main, uv).rgb, vec3(bass), 0.5));\n";
-        let out = webgpu_milk::transpile_contract(milk).expect("contract transpile");
+        let out = l_viz::transpile_contract(milk).expect("contract transpile");
         let fs = out
             .composite
             .expect("composite WGSL emitted for a comp_* preset");
@@ -1123,9 +1123,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     #[test]
-    fn webgpu_milk_slice_preset_compiles_and_inits() {
+    fn l_viz_slice_preset_compiles_and_inits() {
         // Vertical-slice compile+run gate: an allow-listed preset must load
-        // through the webgpu-milk contract path, compile its warp/composite
+        // through the l-viz contract path, compile its warp/composite
         // fragment pipelines against t-viz's vertex shaders + bind group, and
         // initialize the MilkDrop effect. Skipped when no GPU adapter.
         let (device, _queue, has_gpu) = pollster::block_on(async {

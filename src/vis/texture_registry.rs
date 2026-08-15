@@ -9,11 +9,16 @@ static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(||
         ($name:expr, $path:expr) => {
             let bytes = include_bytes!(concat!("../../assets/textures/", $path)) as &[u8];
             m.insert($name.to_lowercase(), bytes);
-            if let Some(stem) = $name.strip_suffix(".jpg").or_else(|| $name.strip_suffix(".jpeg")) {
+            if let Some(stem) = $name
+                .strip_suffix(".jpg")
+                .or_else(|| $name.strip_suffix(".jpeg"))
+                .or_else(|| $name.strip_suffix(".png"))
+            {
                 m.insert(stem.to_lowercase(), bytes);
             }
         };
     }
+    tex!("AbalonyStosich.jpg", "AbalonyStosich.jpg");
     tex!("Image415.jpg", "Image415.jpg");
     tex!("OIbeans1.jpg", "OIbeans1.jpg");
     tex!("OIcafewall.jpg", "OIcafewall.jpg");
@@ -32,13 +37,17 @@ static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(||
     tex!("PEpyramid1.jpg", "PEpyramid1.jpg");
     tex!("PEsticks1.jpg", "PEsticks1.jpg");
     tex!("PEsticks2.jpg", "PEsticks2.jpg");
+    tex!("Suff5.jpg", "Suff5.jpg");
     tex!("VITRIOL.jpg", "VITRIOL.jpg");
     tex!("bw3.jpg", "bw3.jpg");
     tex!("cartunemask1.jpg", "cartunemask1.jpg");
     tex!("cells.jpg", "cells.jpg");
+    tex!("chloemall.png", "chloemall.png");
+    tex!("chloemallCornerMask.png", "chloemallCornerMask.png");
     tex!("clouds.jpg", "clouds.jpg");
     tex!("clouds2.jpg", "clouds2.jpg");
     tex!("colors.jpg", "colors.jpg");
+    tex!("colors3.jpg", "colors3.jpg");
     tex!("colors7.jpg", "colors7.jpg");
     tex!("devboxb.jpg", "devboxb.jpg");
     tex!("eyeball.jpg", "eyeball.jpg");
@@ -51,14 +60,17 @@ static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(||
     tex!("fire_base.jpg", "fire_base.jpg");
     tex!("fire_dis4.jpg", "fire_dis4.jpg");
     tex!("fire_dis5.jpg", "fire_dis5.jpg");
+    tex!("font1l.jpg", "font1l.jpg");
     tex!("grad.jpg", "grad.jpg");
     tex!("grad16.jpg", "grad16.jpg");
     tex!("grad2.jpg", "grad2.jpg");
+    tex!("grad3.jpg", "grad3.jpg");
     tex!("heart.jpg", "heart.jpg");
     tex!("kaite.jpg", "kaite.jpg");
     tex!("lichen.jpg", "lichen.jpg");
     tex!("manyfish.jpg", "manyfish.jpg");
     tex!("moss1.jpg", "moss1.jpg");
+    tex!("noise64.png", "noise64.png");
     tex!("onefish.jpg", "onefish.jpg");
     tex!("pano_earth.jpg", "pano_earth.jpg");
     tex!("pano_earth_clouds.jpg", "pano_earth_clouds.jpg");
@@ -66,12 +78,19 @@ static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(||
     tex!("pano_earth_spec.jpg", "pano_earth_spec.jpg");
     tex!("pano_starsmap.jpg", "pano_starsmap.jpg");
     tex!("paper.jpg", "paper.jpg");
+    tex!("pic.jpg", "pic.jpg");
+    tex!("plane.png", "plane.png");
+    tex!("portal1.jpg", "portal1.jpg");
+    tex!("portal2.jpg", "portal2.jpg");
     tex!("prayerwheel.jpg", "prayerwheel.jpg");
+    tex!("rose.jpg", "rose.jpg");
     tex!("ruin.jpg", "ruin.jpg");
     tex!("seaweed.jpg", "seaweed.jpg");
     tex!("seaweed_ORIGINAL.jpg", "seaweed_ORIGINAL.jpg");
+    tex!("shub1.jpg", "shub1.jpg");
     tex!("sin_lookup.jpg", "sin_lookup.jpg");
     tex!("sinl.jpg", "sinl.jpg");
+    tex!("skull.jpg", "skull.jpg");
     tex!("sky.jpg", "sky.jpg");
     tex!("smalltiled_colors3.jpg", "smalltiled_colors3.jpg");
     tex!(
@@ -84,7 +103,9 @@ static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(||
         "smalltiled_lizard_scales.jpg"
     );
     tex!("sunrise.jpg", "sunrise.jpg");
+    tex!("test.jpg", "test.jpg");
     tex!("videoalpha.jpg", "videoalpha.jpg");
+    tex!("winamp_woofer.jpg", "winamp_woofer.jpg");
     tex!("wrenches.jpg", "wrenches.jpg");
     m
 });
@@ -93,6 +114,7 @@ fn normalize_key(name: &str) -> String {
     name.to_lowercase()
         .trim_end_matches(".jpg")
         .trim_end_matches(".jpeg")
+        .trim_end_matches(".png")
         .to_string()
 }
 

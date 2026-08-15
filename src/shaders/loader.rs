@@ -37,13 +37,9 @@ fn use_contract_path() -> bool {
     )
 }
 
-/// Presets excluded from loading entirely: they hard-crash the renderer (a
-/// t-viz wgpu readback lifecycle bug triggered by these presets), so they are
-/// skipped rather than rendered. Kept minimal; extended as more are found.
-/// These are separate from presets that merely fail to compile (those are
-/// caught and logged to shader-errors.log).
-pub(crate) const EXCLUDED_MILKDROP_PRESETS: &[&str] =
-    &["Geiss - Mandelbrot 9a4.milk", "Geiss - Mandelbrot 9c2.milk"];
+/// Presets excluded from loading entirely. Formerly held Mandelbrot presets
+/// which had infinite loops due to missing for-loop step increments in hlsl-to-wgsl.
+pub(crate) const EXCLUDED_MILKDROP_PRESETS: &[&str] = &[];
 
 /// Curated allow-list for the webgpu-milk vertical slice: MilkDrop presets
 /// verified (by the golden-diff gate) to render at byte or near-identical

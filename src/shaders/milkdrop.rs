@@ -3275,6 +3275,8 @@ void main() {
             "idiot - Spectrum.milk",
             "Idiot & Zylot - Unhealthy Love (Idiot's STDs Mix).milk",
             "martin - mandelbox stepper.milk",
+            "Geiss - Mandelbrot 9a4.milk",
+            "Geiss - Mandelbrot 9c2.milk",
         ];
 
         for preset_name in &target_presets {

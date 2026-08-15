@@ -718,18 +718,13 @@ impl VisualEffect for MilkDropEffect {
             crate::shaders::milkdrop::detect_texpack_texture_in_sources(&texpack_sources_ref)
         });
         if let Some(ref name) = detected_name.clone() {
-            if self.texture_registry.contains(name) {
-                if let Some(view) = self.texture_registry.ensure_loaded_view_only(name) {
-                    self.texpack_texture_view = Some(view);
-                }
-            } else {
-                // Allocate the GPU texture but defer the upload to update().
-                if let Some(view) = self
-                    .texture_registry
-                    .create_empty_texpack_texture(name, device)
-                {
-                    self.texpack_texture_view = Some(view);
-                }
+            if let Some(view) = self.texture_registry.ensure_loaded_view_only(name) {
+                self.texpack_texture_view = Some(view);
+            } else if let Some(view) = self
+                .texture_registry
+                .create_empty_texpack_texture(name, device)
+            {
+                self.texpack_texture_view = Some(view);
             }
             tracing::debug!(
                 "Detected texpack texture '{}' for preset '{}' (upload deferred to first update)",

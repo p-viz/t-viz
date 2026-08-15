@@ -7,10 +7,11 @@ static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(||
     let mut m = HashMap::new();
     macro_rules! tex {
         ($name:expr, $path:expr) => {
-            m.insert(
-                $name.to_lowercase(),
-                include_bytes!(concat!("../../assets/textures/", $path)) as &[u8],
-            );
+            let bytes = include_bytes!(concat!("../../assets/textures/", $path)) as &[u8];
+            m.insert($name.to_lowercase(), bytes);
+            if let Some(stem) = $name.strip_suffix(".jpg").or_else(|| $name.strip_suffix(".jpeg")) {
+                m.insert(stem.to_lowercase(), bytes);
+            }
         };
     }
     tex!("Image415.jpg", "Image415.jpg");
@@ -88,9 +89,17 @@ static TEXTURE_DATA: LazyLock<HashMap<String, &'static [u8]>> = LazyLock::new(||
     m
 });
 
+fn normalize_key(name: &str) -> String {
+    name.to_lowercase()
+        .trim_end_matches(".jpg")
+        .trim_end_matches(".jpeg")
+        .to_string()
+}
+
 /// Registry of built-in MilkDrop textures loaded as GPU textures.
 pub struct TextureRegistry {
     textures: HashMap<String, (wgpu::Texture, wgpu::TextureView)>,
+    uploaded: std::collections::HashSet<String>,
 }
 
 impl Default for TextureRegistry {
@@ -103,6 +112,7 @@ impl TextureRegistry {
     pub fn new() -> Self {
         Self {
             textures: HashMap::new(),
+            uploaded: std::collections::HashSet::new(),
         }
     }
 
@@ -116,13 +126,13 @@ impl TextureRegistry {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Option<wgpu::TextureView> {
-        let lower = name.to_lowercase();
+        let key = normalize_key(name);
 
-        if self.textures.contains_key(&lower) {
-            return Some(self.textures[&lower].1.clone());
+        if self.textures.contains_key(&key) {
+            return Some(self.textures[&key].1.clone());
         }
 
-        let data = TEXTURE_DATA.get(&lower)?;
+        let data = TEXTURE_DATA.get(&key)?;
 
         let img = image::load_from_memory(data).ok()?;
         let rgba = img.to_rgba8();
@@ -150,7 +160,8 @@ impl TextureRegistry {
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let result = view.clone();
-        self.textures.insert(lower, (texture, view));
+        self.textures.insert(key.clone(), (texture, view));
+        self.uploaded.insert(key);
         Some(result)
     }
 
@@ -158,8 +169,8 @@ impl TextureRegistry {
     /// Use this from contexts (like `init()`) that have a `device` but no
     /// `queue`, when the texture is already cached from a previous load.
     pub fn ensure_loaded_view_only(&self, name: &str) -> Option<wgpu::TextureView> {
-        let lower = name.to_lowercase();
-        self.textures.get(&lower).map(|(_, v)| v.clone())
+        let key = normalize_key(name);
+        self.textures.get(&key).map(|(_, v)| v.clone())
     }
 
     /// Phase 5: Allocate a GPU texture for the given texpack name without
@@ -175,13 +186,13 @@ impl TextureRegistry {
         name: &str,
         device: &wgpu::Device,
     ) -> Option<wgpu::TextureView> {
-        let lower = name.to_lowercase();
+        let key = normalize_key(name);
 
-        if self.textures.contains_key(&lower) {
-            return Some(self.textures[&lower].1.clone());
+        if self.textures.contains_key(&key) {
+            return Some(self.textures[&key].1.clone());
         }
 
-        let data = TEXTURE_DATA.get(&lower)?;
+        let data = TEXTURE_DATA.get(&key)?;
 
         // Decode just the header to get dimensions; we don't keep the
         // pixels (the upload will re-decode).
@@ -205,20 +216,23 @@ impl TextureRegistry {
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let result = view.clone();
-        self.textures.insert(lower, (texture, view));
+        self.textures.insert(key, (texture, view));
         Some(result)
     }
 
     /// Phase 5: Upload the JPEG data into a previously-created empty texpack
     /// texture. Call this from a context that has a `queue` (typically the
     /// first `update()` call) after `create_empty_texpack_texture()`.
-    pub fn upload_pending_texpack_texture(&self, name: &str, queue: &wgpu::Queue) -> bool {
-        let lower = name.to_lowercase();
-        let data = match TEXTURE_DATA.get(&lower) {
+    pub fn upload_pending_texpack_texture(&mut self, name: &str, queue: &wgpu::Queue) -> bool {
+        let key = normalize_key(name);
+        if self.uploaded.contains(&key) {
+            return true;
+        }
+        let data = match TEXTURE_DATA.get(&key) {
             Some(d) => d,
             None => return false,
         };
-        let texture = match self.textures.get(&lower) {
+        let texture = match self.textures.get(&key) {
             Some((t, _)) => t,
             None => return false,
         };
@@ -249,14 +263,38 @@ impl TextureRegistry {
                 depth_or_array_layers: 1,
             },
         );
+        self.uploaded.insert(key);
         true
     }
 
     pub fn contains(&self, name: &str) -> bool {
-        TEXTURE_DATA.contains_key(&name.to_lowercase())
+        TEXTURE_DATA.contains_key(&normalize_key(name))
     }
 
     pub fn list_names() -> Vec<&'static str> {
         TEXTURE_DATA.keys().map(|s| s.as_str()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_texture_registry_contains_stem_and_extension() {
+        let registry = TextureRegistry::new();
+        assert!(registry.contains("clouds"));
+        assert!(registry.contains("clouds.jpg"));
+        assert!(registry.contains("cells"));
+        assert!(registry.contains("cells.jpg"));
+        assert!(!registry.contains("nonexistent_texture"));
+    }
+
+    #[test]
+    fn test_texture_registry_normalize_key() {
+        assert_eq!(normalize_key("Clouds"), "clouds");
+        assert_eq!(normalize_key("clouds.jpg"), "clouds");
+        assert_eq!(normalize_key("CLOUDS.JPEG"), "clouds");
+        assert_eq!(normalize_key("Image415.jpg"), "image415");
     }
 }

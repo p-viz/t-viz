@@ -30,14 +30,6 @@ fn main() {
     // Merge config with CLI args (CLI takes precedence)
     let merged_cli = merge_config(cli, config);
 
-    // Force the MilkDrop transpiler path for visual A/B testing.
-    use t_viz::shaders::loader::{MilkdropTranspilerMode, set_milkdrop_transpiler};
-    set_milkdrop_transpiler(match merged_cli.milkdrop_transpiler.as_str() {
-        "contract" => MilkdropTranspilerMode::Contract,
-        "rewriter" => MilkdropTranspilerMode::Rewriter,
-        _ => MilkdropTranspilerMode::Auto,
-    });
-
     // Re-init logging if dev_mode was changed by config file (may be silently
     // ignored if a subscriber is already registered, which is acceptable)
     init_logging(merged_cli.dev_mode.is_on());
@@ -171,13 +163,6 @@ fn merge_config(cli: Cli, config: Settings) -> Cli {
             config.mic.unwrap_or(cli.mic)
         } else {
             cli.mic
-        },
-        milkdrop_transpiler: if cli.milkdrop_transpiler == "auto" {
-            config
-                .milkdrop_transpiler
-                .unwrap_or(cli.milkdrop_transpiler)
-        } else {
-            cli.milkdrop_transpiler
         },
     }
 }

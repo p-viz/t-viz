@@ -19,8 +19,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ## Languages
 - **Rust** edition 2024 — entire application; no other languages used in source
 - **WGSL** — native GPU shaders for built-in presets (equaliser bars, spectrogram, glitch, crossfade, fullscreen quad) located at `src/vis/shaders/*.wgsl`
-- **GLSL** (ShaderToy / ISF formats) — external preset format transpiled to WGSL at load time via Naga
-- **MilkDrop (`.milk` format)** — legacy preset format: warp/composite shaders are transpiled by **webgpu-milk** (HLSL→WGSL render contract) by default, with the HLSL→GLSL rewriter (`milkdrop_rewriter.rs`) as an automatic fallback and via `--milkdrop-transpiler rewriter` for A/B testing (see `plans/002`)
+- **MilkDrop (`.milk` format)** — legacy preset format: warp, composite, and per-pixel shaders are transpiled directly to WGSL via **l-viz** (`transpile_contract`) targeting the frozen render contract
 - **JSON** — ShaderToy JSON preset format parsed with `serde_json`
 ## Runtime & Platform
 - **Rust** — compiled binary, no external runtime required
@@ -209,7 +208,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 ### Shader Transpilation Layer (`src/shaders/`)
 - **Purpose:** Load, detect, transpile, and hot-reload shaders of various formats to WGSL
 - **Location:** `src/shaders/`
-- **Contains:** `ShaderSource`, `ShaderFormat`, format detection, GLSL→WGSL via naga, MilkDrop HLSL→GLSL→WGSL, ISF transpilation, math engine parser, error logging, hot-reload file watcher
+- **Contains:** `ShaderSource`, `ShaderFormat`, format detection, GLSL→WGSL via naga, MilkDrop HLSL→WGSL via l-viz contract, ISF transpilation, math engine parser, error logging, hot-reload file watcher
 - **Dependencies:** `naga` (GLSL→WGSL), `notify` (file watcher), `regex`, `evalexpr`
 - **Used by:** `EffectRegistry`, main loop
 ### Visual Effects Layer (`src/vis/`)
@@ -297,7 +296,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Exports:** `pub mod audio, config, controls, engine, fft, renderer, shaders, transport, vis`
 ## Architectural Constraints
 - **Threading:** Main loop is single-threaded. One background decode thread (`AudioPlayer::play()` decodes audio in a loop). One optional file watcher thread (`watch_shader_directory()`). Background prefetch uses `std::thread::spawn`.
-- **Global state:** `G_MEGABUF` in `src/shaders/math_engine.rs` — a `OnceLock<Mutex<HashMap<usize, f64>>>` shared across all MilkDrop `MathEngine` instances. This is the only true global mutable state.
+- **Global state:** `G_MEGABUF` in `src/shaders/math_expr.rs` — a `OnceLock<Mutex<HashMap<usize, f64>>>` shared across all MilkDrop `MathEngine` instances. This is the only true global mutable state.
 - **Circular imports:** Not detected. Module dependency direction is one-way: `main` → `engine`/`fft` → `renderer` → `vis`/`shaders`/`transport`.
 - **FFT size:** Fixed at 4096 samples (`FFT_SIZE` in `src/fft/eq_bins.rs`).
 - **EQ bins:** Fixed at 512 bins (`NUM_EQ_BINS`) covering 20Hz–16kHz logarithmic.

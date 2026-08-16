@@ -5,180 +5,6 @@ use super::{Diagnostic, ShaderFormat, ShaderSource};
 
 pub use crate::renderer::RenderConfig;
 
-/// MilkDrop warp/composite transpiler selection: the allow-listed contract
-/// path vs the rewriter path. `Auto` follows [`WGPU_MILK_SLICE_PRESETS`];
-/// `Contract`/`Rewriter` force one path for A/B visual testing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MilkdropTranspilerMode {
-    Auto,
-    Contract,
-    Rewriter,
-}
-
-static MILKDROP_TRANSPILER: std::sync::Mutex<MilkdropTranspilerMode> =
-    std::sync::Mutex::new(MilkdropTranspilerMode::Auto);
-
-/// Override the MilkDrop transpiler selection (set once at startup from the CLI).
-pub fn set_milkdrop_transpiler(mode: MilkdropTranspilerMode) {
-    *MILKDROP_TRANSPILER
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = mode;
-}
-
-/// Whether the webgpu-milk contract path is used. Retirement default: yes for
-/// every preset (rewriter is only the fallback when contract transpile fails);
-/// `Rewriter` forces the legacy path for A/B testing.
-fn use_contract_path() -> bool {
-    !matches!(
-        *MILKDROP_TRANSPILER
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()),
-        MilkdropTranspilerMode::Rewriter
-    )
-}
-
-/// Presets excluded from loading entirely. Formerly held Mandelbrot presets
-/// which had infinite loops due to missing for-loop step increments in hlsl-to-wgsl.
-pub(crate) const EXCLUDED_MILKDROP_PRESETS: &[&str] = &[];
-
-/// Curated allow-list for the webgpu-milk vertical slice: MilkDrop presets
-/// verified (by the golden-diff gate) to render at byte or near-identical
-/// parity via webgpu-milk. With the retirement default (contract for all) this
-/// no longer drives runtime selection — it documents the verified set and
-/// gates the golden-diff promotion assertion in tests.
-#[cfg(test)]
-pub(crate) const WGPU_MILK_SLICE_PRESETS: &[&str] = &[
-    "Geiss - Bipolar 2 Enhanced.milk",
-    "Geiss - De La Moutard 1.milk",
-    "Geiss - Downward Spiral - color invert mirror x.milk",
-    "Zylot - In death there is life (surface reflection mix).milk",
-    "Geiss - Bipolar 5.milk",
-    "Geiss - Constant Velocity - glow.milk",
-    "Geiss - Blur Mix 3.milk",
-    "Aderrasi - Airhandler (Kali Mix) - Painterly.milk",
-    "Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix.milk",
-    "Aderrasi + Geiss - Airhandler (Kali Mix) - Painterly Kaleidoscope 2.milk",
-    "Aderrasi + Geiss - Airhandler (Kali Mix) - Painterly Tendrils Colorfast.milk",
-    "Aderrasi + Geiss - Airhandler (Painterly Relief Mix).milk",
-    "Aderrasi + Geiss - Airhandler (Square Mix).milk",
-    "Flexi - evolved from empirical modelling.milk",
-    "Geiss - 3 layers (Minefield Mix).milk",
-    "Geiss - All-Spark.milk",
-    "Geiss - All-Spark Polar.milk",
-    "Geiss - All-Spark Sinews.milk",
-    "Geiss - Aurora Industrialis.milk",
-    "Geiss - Bas Relief.milk",
-    "Geiss - Brain Zoom 3.milk",
-    "Geiss - Brain Zoom 3 (random texture mix).milk",
-    "Geiss - Brain Zoom 4.milk",
-    "Geiss - Cauldron - painterly 2.milk",
-    "Geiss - Cauldron - Tendrils.milk",
-    "Geiss - Cepia Dither.milk",
-    "Geiss - Chromatexture Paint-In 2.milk",
-    "Geiss - Chrome.milk",
-    "Geiss - Color Pox (Acid Impression Mix).milk",
-    "Geiss - Color Pox (Measles Mix).milk",
-    "Geiss - Color Pox (Van Gogh Mix).milk",
-    "Geiss - Confetti (Kaleidoscope Mix).milk",
-    "Geiss - Cosmic Dust 2 - cloud journey.milk",
-    "Geiss - Cosmic Dust 2 - Game of Life mix.milk",
-    "Geiss - Cosmic Dust 2 - Laplacian Mix.milk",
-    "Geiss - Cosmic Dust 2 - quasistatic noise (Grow Mix).milk",
-    "Geiss - Cosmic Dust 2 - quasistatic noise desat trails 2.milk",
-    "Geiss - Cosmic Dust 2 - quasistatic noise desat trails.milk",
-    "Geiss - Cosmic Dust 2 - static noise.milk",
-    "Geiss - Cosmic Dust 2 - Trails 5b.milk",
-    "Geiss - Cosmic Dust 2 - Trails 7.milk",
-    "Geiss - Beat Dots 2.milk",
-    "Geiss - Constant Velocity - angular blur.milk",
-    "Flexi - predator-prey-spirals [stahlregens gelatine finish].milk",
-    "Bmelgren + Geiss - Godhead (Canvas Mix).milk",
-    "EoS + Geiss - glowsticks v2 03 music shifter edit b (water mix).milk",
-    "EoS + Phat + Geiss - chasers 15 sentinels male and female (Dementia Mix).milk",
-    "fiShbRaiN + geiss - witchcraft (Grow Mix 2).milk",
-    "fiShbRaiN + geiss - witchcraft (Grow Mix 3).milk",
-    "fiShbRaiN + geiss - witchcraft (Grow Mix).milk",
-    "Geiss - beetle bore - color invert mirror x.milk",
-    "Geiss - Cycloid 1 - painterly vortex 3.milk",
-    "Geiss - Dancing Spirits.milk",
-    "Geiss - Desert Rose (Grow Mix).milk",
-    "Geiss - Desert Rose 2.milk",
-    "Geiss - Digitunnel.milk",
-    "Geiss - Drop Shadow 1.milk",
-    "Geiss - Drop Shadow 2.milk",
-    "Geiss - Dynamic Swirls 2 - max invert.milk",
-    "Geiss - Explosion 2.milk",
-    "Geiss - Explosion 3 (Relief Mix).milk",
-    "Geiss - Explosion 3.milk",
-    "Geiss - Explosion.milk",
-    "Geiss - Fog Zone.milk",
-    "Geiss - Game of Life 2.milk",
-    "Geiss - Game of Life 3.milk",
-    "Geiss - Game of Life.milk",
-    "Geiss - Hyperion (LSB mix).milk",
-    "Geiss - Iris Storm.milk",
-    "Geiss - Julia Fractal 3 square mix.milk",
-    "Geiss - Julia Fractal 3.milk",
-    "Geiss - Kaleidoscope 1.milk",
-    "Geiss - Liquid Beats 2.milk",
-    "Geiss - Liquid Beats.milk",
-    "Geiss - Mash-Up 1.milk",
-    "Geiss - Mash-Up 3.milk",
-    "Geiss - Mash-Up 4.milk",
-    "Geiss - MicroCheckers 2.milk",
-    "Geiss - MicroCheckers 5.milk",
-    "Geiss - Mosaic Octopus 7.milk",
-    "Geiss - Mosaic Octopus.milk",
-    "Geiss - Motion Blur 2.milk",
-    "Geiss - Planar Travel.milk",
-    "Geiss - Plasma.milk",
-    "Geiss - Reaction Diffusion (Relief Mix).milk",
-    "Geiss - Reaction Diffusion (Royal Crown Mix).milk",
-    "Geiss - Rose 4 (LSB mix).milk",
-    "Geiss - Rose 5 Crossfire Beats.milk",
-    "Geiss - Skin Dots 10.milk",
-    "Geiss - Skin Dots 10b.milk",
-    "Geiss - Skin Dots 3.milk",
-    "Geiss - Skin Dots 9.milk",
-    "Geiss - Skin Dots Multi-layer 1.milk",
-    "Geiss - Smoke Rings.milk",
-    "Geiss - Smoke Trail.milk",
-    "Geiss - Soft.milk",
-    "Geiss - Swirlie 2.milk",
-    "Geiss - Tokamak Plus 4.milk",
-    "Geiss - Virus 2.milk",
-    "Geiss - Virus Broth.milk",
-    "Geiss - Vortex 2 Painterly.milk",
-    "MilkDrop2077.0001.milk",
-    "MilkDrop2077.0002.milk",
-    "MilkDrop2077.0003.milk",
-    "Rovastar - Starquake (Sunquake MD2 Mix).milk",
-    "Rovastar + Geiss - Hyperkaleidoscope Glow 2 motion blur.milk",
-    "Rovastar + Geiss - Snapshot Of Space (LSB mix).milk",
-    "shifter - tumbling cubes (endless) radial blur.milk",
-    "shifter + geiss - neon pulse (glow mix).milk",
-    "Stahlregen & fiSHbRaiN + flexi + Geiss + shifter - Stonecraft (Beetle Relief mix).milk",
-    "Stahlregen & Geiss + TobiasWolfBoi - Space Gelatin (Color Xplosion).milk",
-    "UWP.milk",
-    "Vovan - Bass With Flover - smooth kaleidoscope.milk",
-    "xmuzack + martin + Mig + EoS - look inside the stained glass flame.milk",
-    "Zylot - In death there is life (Dancing Lights mix).milk",
-    "Zylot - In death there is life (Geiss Layered Mix).milk",
-    "Unchained + Geiss - Furious Spirals (Blur and Glow Remix).milk",
-    "ech0 - purp-trip of purpose.milk",
-    "fed - slowfast 1.1 (geiss composite remix).milk",
-    "Geiss - Desert Rose 4.milk",
-    "Geiss - MicroCheckers 3.milk",
-    "MilkDrop2077.0010.milk",
-    "Rovastar + Geiss - Hurricane Nightmare (Gold Chrome Mix).milk",
-    "Rovastar + Loadus - FractalDrop (Active Sparks Mix) Steady.milk",
-    "Rovastar + Loadus + Geiss - FractalDrop (Atmospheric Mix).milk",
-    "Rovastar + Loadus + Geiss - FractalDrop (Cauliflower Mix).milk",
-    "shifter - feathers (angel wings)_phat_remix relief 2.milk",
-    "Vovan + Geiss - Bass With Flover (Feedback Mix).milk",
-    "Zylot - Crossing Over (Geiss Tweak).milk",
-];
-
 fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> {
     let (_entry_name, content, format) = super::zip_loader::read_shader_from_zip(zip_path)?;
 
@@ -594,13 +420,6 @@ pub fn load_shader_as_effect(
     device: &wgpu::Device,
     config: &RenderConfig,
 ) -> Result<crate::vis::dynamic_effect::DynamicEffect, String> {
-    // Skip presets that hard-crash the renderer (see EXCLUDED_MILKDROP_PRESETS).
-    if let Some(name) = shader_source.path.file_name().and_then(|s| s.to_str())
-        && EXCLUDED_MILKDROP_PRESETS.contains(&name)
-    {
-        tracing::warn!("Skipping excluded MilkDrop preset: {name}");
-        return Err(format!("excluded preset: {name}"));
-    }
     let mut math_engine = None;
     let mut warp_wgsl = None;
     let mut comp_wgsl = None;
@@ -752,117 +571,26 @@ pub fn load_shader_as_effect(
                 );
                 math_engine = Some(engine);
 
-                let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
                 has_custom_warp = preset.warp_shader.is_some();
                 // Detect the texpack texture from the original HLSL: the
                 // transpiled WGSL canonicalizes sampler names, so WGSL-based
                 // detection fails on the contract path.
                 texpack_texture = super::milkdrop::detect_texpack_texture(&preset);
 
-                // Vertical-slice path: for allow-listed presets, transpile the
-                // warp/composite shaders via l-viz against the render
-                // contract. On any failure we silently fall back to the
-                // existing rewriter path below.
-                if use_contract_path()
-                    && let Ok(out) = l_viz::transpile_contract(&shader_source.source)
-                {
-                    warp_wgsl = out.warp;
-                    comp_wgsl = out.composite;
-                    per_pixel_wgsl = out.per_pixel;
-                    if let Some(w) = &warp_wgsl {
-                        shader_source.cached_warp_wgsl = Some(w.clone());
-                    }
-                    if let Some(c) = &comp_wgsl {
-                        shader_source.cached_comp_wgsl = Some(c.clone());
-                    }
-                    if let Some(p) = &per_pixel_wgsl {
-                        shader_source.cached_per_pixel_wgsl = Some(p.clone());
-                    }
+                let out = l_viz::transpile_contract(&shader_source.source)
+                    .map_err(|e| format!("MilkDrop contract transpile error: {e}"))?;
+                warp_wgsl = out.warp;
+                comp_wgsl = out.composite;
+                per_pixel_wgsl = out.per_pixel;
+                if let Some(w) = &warp_wgsl {
+                    shader_source.cached_warp_wgsl = Some(w.clone());
                 }
-
-                let warp_glsl = if warp_wgsl.is_none() {
-                    if let Some(ref custom_warp) = preset.warp_shader {
-                        super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                            custom_warp,
-                            true,
-                            tex_wrap,
-                            Some(&preset),
-                        )
-                    } else {
-                        super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                            "void main() {\n\
-                             ret = GetPixel(uv);\n\
-                         }",
-                            true,
-                            tex_wrap,
-                            Some(&preset),
-                        )
-                    }
-                } else {
-                    String::new()
-                };
-                if warp_wgsl.is_none() && !warp_glsl.is_empty() {
-                    let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap, false)
-                        .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
-                    warp_wgsl = Some(w_wgsl.clone());
-                    shader_source.cached_warp_wgsl = Some(w_wgsl);
+                if let Some(c) = &comp_wgsl {
+                    shader_source.cached_comp_wgsl = Some(c.clone());
                 }
-
-                let comp_glsl = if comp_wgsl.is_none() {
-                    if let Some(ref custom_comp) = preset.composite_shader {
-                        super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                            custom_comp,
-                            false,
-                            tex_wrap,
-                            Some(&preset),
-                        )
-                    } else {
-                        let gamma = preset.get_param(
-                            "fgammaadj",
-                            crate::config::get_milkdrop_default("fgammaadj") as f32,
-                        );
-                        super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                            &format!(
-                                "void main() {{\n\
-                            vec3 col = GetPixel(uv).rgb;\n\
-                            col = pow(col, vec3(1.0 / {:.6}));\n\
-                            ret = col;\n\
-                        }}",
-                                gamma
-                            ),
-                            false,
-                            tex_wrap,
-                            Some(&preset),
-                        )
-                    }
-                } else {
-                    String::new()
-                };
-                if comp_wgsl.is_none() && !comp_glsl.is_empty() {
-                    let c_wgsl = super::milkdrop::transpile_milkdrop(&comp_glsl, tex_wrap, true)
-                        .map_err(|e| format!("Composite GLSL to WGSL error: {}", e))?;
-                    comp_wgsl = Some(c_wgsl.clone());
-                    shader_source.cached_comp_wgsl = Some(c_wgsl);
+                if let Some(p) = &per_pixel_wgsl {
+                    shader_source.cached_per_pixel_wgsl = Some(p.clone());
                 }
-
-                let pp_wgsl = if per_pixel_wgsl.is_some() {
-                    per_pixel_wgsl
-                } else if !preset.per_pixel_eqs.is_empty() {
-                    let w = super::milkdrop::transpile_per_pixel(&preset.per_pixel_eqs).map_err(
-                        |e| {
-                            format!(
-                                "Per-pixel GLSL to WGSL error in {}: {}",
-                                shader_source.path.display(),
-                                e
-                            )
-                        },
-                    )?;
-                    Some(w)
-                } else {
-                    None
-                };
-                per_pixel_wgsl = pp_wgsl.clone();
-                shader_source.cached_per_pixel_wgsl = pp_wgsl;
 
                 String::new()
             }
@@ -1093,18 +821,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     #[test]
-    fn milkdrop_transpiler_override_selects_path() {
-        // Rewriter override must disable the contract path.
-        set_milkdrop_transpiler(MilkdropTranspilerMode::Rewriter);
-        assert!(!use_contract_path());
-        // Contract override and Auto (retirement default) enable it.
-        set_milkdrop_transpiler(MilkdropTranspilerMode::Contract);
-        assert!(use_contract_path());
-        set_milkdrop_transpiler(MilkdropTranspilerMode::Auto);
-        assert!(use_contract_path());
-    }
-
-    #[test]
     fn l_viz_contract_emits_fragment_for_milkdrop() {
         // The vertical-slice contract path: l-viz transpiles a MilkDrop
         // warp/composite shader body to a fragment module targeting the frozen
@@ -1124,10 +840,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     #[test]
     fn l_viz_slice_preset_compiles_and_inits() {
-        // Vertical-slice compile+run gate: an allow-listed preset must load
-        // through the l-viz contract path, compile its warp/composite
+        // Preset compile+run gate: a preset loads
+        // through the l-viz contract path, compiles its warp/composite
         // fragment pipelines against t-viz's vertex shaders + bind group, and
-        // initialize the MilkDrop effect. Skipped when no GPU adapter.
+        // initializes the MilkDrop effect. Skipped when no GPU adapter.
         let (device, _queue, has_gpu) = pollster::block_on(async {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends: wgpu::Backends::all(),
@@ -1184,10 +900,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             cached_comp_wgsl: None,
             cached_per_pixel_wgsl: None,
         };
-        assert!(
-            WGPU_MILK_SLICE_PRESETS.contains(&source.path.file_name().unwrap().to_str().unwrap()),
-            "preset must be allow-listed for the contract path"
-        );
 
         let effect_res = load_shader_as_effect(&mut source, dev, &render_config);
         assert!(

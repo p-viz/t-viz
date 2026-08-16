@@ -9,8 +9,7 @@ use crate::shaders::math_context::{
     create_math_context, create_math_context_with_seed, eval_node_with_fallback, get_args,
     get_context_f64, val_to_f64,
 };
-use crate::shaders::math_expr::parse_equations;
-use crate::shaders::milkdrop_rewriter::{get_gmegabuf, rewrite_buffer_expressions};
+use crate::shaders::math_expr::{get_gmegabuf, parse_equations, rewrite_buffer_expressions};
 use crate::shaders::motion_vectors;
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::warp_mesh;

@@ -48,7 +48,6 @@ pub struct Settings {
     pub hard_cuts: Option<Toggle>,
     pub glitch_cuts: Option<Toggle>,
     pub mic: Option<Toggle>,
-    pub milkdrop_transpiler: Option<String>,
 }
 
 impl Settings {

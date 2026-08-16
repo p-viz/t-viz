@@ -1,5 +1,8 @@
 use evalexpr::*;
+use rand::rngs::StdRng;
+use rand::{RngCore, SeedableRng};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// Hard upper bound on the number of iterations the AST walker will execute
 /// for a single `loop(count, body)` or `while(cond, body)` invocation.
@@ -379,6 +382,17 @@ where
 }
 
 pub fn create_math_context() -> HashMapContext {
+    create_math_context_inner(None)
+}
+
+/// Like [`create_math_context`], but `rand(x)` draws from a fixed-seed PRNG.
+/// Deterministic mode is for the golden-diff harness so the two transpilation
+/// paths see identical per-frame random values; runtime uses [`create_math_context`].
+pub fn create_math_context_with_seed(seed: u64) -> HashMapContext {
+    create_math_context_inner(Some(seed))
+}
+
+fn create_math_context_inner(rand_seed: Option<u64>) -> HashMapContext {
     let mut context = HashMapContext::new();
 
     // Predefine standard math constants
@@ -416,7 +430,14 @@ pub fn create_math_context() -> HashMapContext {
     add_fn_2(&mut context, "min", |x, y| x.min(y));
     add_fn_2(&mut context, "max", |x, y| x.max(y));
     add_fn_1(&mut context, "int", |x| (x as i64) as f64);
-    add_fn_1(&mut context, "rand", |x| rand::random::<f64>() * x);
+    if let Some(seed) = rand_seed {
+        let rng = Arc::new(Mutex::new(StdRng::seed_from_u64(seed)));
+        add_fn_1(&mut context, "rand", move |x| {
+            (RngCore::next_u64(&mut *rng.lock().unwrap()) as f64 / u64::MAX as f64) * x
+        });
+    } else {
+        add_fn_1(&mut context, "rand", |x| rand::random::<f64>() * x);
+    }
     add_fn_2(&mut context, "equal", |a, b| {
         if (a - b).abs() < 1e-9 { 1.0 } else { 0.0 }
     });

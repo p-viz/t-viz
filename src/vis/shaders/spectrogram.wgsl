@@ -31,8 +31,8 @@ struct AudioUniforms {
 };
 
 @group(0) @binding(0) var<uniform> audio: AudioUniforms;
-@group(0) @binding(1) var spectrogram_tex: texture_2d<f32>;
-@group(0) @binding(2) var tex_sampler: sampler;
+@group(0) @binding(3) var spectrogram_tex: texture_2d<f32>;
+@group(0) @binding(24) var tex_sampler: sampler;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,

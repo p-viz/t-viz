@@ -200,6 +200,14 @@ pub fn create_base_layout_entries(
             },
             count: None,
         });
+        // Phase 5: Texture pack bindings 22-23 are now handled by the
+        // iChannel9 slot when `include_milkdrop_ichannels` is true
+        // (which it is for milkdrop effects). The shader preamble's
+        // `sampler_<texpack_name>` macros all expand to
+        // `sampler2D(texpack_texture, texpack_sampler)` which is bound at
+        // iChannel9 (binding 22). The host side binds the loaded
+        // texture-pack texture there (see recreate_milkdrop_bind_groups
+        // and bind_group::recreate_bind_groups_milkdrop).
     }
 
     if include_milkdrop_ichannels {
@@ -735,6 +743,7 @@ pub fn recreate_milkdrop_bind_groups(
             });
 
             for n in 1..10 {
+                // Phase 5: iChannel9 (bindings 22-23) is the texpack slot.
                 let view: &wgpu::TextureView = match n {
                     1 => noise_lq.unwrap_or(dummy_ref),
                     2 => noise_mq.unwrap_or(dummy_ref),
@@ -745,6 +754,7 @@ pub fn recreate_milkdrop_bind_groups(
                         blur_views[bi].unwrap_or(dummy_ref)
                     }
                     8 => rand_view.unwrap_or(dummy_ref),
+                    9 => effect.texpack_texture_view().unwrap_or(dummy_ref),
                     _ => dummy_ref,
                 };
                 entries.push(wgpu::BindGroupEntry {

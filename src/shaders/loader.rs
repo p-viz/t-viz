@@ -430,6 +430,7 @@ pub fn load_shader_as_effect(
         shadertoy_metadata = None;
     }
     let mut has_custom_warp = false;
+    let mut texpack_texture: Option<String> = None;
 
     let wgsl_source: String = if let Some(ref cached) = shader_source.cached_wgsl {
         if shader_source.format == ShaderFormat::MilkDrop {
@@ -570,78 +571,26 @@ pub fn load_shader_as_effect(
                 );
                 math_engine = Some(engine);
 
-                let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
                 has_custom_warp = preset.warp_shader.is_some();
+                // Detect the texpack texture from the original HLSL: the
+                // transpiled WGSL canonicalizes sampler names, so WGSL-based
+                // detection fails on the contract path.
+                texpack_texture = super::milkdrop::detect_texpack_texture(&preset);
 
-                let warp_glsl = if let Some(ref custom_warp) = preset.warp_shader {
-                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                        custom_warp,
-                        true,
-                        tex_wrap,
-                        Some(&preset),
-                    )
-                } else {
-                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                        "void main() {\n\
-                             ret = GetPixel(uv);\n\
-                         }",
-                        true,
-                        tex_wrap,
-                        Some(&preset),
-                    )
-                };
-                let w_wgsl = super::milkdrop::transpile_milkdrop(&warp_glsl, tex_wrap, false)
-                    .map_err(|e| format!("Warp GLSL to WGSL error: {}", e))?;
-                warp_wgsl = Some(w_wgsl.clone());
-                shader_source.cached_warp_wgsl = Some(w_wgsl);
-
-                let comp_glsl = if let Some(ref custom_comp) = preset.composite_shader {
-                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                        custom_comp,
-                        false,
-                        tex_wrap,
-                        Some(&preset),
-                    )
-                } else {
-                    let gamma = preset.get_param(
-                        "fgammaadj",
-                        crate::config::get_milkdrop_default("fgammaadj") as f32,
-                    );
-                    super::milkdrop::translate_milkdrop_hlsl_to_glsl(
-                        &format!(
-                            "void main() {{\n\
-                            vec3 col = GetPixel(uv).rgb;\n\
-                            col = pow(col, vec3(1.0 / {:.6}));\n\
-                            ret = col;\n\
-                        }}",
-                            gamma
-                        ),
-                        false,
-                        tex_wrap,
-                        Some(&preset),
-                    )
-                };
-                let c_wgsl = super::milkdrop::transpile_milkdrop(&comp_glsl, tex_wrap, true)
-                    .map_err(|e| format!("Composite GLSL to WGSL error: {}", e))?;
-                comp_wgsl = Some(c_wgsl.clone());
-                shader_source.cached_comp_wgsl = Some(c_wgsl);
-
-                let pp_wgsl = if !preset.per_pixel_eqs.is_empty() {
-                    let w = super::milkdrop::transpile_per_pixel(&preset.per_pixel_eqs).map_err(
-                        |e| {
-                            format!(
-                                "Per-pixel GLSL to WGSL error in {}: {}",
-                                shader_source.path.display(),
-                                e
-                            )
-                        },
-                    )?;
-                    Some(w)
-                } else {
-                    None
-                };
-                per_pixel_wgsl = pp_wgsl.clone();
-                shader_source.cached_per_pixel_wgsl = pp_wgsl;
+                let out = l_viz::transpile_contract(&shader_source.source)
+                    .map_err(|e| format!("MilkDrop contract transpile error: {e}"))?;
+                warp_wgsl = out.warp;
+                comp_wgsl = out.composite;
+                per_pixel_wgsl = out.per_pixel;
+                if let Some(w) = &warp_wgsl {
+                    shader_source.cached_warp_wgsl = Some(w.clone());
+                }
+                if let Some(c) = &comp_wgsl {
+                    shader_source.cached_comp_wgsl = Some(c.clone());
+                }
+                if let Some(p) = &per_pixel_wgsl {
+                    shader_source.cached_per_pixel_wgsl = Some(p.clone());
+                }
 
                 String::new()
             }
@@ -670,6 +619,11 @@ pub fn load_shader_as_effect(
         per_pixel_wgsl,
         has_custom_warp,
     );
+    if let crate::vis::dynamic_effect::DynamicEffect::MilkDrop(e) = &mut effect
+        && let Some(name) = texpack_texture
+    {
+        e.set_texpack_texture_name(Some(name));
+    }
     let init_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         use crate::vis::effect_trait::VisualEffect;
         effect.init(device, config);
@@ -862,6 +816,95 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         assert!(
             effect_res.is_ok(),
             "Failed to compile cached WGSL (transpilation bypass failed): {:?}",
+            effect_res.err()
+        );
+    }
+
+    #[test]
+    fn l_viz_contract_emits_fragment_for_milkdrop() {
+        // The vertical-slice contract path: l-viz transpiles a MilkDrop
+        // warp/composite shader body to a fragment module targeting the frozen
+        // render contract (Uniforms at binding 0, sampler_main at 3/24).
+        let milk = "per_frame_1=` a = 1.0;\n\
+                    comp_1=ret = saturate(lerp(tex2D(sampler_main, uv).rgb, vec3(bass), 0.5));\n";
+        let out = l_viz::transpile_contract(milk).expect("contract transpile");
+        let fs = out
+            .composite
+            .expect("composite WGSL emitted for a comp_* preset");
+        assert!(fs.contains("@fragment"), "must be a fragment module:\n{fs}");
+        assert!(fs.contains("fn fs_main"));
+        assert!(fs.contains("struct Uniforms"));
+        assert!(fs.contains("@group(0) @binding(3)"), "feedback tex at 3");
+        assert!(fs.contains("vec4f(ret, 1.0)"), "writes ret color");
+    }
+
+    #[test]
+    fn l_viz_slice_preset_compiles_and_inits() {
+        // Preset compile+run gate: a preset loads
+        // through the l-viz contract path, compiles its warp/composite
+        // fragment pipelines against t-viz's vertex shaders + bind group, and
+        // initializes the MilkDrop effect. Skipped when no GPU adapter.
+        let (device, _queue, has_gpu) = pollster::block_on(async {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::all(),
+                flags: wgpu::InstanceFlags::default(),
+                memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+                backend_options: wgpu::BackendOptions::default(),
+                display: None,
+            });
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await;
+            if let Ok(adapter) = adapter {
+                if let Ok((device, queue)) = adapter
+                    .request_device(&wgpu::DeviceDescriptor::default())
+                    .await
+                {
+                    (Some(device), Some(queue), true)
+                } else {
+                    (None, None, false)
+                }
+            } else {
+                (None, None, false)
+            }
+        });
+        if !has_gpu {
+            return;
+        }
+        let dev = device.as_ref().unwrap();
+
+        let render_config = crate::renderer::RenderConfig {
+            width: 800,
+            height: 600,
+            grid_width: 80,
+            grid_height: 24,
+            texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            transition_speed: crate::renderer::TransitionSpeed::Standard,
+            grid_refresh_rate: 60,
+            enable_profiling: false,
+        };
+
+        let path =
+            std::path::PathBuf::from("presets/debugging/milkdrop/Geiss - Explosion 3 nz+ blaspheming nihilism via holy barf plains.milk");
+        let text = std::fs::read_to_string(&path).expect("slice preset file present");
+        let mut source = ShaderSource {
+            name: "Geiss - Bipolar 2 Enhanced".to_string(),
+            path,
+            format: ShaderFormat::MilkDrop,
+            source: text,
+            isf_metadata: None,
+            shadertoy_metadata: None,
+            hash: 42001,
+            cached_wgsl: None,
+            cached_warp_wgsl: None,
+            cached_comp_wgsl: None,
+            cached_per_pixel_wgsl: None,
+        };
+
+        let effect_res = load_shader_as_effect(&mut source, dev, &render_config);
+        assert!(
+            effect_res.is_ok(),
+            "slice preset failed to compile+init via webgpu-milk contract path: {:?}",
             effect_res.err()
         );
     }

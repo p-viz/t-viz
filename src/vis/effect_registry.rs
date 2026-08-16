@@ -12,6 +12,12 @@ fn lock_safe<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Upper bound on the number of compiled effects cached in the LRU, chosen so
+/// their total GPU footprint stays well within typical VRAM. Each effect owns
+/// pipelines and several textures/buffers (~10-30 MB), so ~32 keeps it under
+/// ~1 GB regardless of the preset-corpus size.
+const MAX_CACHED_EFFECTS: usize = 32;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PresetSource {
     BuiltInEqualiser,
@@ -269,6 +275,11 @@ impl EffectRegistry {
             .name(format!("prefetch-{}", name))
             .stack_size(4 * 1024 * 1024)
             .spawn(move || {
+                let prefetch_path = if let PresetSource::File(p, _) = &source {
+                    Some(p.clone())
+                } else {
+                    None
+                };
                 let effect_res: Result<(Box<dyn VisualEffect>, Option<ShaderSource>), String> =
                     match &source {
                         PresetSource::BuiltInEqualiser => {
@@ -347,7 +358,17 @@ impl EffectRegistry {
                         }
                     } else if let Err(e) = effect_res {
                         tracing::debug!("Prefetch compilation failed for '{}': {}", name, e);
-                        crate::shaders::log_shader_error(&name, &e);
+                        let ctx = if let Some(p) = prefetch_path.as_ref() {
+                            crate::shaders::ShaderErrorContext::for_file(
+                                crate::shaders::ShaderStage::Registry,
+                                p.display().to_string(),
+                            )
+                        } else {
+                            crate::shaders::ShaderErrorContext::stage(
+                                crate::shaders::ShaderStage::Registry,
+                            )
+                        };
+                        crate::shaders::log_shader_error_with(&name, &e, Some(&ctx));
                         if let Some(ref state_arc) = state
                             && let Ok(mut s) = state_arc.lock()
                         {
@@ -370,7 +391,13 @@ impl EffectRegistry {
     }
 
     pub fn cache_capacity(&self) -> usize {
-        15.max(self.presets.len() / 2)
+        // Bound VRAM: every cached effect owns GPU pipelines, noise/blur/rand/
+        // feedback textures and meshes (~10-30 MB each). The naive
+        // `presets.len() / 2` cap would reach 758 for the 1516-preset corpus,
+        // letting ~700 effects accumulate (~8 GB) before any eviction — OOM.
+        // Eviction drops the effect, which releases its GPU resources, so a
+        // small fixed bound keeps VRAM flat.
+        (15usize.max(self.presets.len() / 2)).min(MAX_CACHED_EFFECTS)
     }
 
     pub fn replace_at(&mut self, index: usize, effect: Box<dyn VisualEffect>) {
@@ -539,5 +566,14 @@ mod tests {
             }));
         }
         assert_eq!(registry.cache_capacity(), 20);
+
+        // Large corpora must be capped so VRAM stays bounded (would otherwise
+        // be ~half the corpus, e.g. 758 for 1516 presets -> OOM).
+        for i in 41..=1500 {
+            registry.register(Box::new(DummyEffect {
+                name: format!("effect_{}", i),
+            }));
+        }
+        assert_eq!(registry.cache_capacity(), MAX_CACHED_EFFECTS);
     }
 }

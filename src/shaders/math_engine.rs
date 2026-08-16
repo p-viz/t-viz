@@ -5,11 +5,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 use crate::shaders::builtin_waves;
 use crate::shaders::custom_shapes;
 use crate::shaders::custom_waves;
-use crate::shaders::equation_parser::parse_equations;
 use crate::shaders::math_context::{
-    create_math_context, eval_node_with_fallback, get_args, get_context_f64, val_to_f64,
+    create_math_context, create_math_context_with_seed, eval_node_with_fallback, get_args,
+    get_context_f64, val_to_f64,
 };
-use crate::shaders::milkdrop_rewriter::{get_gmegabuf, rewrite_buffer_expressions};
+use crate::shaders::math_expr::{get_gmegabuf, parse_equations, rewrite_buffer_expressions};
 use crate::shaders::motion_vectors;
 use crate::shaders::vertex_context::VertexContext;
 use crate::shaders::warp_mesh;
@@ -60,6 +60,7 @@ impl MathEngine {
     fn build_asts(
         eq: &Equations<'_>,
         initial_params: &HashMap<String, f32>,
+        rand_seed: Option<u64>,
     ) -> (
         Vec<Node>,
         Vec<Node>,
@@ -95,7 +96,10 @@ impl MathEngine {
             parse_equations(&eq.custom_shape_per_frame[3]),
         ];
 
-        let mut context = create_math_context();
+        let mut context = match rand_seed {
+            Some(seed) => create_math_context_with_seed(seed),
+            None => create_math_context(),
+        };
 
         let megabuf = Arc::new(Mutex::new(HashMap::new()));
 
@@ -324,6 +328,7 @@ impl MathEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         per_frame_init_eqs: &[String],
         per_frame_eqs: &[String],
@@ -334,6 +339,63 @@ impl MathEngine {
         custom_shape_init_eqs: &[Vec<String>; 4],
         custom_shape_per_frame_eqs: &[Vec<String>; 4],
         initial_params: HashMap<String, f32>,
+    ) -> Self {
+        Self::new_inner(
+            per_frame_init_eqs,
+            per_frame_eqs,
+            per_vertex_eqs,
+            custom_wave_init_eqs,
+            custom_wave_per_frame_eqs,
+            custom_wave_per_point_eqs,
+            custom_shape_init_eqs,
+            custom_shape_per_frame_eqs,
+            initial_params,
+            None,
+        )
+    }
+
+    /// Like [`Self::new`], but `rand(x)` in per-frame equations draws from a
+    /// fixed-seed PRNG so two independently-constructed engines produce
+    /// identical sequences. Used by the golden-diff harness.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_rand_seed(
+        per_frame_init_eqs: &[String],
+        per_frame_eqs: &[String],
+        per_vertex_eqs: &[String],
+        custom_wave_init_eqs: &[Vec<String>; 4],
+        custom_wave_per_frame_eqs: &[Vec<String>; 4],
+        custom_wave_per_point_eqs: &[Vec<String>; 4],
+        custom_shape_init_eqs: &[Vec<String>; 4],
+        custom_shape_per_frame_eqs: &[Vec<String>; 4],
+        initial_params: HashMap<String, f32>,
+        seed: u64,
+    ) -> Self {
+        Self::new_inner(
+            per_frame_init_eqs,
+            per_frame_eqs,
+            per_vertex_eqs,
+            custom_wave_init_eqs,
+            custom_wave_per_frame_eqs,
+            custom_wave_per_point_eqs,
+            custom_shape_init_eqs,
+            custom_shape_per_frame_eqs,
+            initial_params,
+            Some(seed),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_inner(
+        per_frame_init_eqs: &[String],
+        per_frame_eqs: &[String],
+        per_vertex_eqs: &[String],
+        custom_wave_init_eqs: &[Vec<String>; 4],
+        custom_wave_per_frame_eqs: &[Vec<String>; 4],
+        custom_wave_per_point_eqs: &[Vec<String>; 4],
+        custom_shape_init_eqs: &[Vec<String>; 4],
+        custom_shape_per_frame_eqs: &[Vec<String>; 4],
+        initial_params: HashMap<String, f32>,
+        rand_seed: Option<u64>,
     ) -> Self {
         let eqs = Equations {
             per_frame_init: per_frame_init_eqs,
@@ -355,7 +417,7 @@ impl MathEngine {
             custom_wave_t_vars,
             custom_wave_states,
             custom_shape_init_states,
-        ) = Self::build_asts(&eqs, &initial_params);
+        ) = Self::build_asts(&eqs, &initial_params, rand_seed);
 
         let custom_shape_states = vec![Vec::new(); 4];
 
@@ -417,7 +479,7 @@ impl MathEngine {
             custom_wave_t_vars,
             custom_wave_states,
             custom_shape_init_states,
-        ) = Self::build_asts(&eqs, &initial_params);
+        ) = Self::build_asts(&eqs, &initial_params, None);
 
         self.per_frame_ast = per_frame_ast;
         self.per_vertex_ast = per_vertex_ast;

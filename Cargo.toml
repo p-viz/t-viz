@@ -29,6 +29,10 @@ serde = { version = "1.0.228", features = ["derive"] }
 evalexpr = "8.0"
 toml = "0.8"
 zip = "2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+# l-viz: contract-targeted MilkDrop HLSL -> WGSL transpilation (vertical slice).
+l-viz = { path = "../l-viz/crates/l-viz" }
 
 [lints.clippy]
 approx_constant = "allow"

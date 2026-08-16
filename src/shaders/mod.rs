@@ -1,15 +1,14 @@
 pub mod builtin_waves;
 pub mod custom_shapes;
 pub mod custom_waves;
-pub mod equation_parser;
 pub mod error_log;
 pub mod hot_reload;
 pub mod isf;
 pub mod loader;
 pub mod math_context;
 pub mod math_engine;
+pub mod math_expr;
 pub mod milkdrop;
-pub mod milkdrop_rewriter;
 pub mod motion_vectors;
 pub mod shadertoy;
 pub mod transpile;
@@ -19,18 +18,19 @@ pub mod warp_mesh;
 pub mod zip_loader;
 
 pub use isf::{IsfField, IsfMetadata, IsfParam, transpile_isf};
-pub use milkdrop_rewriter::strip_sampler_worms_declarations;
 pub use vertex_context::VertexContext;
 
 use std::path::PathBuf;
 
-pub use error_log::{clear_error_log, log_shader_error, write_error_entry};
+pub use error_log::{
+    ShaderErrorContext, ShaderStage, clear_error_log, extract_naga_span, log_shader_error,
+    log_shader_error_with, write_error_entry,
+};
 pub use hot_reload::{HotReloadHandler, watch_shader_directory};
 pub use loader::{load_shader_as_effect, read_shader_source};
 pub use milkdrop::{
-    MILKDROP_WGSL_MAPPING, MilkDropPreset, generate_milkdrop_functions,
-    generate_milkdrop_injection, generate_milkdrop_preamble, is_milk_content, parse_milk_file,
-    translate_milkdrop_hlsl_to_glsl, transpile_milkdrop,
+    MilkDropPreset, TEXPACK_NAMES, detect_texpack_texture, detect_texpack_texture_in_sources,
+    is_milk_content, parse_milk_file,
 };
 pub use shadertoy::{ShaderToyMetadata, inject_shadertoy_preamble, transpile_preset};
 pub use transpile::{

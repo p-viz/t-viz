@@ -1,45 +1,157 @@
-use regex::Regex;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::LazyLock;
 
-use super::transpile::{glsl_to_wgsl, postprocess_wgsl, preprocess_for_naga};
+/// Built-in MilkDrop texture-pack texture names. All map to `sampler_texpack`
+/// in the GLSL preamble and to binding 22-23 in the GPU bind group. At preset
+/// load time we scan the warp/comp/per_pixel sources for `sampler_<name>`
+/// references and pick the first match; the corresponding texture is loaded
+/// from the registry and bound to the texture-pack slot.
+pub const TEXPACK_NAMES: &[&str] = &[
+    "clouds",
+    "clouds2",
+    "cells",
+    "onefish",
+    "manyfish",
+    "prayerwheel",
+    "smalltiled_colors3",
+    "smalltiled_electric_nebula",
+    "smalltiled_ensign_meat",
+    "smalltiled_lizard_scales",
+    "fire_alpha",
+    "fire_alpha3",
+    "fire_alpha4",
+    "fire_alpha5",
+    "fire_alpha8",
+    "fire_base",
+    "fire_dis4",
+    "fire_dis5",
+    "sky",
+    "sunrise",
+    "heart",
+    "kaite",
+    "lichen",
+    "moss1",
+    "seaweed",
+    "seaweed_ORIGINAL",
+    "sin_lookup",
+    "sinl",
+    "ruin",
+    "paper",
+    "wrenches",
+    "videoalpha",
+    "grad",
+    "grad2",
+    "grad16",
+    "colors",
+    "colors7",
+    "devboxb",
+    "eyeball",
+    "facade01",
+    "pano_earth",
+    "pano_earth_clouds",
+    "pano_earth_night",
+    "pano_earth_spec",
+    "pano_starsmap",
+    "bw3",
+    "cartunemask1",
+    "OctagonalRoach",
+    "VITRIOL",
+    "OIbeans1",
+    "OIcafewall",
+    "OIchess1",
+    "OIcurved1",
+    "OIcurved2",
+    "OIcurved3",
+    "OIcurved4",
+    "OIkametanjo",
+    "OIparallel1",
+    "OIpoggendo",
+    "PEcubes1",
+    "PEcubesBW",
+    "PElosang1",
+    "PEpyramid1",
+    "PEsticks1",
+    "PEsticks2",
+    "Image415",
+    "AbalonyStosich",
+    "Suff5",
+    "suff5",
+    "chloemall",
+    "chloemallCornerMask",
+    "colors3",
+    "font1l",
+    "grad3",
+    "noise64",
+    "pic",
+    "plane",
+    "portal1",
+    "portal2",
+    "rose",
+    "shub1",
+    "skull",
+    "test",
+    "winamp_woofer",
+];
 
-// ── Static regexes (compiled once per process lifetime) ──
+/// Scan the preset's warp/composite/per-pixel source strings for
+/// `sampler_<name>` references that resolve to a built-in texture-pack name.
+/// Returns the first match — most presets reference at most one texpack
+/// texture per pass, and there's only one binding slot. Returns `None` if
+/// no texpack texture is referenced (the bind group then falls back to the
+/// dummy texture).
+pub fn detect_texpack_texture(preset: &MilkDropPreset) -> Option<String> {
+    let mut sources: Vec<&str> = Vec::new();
+    if let Some(ref w) = preset.warp_shader {
+        sources.push(w.as_str());
+    }
+    if let Some(ref c) = preset.composite_shader {
+        sources.push(c.as_str());
+    }
+    // per_pixel_eqs are HLSL-style per-pixel math; we don't transpile them
+    // through tex2D in the current path (per-pixel runs as a small fragment
+    // shader with no texture pack references), so omit.
 
-static RE_VERSION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^\s*#\s*version\s+\d+\s*(core|es|compatibility)\s*\n?")
-        .expect("RE_VERSION: valid GLSL version directive pattern")
-});
+    for name in TEXPACK_NAMES {
+        // Match `sampler_<name>` or `sampler_fw_<name>` or `sampler_fc_<name>` etc.
+        // preceded by a word boundary so we don't catch e.g. `mysampler_lichen`.
+        let pattern = format!(
+            r"\bsampler(?:_fw|_fc|_bw|_bc|_pw|_pc)?_{}\b",
+            regex::escape(name)
+        );
+        if let Ok(re) = regex::Regex::new(&pattern) {
+            for source in &sources {
+                if re.is_match(source) {
+                    return Some((*name).to_string());
+                }
+            }
+        }
+    }
+    None
+}
 
-static RE_TEX2D_3: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)")
-        .expect("RE_TEX2D_3: valid tex2D 3-arg pattern")
-});
-
-static RE_TEX2D_2: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\btex2D\s*\(\s*([^,()]+)\s*,\s*((?:[^()]+|\([^()]*\))*)\s*\)")
-        .expect("RE_TEX2D_2: valid tex2D 2-arg pattern")
-});
-
-static RE_TEX2D_1: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\btex2D\s*\(\s*((?:[^()]+|\([^()]*\))*)\s*\)")
-        .expect("RE_TEX2D_1: valid tex2D 1-arg pattern")
-});
-
-static RE_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(GetBlur\d|GetPixel|tex2D)\s*(\((?:[^()]+|\([^()]*\))*\))")
-        .expect("RE_LOOKUP: valid texture lookup pattern")
-});
-
-static RE_VAR_LOOKUP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(uv|uv_orig|d_uv|uv2|my_uv)\b")
-        .expect("RE_VAR_LOOKUP: valid uv variable pattern")
-});
+/// Like [`detect_texpack_texture`] but takes the source strings directly.
+/// Useful for callers that don't have a parsed preset (e.g. tests).
+pub fn detect_texpack_texture_in_sources(sources: &[&str]) -> Option<String> {
+    for name in TEXPACK_NAMES {
+        let pattern = format!(
+            r"\bsampler(?:_fw|_fc|_bw|_bc|_pw|_pc)?_{}\b",
+            regex::escape(name)
+        );
+        if let Ok(re) = regex::Regex::new(&pattern) {
+            for source in sources {
+                if re.is_match(source) {
+                    return Some((*name).to_string());
+                }
+            }
+        }
+    }
+    None
+}
 
 #[derive(Debug, Clone)]
 pub struct MilkDropPreset {
+    pub path: std::path::PathBuf,
     pub name: String,
     pub warp_shader: Option<String>,
     pub composite_shader: Option<String>,
@@ -85,6 +197,7 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
         .map_err(|e| format!("Failed to read .milk file {}: {}", path.display(), e))?;
 
     let mut preset = MilkDropPreset {
+        path: path.to_path_buf(),
         name: String::new(),
         warp_shader: None,
         composite_shader: None,
@@ -246,7 +359,29 @@ pub fn parse_milk_file(path: &Path) -> Result<MilkDropPreset, String> {
     // D-02: per_pixel equations split from per_vertex routing. They are
     // joined into a single function body at effect compile time and run
     // on the GPU as a true per-fragment-shader pass.
-    preset.per_pixel_eqs = temp_per_pixel.into_iter().map(|item| item.1).collect();
+    // Join continuation lines: if a per_pixel equation doesn't end with ';',
+    // it's a continuation and should be joined with the next equation.
+    let mut joined_per_pixel: Vec<String> = Vec::new();
+    for (_idx, eq) in temp_per_pixel {
+        let trimmed = eq.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        if let Some(last) = joined_per_pixel.last_mut()
+            && !last.ends_with(';')
+        {
+            last.push_str(trimmed);
+            continue;
+        }
+        joined_per_pixel.push(trimmed.to_string());
+    }
+    // Strip trailing semicolons (per_pixel equations already have them)
+    let joined_per_pixel: Vec<String> = joined_per_pixel
+        .into_iter()
+        .map(|eq| eq.trim_end_matches(';').trim().to_string())
+        .filter(|eq| !eq.is_empty())
+        .collect();
+    preset.per_pixel_eqs = joined_per_pixel;
 
     for i in 0..4 {
         temp_wave_init[i].sort_by_key(|item| item.0);
@@ -339,1235 +474,6 @@ pub fn is_milk_content(content: &str) -> bool {
     })
 }
 
-pub fn generate_milkdrop_preamble() -> String {
-    let mut preamble = String::new();
-
-    // Version directive and basic outputs
-    preamble.push_str("#version 440 core\n");
-    preamble.push_str("layout(location = 0) out vec4 fragColor;\n");
-    preamble.push_str("layout(location = 0) in vec2 uv_in;\n");
-    preamble.push_str("layout(location = 1) in vec2 uv_orig_in;\n\n");
-
-    // AudioBlock anonymous uniform block (binding = 0)
-    preamble.push_str("layout(binding = 0) uniform AudioBlock {\n");
-    preamble.push_str("    float bass;\n");
-    preamble.push_str("    float mid;\n");
-    preamble.push_str("    float treble;\n");
-    preamble.push_str("    float total_energy;\n");
-    preamble.push_str("    float spectral_flux;\n");
-    preamble.push_str("    int beat;\n");
-    preamble.push_str("    float time;\n");
-    preamble.push_str("    float delta_time;\n");
-    preamble.push_str("    vec2 resolution;\n");
-    preamble.push_str("    float bass_att;\n");
-    preamble.push_str("    float mid_att;\n");
-    preamble.push_str("    float treble_att;\n");
-    preamble.push_str("    float total_energy_att;\n");
-    preamble.push_str("    float iAudioLevel_x;\n");
-    preamble.push_str("    float iAudioLevel_y;\n");
-    preamble.push_str("    float iAudio_total;\n");
-    preamble.push_str("    float iDate_x;\n");
-    preamble.push_str("    float iDate_y;\n");
-    preamble.push_str("    float iDate_z;\n");
-    preamble.push_str("    float iDate_w;\n");
-    preamble.push_str("    vec4 iChannelResolution[10];\n");
-    preamble.push_str("    vec4 iMouse;\n");
-    preamble.push_str("    int iMouseButton;\n");
-    preamble.push_str("    float iSampleRate;\n");
-    preamble.push_str("    vec2 _pad;\n");
-    preamble.push_str("    vec4 rand_frame;\n");
-    preamble.push_str("};\n\n");
-
-    // FFT bin storage buffer (binding = 1) — 512 float frequency bins updated
-    // per frame. Used by the default warp spectral ring shader.
-    preamble.push_str("layout(binding = 1) buffer FFTBuffer {\n");
-    preamble.push_str("    float bins[512];\n");
-    preamble.push_str("};\n\n");
-
-    // MilkDrop audio-related macros/aliases
-    preamble.push_str("#define treb treble\n");
-    preamble.push_str("#define vol total_energy\n");
-    preamble.push_str("#define treb_att treble_att\n");
-    preamble.push_str("#define vol_att total_energy_att\n\n");
-
-    // MilkDropUniforms (binding = 25) — instance name `q_vars` so the GLSL
-    // user code (post-rewriter) reads/writes fields as `q_vars.q1`..`q_vars.q32`.
-    // This is the D-03 q-var refactor: the CPU math engine's q1..q32 state
-    // and the GPU shader's q1..q32 storage share one source of truth via this
-    // storage buffer (WGSL `var<storage, read_write>`). naga transpiles
-    // GLSL `buffer` → WGSL `var<storage, read_write>` and GLSL `uniform` →
-    // WGSL `var<uniform>` (read-only — which is why we MUST use `buffer` so
-    // the user shader can assign to `q_vars.qN`).
-    preamble.push_str("layout(binding = 25) buffer MilkDropUniforms {\n");
-
-    // q1 to q32
-    for i in 1..=32 {
-        preamble.push_str(&format!("    float q{};\n", i));
-    }
-
-    // D-02 per-pixel system variables. Same field order as the WGSL
-    // struct (milkdrop_template.wgsl.in) so the GLSL `buffer` block and
-    // the WGSL `var<storage, read_write>` struct share the same layout.
-    // The CPU per_frame sets these (via single write_buffer per frame),
-    // the GPU per_pixel pass overwrites them, and the GPU warp pass
-    // reads them — single source of truth, no stack-local copies.
-    preamble.push_str("    float dx;\n");
-    preamble.push_str("    float dy;\n");
-    preamble.push_str("    float cx;\n");
-    preamble.push_str("    float cy;\n");
-    preamble.push_str("    float sx;\n");
-    preamble.push_str("    float sy;\n");
-    preamble.push_str("    float warp;\n");
-    preamble.push_str("    float zoom;\n");
-    preamble.push_str("    float rot;\n");
-
-    preamble.push_str("} q_vars;\n\n");
-
-    // Other per-frame MilkDrop uniforms defined as constants/macros
-    preamble.push_str("#define progress 0.0\n");
-    preamble.push_str("#define fps 60.0\n");
-    preamble.push_str("#define frame 0\n");
-    preamble.push_str(
-        "#define aspect vec4(resolution.x / resolution.y, 1.0, 1.0, resolution.y / resolution.x)\n",
-    );
-    preamble.push_str("#define texsize vec4(resolution.y > 0.0 ? resolution.x * (1080.0 / resolution.y) : resolution.x, 1080.0, 1.0 / (resolution.y > 0.0 ? resolution.x * (1080.0 / resolution.y) : resolution.x), 1.0 / 1080.0)\n");
-    preamble.push_str("#define slow_roam_cos (cos(time*0.005))\n");
-    preamble.push_str("#define slow_roam_sin (sin(time*0.005))\n");
-    preamble.push_str("#define roam_cos (cos(time*0.3))\n");
-    preamble.push_str("#define roam_sin (sin(time*0.3))\n");
-    preamble.push_str("#define rand_preset vec4(0.0)\n");
-    preamble.push_str("#define blur1_min 0.0\n");
-    preamble.push_str("#define blur1_max 1.0\n");
-    preamble.push_str("#define blur2_min 0.0\n");
-    preamble.push_str("#define blur2_max 1.0\n");
-    preamble.push_str("#define blur3_min 0.0\n");
-    preamble.push_str("#define blur3_max 1.0\n");
-
-    // Noise sizes
-    preamble.push_str("#define texsize_noise_lq vec4(256.0, 256.0, 1.0/256.0, 1.0/256.0)\n");
-    preamble.push_str("#define texsize_noise_mq vec4(256.0, 256.0, 1.0/256.0, 1.0/256.0)\n");
-    preamble.push_str("#define texsize_noise_hq vec4(256.0, 256.0, 1.0/256.0, 1.0/256.0)\n");
-    preamble.push_str("#define texsize_noisevol_hq vec4(32.0, 32.0, 32.0, 1.0/32.0)\n");
-    preamble.push_str("#define texsize_noisevol_lq vec4(16.0, 16.0, 16.0, 1.0/16.0)\n");
-
-    // Rotation matrices
-    let rot_prefixes = [
-        "rot_s1",
-        "rot_s2",
-        "rot_s3",
-        "rot_s4",
-        "rot_d1",
-        "rot_d2",
-        "rot_d3",
-        "rot_d4",
-        "rot_f1",
-        "rot_f2",
-        "rot_f3",
-        "rot_f4",
-        "rot_vf1",
-        "rot_vf2",
-        "rot_vf3",
-        "rot_vf4",
-        "rot_uf1",
-        "rot_uf2",
-        "rot_uf3",
-        "rot_uf4",
-        "rot_rand1",
-        "rot_rand2",
-        "rot_rand3",
-        "rot_rand4",
-    ];
-    for prefix in &rot_prefixes {
-        for row in 1..=3 {
-            preamble.push_str(&format!("#define {}_{} vec4(0.0)\n", prefix, row));
-        }
-    }
-
-    // Grouped Q blocks (macros) — reference the named uniform block instance
-    // `q_vars` so the expanded code reads as `q_vars.qN` (D-03 q-var refactor).
-    preamble.push_str("#define _qa vec4(q_vars.q1, q_vars.q2, q_vars.q3, q_vars.q4)\n");
-    preamble.push_str("#define _qb vec4(q_vars.q5, q_vars.q6, q_vars.q7, q_vars.q8)\n");
-    preamble.push_str("#define _qc vec4(q_vars.q9, q_vars.q10, q_vars.q11, q_vars.q12)\n");
-    preamble.push_str("#define _qd vec4(q_vars.q13, q_vars.q14, q_vars.q15, q_vars.q16)\n");
-    preamble.push_str("#define _qe vec4(q_vars.q17, q_vars.q18, q_vars.q19, q_vars.q20)\n");
-    preamble.push_str("#define _qf vec4(q_vars.q21, q_vars.q22, q_vars.q23, q_vars.q24)\n");
-    preamble.push_str("#define _qg vec4(q_vars.q25, q_vars.q26, q_vars.q27, q_vars.q28)\n");
-    preamble.push_str("#define _qh vec4(q_vars.q29, q_vars.q30, q_vars.q31, q_vars.q32)\n\n");
-
-    // Layout bindings for main feedback texture and samplers
-    preamble.push_str("layout(binding = 3) uniform texture2D feedback_texture;\n");
-    preamble.push_str("layout(binding = 24) uniform sampler feedback_sampler;\n");
-    preamble.push_str("#define sampler_fc_main sampler2D(feedback_texture, feedback_sampler)\n");
-    preamble.push_str("#define sampler_main sampler2D(feedback_texture, feedback_sampler)\n");
-    preamble.push_str("#define sampler_fw_main sampler_main\n\n");
-
-    // Layout bindings for noise textures/samplers
-    preamble.push_str("layout(binding = 6) uniform texture2D noise_lq_texture;\n");
-    preamble.push_str("layout(binding = 7) uniform sampler noise_lq_sampler;\n");
-    preamble.push_str("#define sampler_noise_lq sampler2D(noise_lq_texture, noise_lq_sampler)\n");
-    // project-m precedent: alias sampler_worms to sampler_noise_lq so presets
-    // that declare `sampler sampler_worms;` (e.g. MilkDrop2077 R-series .0003/.0008/.0009)
-    // resolve through the existing noise_lq binding.
-    preamble.push_str("#define sampler_worms sampler_noise_lq\n");
-    // fw/bw feedback aliases for noise textures (project-m: sampler_fw_* and
-    // sampler_bw_* resolve to the same underlying texture/sampler pair).
-    preamble.push_str("#define sampler_fw_noise_lq sampler_noise_lq\n");
-    preamble.push_str("#define sampler_bw_noise_lq sampler_noise_lq\n\n");
-
-    preamble.push_str("layout(binding = 8) uniform texture2D noise_mq_texture;\n");
-    preamble.push_str("layout(binding = 9) uniform sampler noise_mq_sampler;\n");
-    preamble.push_str("#define sampler_noise_mq sampler2D(noise_mq_texture, noise_mq_sampler)\n");
-    preamble.push_str("#define sampler_fw_noise_mq sampler_noise_mq\n");
-    preamble.push_str("#define sampler_bw_noise_mq sampler_noise_mq\n\n");
-
-    preamble.push_str("layout(binding = 10) uniform texture2D noise_hq_texture;\n");
-    preamble.push_str("layout(binding = 11) uniform sampler noise_hq_sampler;\n");
-    preamble.push_str("#define sampler_noise_hq sampler2D(noise_hq_texture, noise_hq_sampler)\n");
-    preamble.push_str("#define sampler_fw_noise_hq sampler_noise_hq\n");
-    preamble.push_str("#define sampler_bw_noise_hq sampler_noise_hq\n\n");
-
-    preamble.push_str("layout(binding = 12) uniform texture2D noisevol_hq_texture;\n");
-    preamble.push_str("layout(binding = 13) uniform sampler noisevol_hq_sampler;\n");
-    preamble.push_str(
-        "#define sampler_noisevol_hq sampler2D(noisevol_hq_texture, noisevol_hq_sampler)\n",
-    );
-    preamble.push_str("#define sampler_fw_noisevol_hq sampler_noisevol_hq\n");
-    preamble.push_str("#define sampler_bw_noisevol_hq sampler_noisevol_hq\n");
-    // Alias noisevol_lq to noisevol_hq (same texture, same bindings 12-13)
-    preamble.push_str("#define sampler_noisevol_lq sampler_noisevol_hq\n");
-    preamble.push_str("#define sampler_fw_noisevol_lq sampler_noisevol_hq\n");
-    preamble.push_str("#define sampler_bw_noisevol_lq sampler_noisevol_hq\n");
-    // tex3D: noise volume lookup into a 2D atlas.
-    // The volume is stored as 32 tiles of 32x32 in a single row (1024x32 atlas).
-    // uv.z selects which slice; floor(uv.z * 32) gives the tile index.
-    // uv.x and uv.y map within the selected tile.
-    // noisevol_lq is aliased to the same atlas (first 16 slices usable).
-    preamble.push_str("#define NOISEVOL_ATLAS_SLICE_COUNT 32.0\n");
-    preamble.push_str("#define NOISEVOL_ATLAS_TILE_SIZE 32.0\n");
-    preamble.push_str("#define NOISEVOL_ATLAS_WIDTH 1024.0\n");
-    preamble.push_str("#define tex3D(s, uv) texture(s, vec2(((uv).x * NOISEVOL_ATLAS_TILE_SIZE + floor((uv).z * NOISEVOL_ATLAS_SLICE_COUNT) * NOISEVOL_ATLAS_TILE_SIZE) / NOISEVOL_ATLAS_WIDTH, (uv).y))\n\n");
-
-    // D-05: Inject GLSL helper overloads (max/min with vec2+scalar, vec3+scalar)
-    inject_glsl_helpers(&mut preamble);
-
-    // Blur texture declarations at bindings 14-19
-    preamble.push_str("layout(binding = 14) uniform texture2D blur1_texture;\n");
-    preamble.push_str("layout(binding = 15) uniform sampler blur1_sampler;\n");
-    preamble.push_str("layout(binding = 16) uniform texture2D blur2_texture;\n");
-    preamble.push_str("layout(binding = 17) uniform sampler blur2_sampler;\n");
-    preamble.push_str("layout(binding = 18) uniform texture2D blur3_texture;\n");
-    preamble.push_str("layout(binding = 19) uniform sampler blur3_sampler;\n");
-    preamble.push_str("#define sampler_blur1 sampler2D(blur1_texture, blur1_sampler)\n");
-    preamble.push_str("#define sampler_blur2 sampler2D(blur2_texture, blur2_sampler)\n");
-    preamble.push_str("#define sampler_blur3 sampler2D(blur3_texture, blur3_sampler)\n");
-    preamble.push_str("#define texsize_blur1 vec4(1.0, 1.0, 1.0, 1.0)\n");
-    preamble.push_str("#define texsize_blur2 vec4(1.0, 1.0, 1.0, 1.0)\n");
-    preamble.push_str("#define texsize_blur3 vec4(1.0, 1.0, 1.0, 1.0)\n\n");
-
-    // Random noise texture atlas at bindings 20-21 (reuses iChannel8 slot)
-    preamble.push_str("layout(binding = 20) uniform texture2D rand_atlas_texture;\n");
-    preamble.push_str("layout(binding = 21) uniform sampler rand_atlas_sampler;\n");
-    // Each sampler_randNN samples from a 64x64 tile in the 256x256 atlas (4x4 grid)
-    for n in 0..16 {
-        let _tx = (n % 4) as f32 * 0.25;
-        let _ty = (n / 4) as f32 * 0.25;
-        preamble.push_str(&format!(
-            "#define sampler_rand{:02} sampler2D(rand_atlas_texture, rand_atlas_sampler)\n",
-            n
-        ));
-        preamble.push_str(&format!(
-            "#define texsize_rand{:02} vec4(64.0, 64.0, 1.0, 1.0/64.0)\n",
-            n
-        ));
-    }
-    preamble.push('\n');
-
-    preamble.push_str("layout(binding = 4) uniform texture2D audio_texture;\n");
-    preamble.push_str("layout(binding = 5) uniform sampler audio_sampler;\n\n");
-
-    preamble
-}
-
-pub fn generate_milkdrop_functions(tex_wrap: bool) -> String {
-    let mut funcs = String::new();
-
-    // GetBlur helper functions — sample from pre-computed blur textures
-    funcs.push_str("vec3 GetBlur1(vec2 uv) { return texture(sampler_blur1, uv).xyz; }\n");
-    funcs.push_str("vec3 GetBlur2(vec2 uv) { return texture(sampler_blur2, uv).xyz; }\n");
-    funcs.push_str("vec3 GetBlur3(vec2 uv) { return texture(sampler_blur3, uv).xyz; }\n\n");
-
-    // Implicit sampler_main GetPixel overload
-    funcs.push_str("vec3 GetPixel(vec2 uv) {\n");
-    if tex_wrap {
-        funcs.push_str("    return texture(sampler_main, fract(uv)).rgb;\n");
-    } else {
-        funcs.push_str("    return texture(sampler_main, clamp(uv, 0.0, 1.0)).rgb;\n");
-    }
-    funcs.push_str("}\n\n");
-
-    // Saturate overloads
-    funcs.push_str("float saturate(float x) { return clamp(x, 0.0, 1.0); }\n");
-    funcs.push_str("vec2 saturate(vec2 x) { return clamp(x, vec2(0.0), vec2(1.0)); }\n");
-    funcs.push_str("vec3 saturate(vec3 x) { return clamp(x, vec3(0.0), vec3(1.0)); }\n");
-    funcs.push_str("vec4 saturate(vec4 x) { return clamp(x, vec4(0.0), vec4(1.0)); }\n\n");
-
-    // Other utility stubs
-    funcs.push_str("float get_fft(float pos) { return texture(sampler2D(audio_texture, audio_sampler), vec2(pos, 0.25)).r; }\n");
-    funcs.push_str(
-        "float get_fft_hz(float freq) { return get_fft(freq / (iSampleRate * 0.5)); }\n\n",
-    );
-
-    funcs.push_str("float lum(float c) { return c; }\n");
-    funcs.push_str("float lum(vec2 c) { return dot(c, vec2(0.299, 0.587)); }\n");
-    funcs.push_str("float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n");
-    funcs.push_str("float lum(vec4 c) { return dot(c.rgb, vec3(0.299, 0.587, 0.114)); }\n\n");
-
-    // Lerp overloads
-    funcs.push_str("float hlsl_lerp(float x, float y, float a) { return mix(x, y, a); }\n");
-    funcs.push_str("vec2 hlsl_lerp(vec2 x, vec2 y, vec2 a) { return mix(x, y, a); }\n");
-    funcs.push_str("vec2 hlsl_lerp(vec2 x, vec2 y, float a) { return mix(x, y, a); }\n");
-    funcs.push_str("vec3 hlsl_lerp(vec3 x, vec3 y, vec3 a) { return mix(x, y, a); }\n");
-    funcs.push_str("vec3 hlsl_lerp(vec3 x, vec3 y, float a) { return mix(x, y, a); }\n");
-    funcs.push_str("vec4 hlsl_lerp(vec4 x, vec4 y, vec4 a) { return mix(x, y, a); }\n");
-    funcs.push_str("vec4 hlsl_lerp(vec4 x, vec4 y, float a) { return mix(x, y, a); }\n");
-    funcs.push_str("vec3 hlsl_lerp(vec3 x, float y, float a) { return mix(x, vec3(y), a); }\n");
-    funcs.push_str("vec3 hlsl_lerp(float x, vec3 y, float a) { return mix(vec3(x), y, a); }\n");
-    funcs.push_str("vec4 hlsl_lerp(vec4 x, float y, float a) { return mix(x, vec4(y), a); }\n");
-    funcs.push_str("vec4 hlsl_lerp(float x, vec4 y, float a) { return mix(vec4(x), y, a); }\n");
-    funcs.push_str("vec2 hlsl_lerp(vec2 x, float y, float a) { return mix(x, vec2(y), a); }\n");
-    funcs.push_str("vec2 hlsl_lerp(float x, vec2 y, float a) { return mix(vec2(x), y, a); }\n");
-    funcs
-        .push_str("vec3 hlsl_lerp(vec3 x, int y, float a) { return mix(x, vec3(float(y)), a); }\n");
-    funcs
-        .push_str("vec4 hlsl_lerp(vec4 x, int y, float a) { return mix(x, vec4(float(y)), a); }\n");
-    funcs
-        .push_str("vec2 hlsl_lerp(vec2 x, int y, float a) { return mix(x, vec2(float(y)), a); }\n");
-    funcs
-        .push_str("vec3 hlsl_lerp(int x, vec3 y, float a) { return mix(vec3(float(x)), y, a); }\n");
-    funcs
-        .push_str("vec4 hlsl_lerp(int x, vec4 y, float a) { return mix(vec4(float(x)), y, a); }\n");
-    funcs.push_str(
-        "vec2 hlsl_lerp(int x, vec2 y, float a) { return mix(vec2(float(x)), y, a); }\n\n",
-    );
-
-    // Pow overloads
-    funcs.push_str("float hlsl_pow(float x, float y) { return pow(x, y); }\n");
-    funcs.push_str("vec2 hlsl_pow(vec2 x, vec2 y) { return pow(x, y); }\n");
-    funcs.push_str("vec3 hlsl_pow(vec3 x, vec3 y) { return pow(x, y); }\n");
-    funcs.push_str("vec4 hlsl_pow(vec4 x, vec4 y) { return pow(x, y); }\n");
-    funcs.push_str("vec2 hlsl_pow(vec2 x, float y) { return pow(x, vec2(y)); }\n");
-    funcs.push_str("vec3 hlsl_pow(vec3 x, float y) { return pow(x, vec3(y)); }\n");
-    funcs.push_str("vec4 hlsl_pow(vec4 x, float y) { return pow(x, vec4(y)); }\n\n");
-
-    // Custom MilkDrop math functions
-    funcs.push_str("float sqr(float x) { return x * x; }\n");
-    funcs.push_str("float equal(float a, float b) { return abs(a - b) < 1e-9 ? 1.0 : 0.0; }\n");
-    funcs.push_str("float above(float a, float b) { return a > b ? 1.0 : 0.0; }\n");
-    funcs.push_str("float below(float a, float b) { return a < b ? 1.0 : 0.0; }\n");
-    funcs.push_str("float sigmoid(float x, float y) { return 1.0 / (1.0 + exp(-x * y)); }\n");
-    funcs.push_str("float bnot(float x) { return x == 0.0 ? 1.0 : 0.0; }\n");
-    funcs
-        .push_str("float bor(float a, float b) { return float(int(round(a)) | int(round(b))); }\n");
-    funcs.push_str(
-        "float band(float a, float b) { return float(int(round(a)) & int(round(b))); }\n",
-    );
-    funcs.push_str(
-        "float shr(float x, float n) { return float(int(round(x)) >> max(int(round(n)), 0)); }\n",
-    );
-    funcs.push_str(
-        "float shl(float x, float n) { return float(int(round(x)) << max(int(round(n)), 0)); }\n",
-    );
-    funcs.push_str("float b2n(float x) { return x > 0.0 ? 1.0 : 0.0; }\n");
-    funcs.push_str("float inv(float x) { return abs(x) < 1e-12 ? 0.0 : 1.0 / x; }\n");
-    funcs.push_str("float hlsl_if(float cond, float true_val, float false_val) { return cond > 0.0 ? true_val : false_val; }\n");
-    funcs.push_str("float hlsl_int(float x) { return trunc(x); }\n");
-    funcs.push_str("float rand(float x) { return fract(sin(time * 12.9898) * 43758.5453) * x; }\n");
-    funcs.push_str("float atan2(float y, float x) { return atan(y, x); }\n\n");
-
-    funcs
-}
-
-pub const MILKDROP_WGSL_MAPPING: &str = r#"
-// WGSL post-transpilation mapping rules (for reference during implementation):
-// | GLSL (preamble)        | WGSL native                                      | Notes                        |
-// | texture(sampler, uv)   | textureSample(tex, samp, uv)                     | Naga already handles this    |
-// | sampler_main           | @group(0) @binding(3) var feedback_texture: texture_2d<f32>; var feedback_sampler: sampler; | Declared via layouts |
-// | GetBlur1(uv)           | textureSample(mainTex, mainSamp, uv).rgb         | Function inlined by Naga     |
-// | rot_s1_1               | uniform rot_s1_1: vec4;                          | Declared in uniform block    |
-"#;
-
-// ── D-05: GLSL helper overloads for mixed-type max/min ──
-//
-// These are MilkDrop-specific — Naga's GLSL frontend doesn't support
-// max(vec2, float), max(int, float), etc. We provide named function
-// overloads (not #define macros) to avoid shadowing built-in max/min
-// that existing presets rely on for same-type calls.
-
-static RE_INT_LITERAL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[+-]?\d+$").expect("RE_INT_LITERAL: basic integer pattern"));
-
-/// Check if the TOP-LEVEL expression is a vecN constructor call.
-fn top_level_is_vec_constructor(expr: &str, prefix: &str) -> bool {
-    let trimmed = expr.trim();
-    if !trimmed.starts_with(prefix) || trimmed.len() <= prefix.len() {
-        return false;
-    }
-    trimmed[prefix.len()..].trim_start().starts_with('(')
-}
-
-fn is_vec2_type(expr: &str) -> bool {
-    top_level_is_vec_constructor(expr, "vec2")
-}
-fn is_vec3_type(expr: &str) -> bool {
-    top_level_is_vec_constructor(expr, "vec3")
-}
-fn is_vec4_type(expr: &str) -> bool {
-    top_level_is_vec_constructor(expr, "vec4")
-}
-
-fn is_int_type(expr: &str) -> bool {
-    let trimmed = expr.trim();
-    RE_INT_LITERAL.is_match(trimmed) || top_level_is_vec_constructor(trimmed, "int")
-}
-
-fn is_float_simple(expr: &str) -> bool {
-    let trimmed = expr.trim();
-    !is_vec2_type(trimmed)
-        && !is_vec3_type(trimmed)
-        && !is_vec4_type(trimmed)
-        && !is_int_type(trimmed)
-}
-
-/// Given the contents of a max(...) or min(...) call, determine if it
-/// needs rewriting and return the replacement suffix.
-fn rewrite_mixed_max_min_call_args(args_str: &str, is_max: bool) -> Option<String> {
-    let args_str = args_str.trim();
-    let mut depth = 0i32;
-    let mut comma_pos = None;
-    for (i, ch) in args_str.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => {
-                comma_pos = Some(i);
-                break;
-            }
-            _ => {}
-        }
-    }
-    let comma_pos = comma_pos?;
-    let first = args_str[..comma_pos].trim();
-    let second = args_str[comma_pos + 1..].trim();
-    let prefix = if is_max { "_tviz_max" } else { "_tviz_min" };
-
-    if is_vec2_type(first) && is_float_simple(second) {
-        return Some(format!("{0}_vec2_f({1}, {2})", prefix, first, second));
-    }
-    if is_float_simple(first) && is_vec2_type(second) {
-        return Some(format!("{0}_f_vec2({1}, {2})", prefix, first, second));
-    }
-    if is_vec3_type(first) && is_float_simple(second) {
-        return Some(format!("{0}_vec3_f({1}, {2})", prefix, first, second));
-    }
-    if is_float_simple(first) && is_vec3_type(second) {
-        return Some(format!("{0}_f_vec3({1}, {2})", prefix, first, second));
-    }
-    if is_vec4_type(first) && is_float_simple(second) {
-        return Some(format!("{0}_vec4_f({1}, {2})", prefix, first, second));
-    }
-    if is_float_simple(first) && is_vec4_type(second) {
-        return Some(format!("{0}_f_vec4({1}, {2})", prefix, first, second));
-    }
-    if is_int_type(first) && is_float_simple(second) {
-        return Some(format!("{0}_if({1}, {2})", prefix, first, second));
-    }
-    if is_float_simple(first) && is_int_type(second) {
-        return Some(format!("{0}_fi({1}, {2})", prefix, first, second));
-    }
-    None
-}
-
-pub fn inject_glsl_helpers(preamble: &mut String) {
-    preamble.push_str("// D-05: GLSL helper overloads for mixed-type max/min\n");
-    preamble.push_str(
-        "vec2 _tviz_max_vec2_f(vec2 a, float b) { return vec2(max(a.x, b), max(a.y, b)); }\n",
-    );
-    preamble.push_str(
-        "vec2 _tviz_max_f_vec2(float a, vec2 b) { return vec2(max(a, b.x), max(a, b.y)); }\n",
-    );
-    preamble.push_str(
-        "vec2 _tviz_min_vec2_f(vec2 a, float b) { return vec2(min(a.x, b), min(a.y, b)); }\n",
-    );
-    preamble.push_str(
-        "vec2 _tviz_min_f_vec2(float a, vec2 b) { return vec2(min(a, b.x), min(a, b.y)); }\n",
-    );
-    preamble.push_str("vec3 _tviz_max_vec3_f(vec3 a, float b) { return vec3(max(a.x, b), max(a.y, b), max(a.z, b)); }\n");
-    preamble.push_str("vec3 _tviz_max_f_vec3(float a, vec3 b) { return vec3(max(a, b.x), max(a, b.y), max(a, b.z)); }\n");
-    preamble.push_str("vec3 _tviz_min_vec3_f(vec3 a, float b) { return vec3(min(a.x, b), min(a.y, b), min(a.z, b)); }\n");
-    preamble.push_str("vec3 _tviz_min_f_vec3(float a, vec3 b) { return vec3(min(a, b.x), min(a, b.y), min(a, b.z)); }\n");
-    preamble.push_str("vec4 _tviz_max_vec4_f(vec4 a, float b) { return vec4(max(a.x, b), max(a.y, b), max(a.z, b), max(a.w, b)); }\n");
-    preamble.push_str("vec4 _tviz_max_f_vec4(float a, vec4 b) { return vec4(max(a, b.x), max(a, b.y), max(a, b.z), max(a, b.w)); }\n");
-    preamble.push_str("vec4 _tviz_min_vec4_f(vec4 a, float b) { return vec4(min(a.x, b), min(a.y, b), min(a.z, b), min(a.w, b)); }\n");
-    preamble.push_str("vec4 _tviz_min_f_vec4(float a, vec4 b) { return vec4(min(a, b.x), min(a, b.y), min(a, b.z), min(a, b.w)); }\n");
-    preamble.push_str("float _tviz_max_if(int a, float b) { return max(float(a), b); }\n");
-    preamble.push_str("float _tviz_max_fi(float a, int b) { return max(a, float(b)); }\n");
-    preamble.push_str("float _tviz_min_if(int a, float b) { return min(float(a), b); }\n");
-    preamble.push_str("float _tviz_min_fi(float a, int b) { return min(a, float(b)); }\n\n");
-}
-
-pub fn rewrite_reducible_overloads(glsl: &str) -> String {
-    let mut result = String::new();
-    let chars: Vec<char> = glsl.chars().collect();
-    let mut idx = 0;
-
-    while idx < chars.len() {
-        let is_max = if idx + 3 < chars.len()
-            && chars[idx..idx + 3].iter().collect::<String>() == "max"
-            && (idx == 0 || !chars[idx - 1].is_alphanumeric() && chars[idx - 1] != '_')
-        {
-            Some(true)
-        } else if idx + 3 < chars.len()
-            && chars[idx..idx + 3].iter().collect::<String>() == "min"
-            && (idx == 0 || !chars[idx - 1].is_alphanumeric() && chars[idx - 1] != '_')
-        {
-            Some(false)
-        } else {
-            None
-        };
-
-        if let Some(is_max) = is_max {
-            let keyword_end = idx + 3;
-            let mut scan = keyword_end;
-            while scan < chars.len() && chars[scan].is_whitespace() {
-                scan += 1;
-            }
-            if scan < chars.len() && chars[scan] == '(' {
-                let start_args = scan + 1;
-                let mut end_args = start_args;
-                let mut paren_count = 1i32;
-                while end_args < chars.len() {
-                    match chars[end_args] {
-                        '(' => paren_count += 1,
-                        ')' => {
-                            paren_count -= 1;
-                            if paren_count == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    end_args += 1;
-                }
-                if paren_count == 0 {
-                    let args_str: String = chars[start_args..end_args].iter().collect();
-                    if let Some(replacement) = rewrite_mixed_max_min_call_args(&args_str, is_max) {
-                        result.push_str(&replacement);
-                        idx = end_args + 1;
-                        continue;
-                    }
-                }
-            }
-        }
-        result.push(chars[idx]);
-        idx += 1;
-    }
-    result
-}
-
-pub fn generate_milkdrop_injection(glsl: &str, tex_wrap: bool, is_composite: bool) -> String {
-    let stripped = RE_VERSION.replace_all(glsl, "").to_string();
-
-    let tex_func = if tex_wrap {
-        "#define tex2D(s, uv) texture(s, fract(uv)).xyz\n"
-    } else {
-        "#define tex2D(s, uv) (texture(s, clamp((uv), 0.0, 1.0)).xyz * (step(0.0, (uv).x) * step((uv).x, 1.0) * step(0.0, (uv).y) * step((uv).y, 1.0)))\n"
-    };
-
-    let preamble = format!(
-        "{}\n{}\n{}\n{}",
-        generate_milkdrop_preamble(),
-        tex_func,
-        generate_milkdrop_functions(tex_wrap),
-        if is_composite {
-            // Composite shader receives rad/ang as polar vertex attributes
-            // matching projectM's composite mesh layout, plus hue_shader
-            // per-vertex color.
-            "layout(location = 2) in vec2 _rad_ang_in;\n\
-             layout(location = 3) in vec4 _vDiffuse_in;\n\
-             #define hue_shader _vDiffuse_in.xyz\n"
-        } else {
-            ""
-        }
-    );
-
-    // For composite shaders, inject rad/ang as local variable declarations
-    // after preamble injection (not as #define macros, which naga chokes on).
-    let mut result = format!("{}\n\n{}", preamble, stripped);
-    if is_composite {
-        // Inject rad/ang local declarations right before the shader body
-        let rad_ang_code = "\nfloat rad = _rad_ang_in.x;\nfloat ang = _rad_ang_in.y;\n";
-        if let Some(pos) = result.find("void main()") {
-            result.insert_str(pos, rad_ang_code);
-        }
-    }
-
-    result
-}
-
-/// Transpile a MilkDrop shader (warp or composite) to WGSL using the
-/// preamble-first approach.
-/// `is_composite` controls whether rad/ang vertex attribute declarations
-/// are injected into the preamble (composite mesh grid only).
-pub fn transpile_milkdrop(
-    source: &str,
-    tex_wrap: bool,
-    is_composite: bool,
-) -> Result<String, String> {
-    // 1. Preprocess tex2D calls (1, 2, or 3 arguments) into appropriate texture lookups returning vec3 (.xyz)
-    // while applying clamping or wrapping based on the tex_wrap configuration.
-    // We use balanced parentheses matching to support nested parenthesis in the arguments (e.g. `floor(my_uv)`).
-    let preprocessed = if tex_wrap {
-        let s = RE_TEX2D_3
-            .replace_all(source, "texture($1, fract(($2) + ($3))).xyz")
-            .to_string();
-        let s = RE_TEX2D_2
-            .replace_all(&s, "texture($1, fract($2)).xyz")
-            .to_string();
-        RE_TEX2D_1
-            .replace_all(&s, "texture(sampler_main, fract($1)).xyz")
-            .to_string()
-    } else {
-        let s = RE_TEX2D_3.replace_all(
-            source,
-            "(texture($1, clamp(($2) + ($3), 0.0, 1.0)).xyz * (step(0.0, (($2) + ($3)).x) * step((($2) + ($3)).x, 1.0) * step(0.0, (($2) + ($3)).y) * step((($2) + ($3)).y, 1.0)))"
-        ).to_string();
-        let s = RE_TEX2D_2.replace_all(
-            &s,
-            "(texture($1, clamp(($2), 0.0, 1.0)).xyz * (step(0.0, ($2).x) * step(($2).x, 1.0) * step(0.0, ($2).y) * step(($2).y, 1.0)))"
-        ).to_string();
-        RE_TEX2D_1.replace_all(
-            &s,
-            "(texture(sampler_main, clamp(($1), 0.0, 1.0)).xyz * (step(0.0, ($1).x) * step(($1).x, 1.0) * step(0.0, ($1).y) * step(($1).y, 1.0)))"
-        ).to_string()
-    };
-
-    // 4. Preprocess for Naga (run only on user source to protect the preamble)
-    let preprocessed = preprocess_for_naga(&preprocessed);
-    // 4a. D-05: Rewrite mixed-type max/min calls (vec2+scalar, int+float) that
-    // Naga's GLSL frontend can't handle. Applied after general preprocessing
-    // but before q-var rewrite so both user code patterns are covered.
-    let preprocessed = rewrite_reducible_overloads(&preprocessed);
-
-    // 4b. D-03 q-var refactor: rewrite q1..q32 references in the user shader
-    // to q_vars.q1..q_vars.q32 so they route through the named uniform block
-    // declared in the GLSL preamble (no stack-local copies). Applied BEFORE
-    // preamble injection so the rewriter only sees user code — the preamble's
-    // `q1`..`q32` field names and the `_qa`..`_qh` macro definitions are not
-    // touched (they are already in the form needed by GLSL, and Naga).
-    let preprocessed = super::milkdrop_rewriter::rewrite_q_vars_in_warp(&preprocessed);
-
-    // 5. Inject MilkDrop preamble
-    let injected = generate_milkdrop_injection(&preprocessed, tex_wrap, is_composite);
-
-    // 5b. Strip local `sampler sampler_worms;` declarations — the GLSL preamble
-    // aliases sampler_worms to sampler_noise_lq, so naga only sees references
-    // (which now resolve via the alias) and never the unknown declaration.
-    let injected = super::milkdrop_rewriter::strip_sampler_worms_declarations(&injected);
-
-    // 6. Transpile via Naga
-    let wgsl = match glsl_to_wgsl(&injected) {
-        Ok(w) => w,
-        Err(e) => {
-            tracing::trace!("--- PREPROCESSED GLSL (MilkDrop) ---");
-            for (i, line) in injected.lines().enumerate() {
-                tracing::trace!("{:4}: {}", i + 1, line);
-            }
-            tracing::trace!("-------------------------------------");
-            return Err(e);
-        }
-    };
-
-    // 7. Post-process WGSL
-    let wgsl = postprocess_wgsl(&wgsl);
-
-    Ok(wgsl)
-}
-
-/// D-02: Transpile a MilkDrop preset's per_pixel_* equations into a complete
-/// WGSL fragment shader. The resulting shader runs once per pixel, with the
-/// per_pixel_main() function body computed by joining the user's
-/// per_pixel_1, per_pixel_2, ... lines (skipping blank lines and GLSL-style
-/// comments starting with `//`).
-///
-/// The per_pixel fragment shader is a *write-only* side-effect pass: it
-/// reads the per_pixel system variables (dx, dy, cx, cy, sx, sy, warp, zoom,
-/// rot) from the `q_vars` storage buffer, runs the user's math against
-/// per-pixel locals (thresh, dx_r, dy_r, rx, ry, bass_thresh, rot_residual,
-/// du, dv, dist, ang2, mult, zm, foo, x, y, rad, ang), then writes the
-/// per_pixel system variables back to `q_vars`. The output color is
-/// discarded (composite of `(0,0,0,0)`); the GPU warp pass downstream reads
-/// the updated q_vars.
-///
-/// This is the true fragment-shader implementation of project-m's per_pixel
-/// pass — the previous architecture baked per_vertex_*-style math into a
-/// 32x24 CPU grid, which didn't actually run per-pixel math (per_vertex_*
-/// declarations shadowed it in the AST). See D-02 plan for full rationale.
-pub fn transpile_per_pixel(per_pixel_eqs: &[String]) -> Result<String, String> {
-    // 1. Build the per-pixel equations from the user's equations.
-    //    Skip blank lines and GLSL-style comment lines (those starting with
-    //    `//` after optional whitespace). The user code is plain arithmetic
-    //    with no HLSL-specific syntax in the 8 shipped presets, so we don't
-    //    need the HLSL→GLSL translation pipeline that warp/composite use.
-    static RE_IF_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bif\s*\(").unwrap());
-    static RE_INT_FN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bint\s*\(").unwrap());
-
-    fn split_hlsl_if_args(s: &str) -> Vec<String> {
-        let mut args = Vec::new();
-        let mut current = String::new();
-        let mut depth = 0;
-        for c in s.chars() {
-            if c == '(' {
-                depth += 1;
-                current.push(c);
-            } else if c == ')' {
-                depth -= 1;
-                current.push(c);
-            } else if c == ',' && depth == 0 {
-                args.push(current.trim().to_string());
-                current = String::new();
-            } else {
-                current.push(c);
-            }
-        }
-        args.push(current.trim().to_string());
-        args
-    }
-
-    fn rewrite_hlsl_if_calls(s: &str) -> String {
-        let mut result = String::new();
-        let mut i = 0;
-        let chars: Vec<char> = s.chars().collect();
-        while i < chars.len() {
-            if i + 8 <= chars.len() && chars[i..i + 8].iter().collect::<String>() == "hlsl_if(" {
-                let start_content = i + 8;
-                let mut depth = 1;
-                let mut end_content = start_content;
-                while end_content < chars.len() {
-                    if chars[end_content] == '(' {
-                        depth += 1;
-                    } else if chars[end_content] == ')' {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    end_content += 1;
-                }
-                if end_content < chars.len() {
-                    let content: String = chars[start_content..end_content].iter().collect();
-                    let args = split_hlsl_if_args(&content);
-                    if args.len() == 3 {
-                        let arg0 = rewrite_hlsl_if_calls(&args[0]);
-                        let arg1 = rewrite_hlsl_if_calls(&args[1]).replace(';', ",");
-                        let arg2 = rewrite_hlsl_if_calls(&args[2]).replace(';', ",");
-                        result.push_str(&format!("hlsl_if({}, ({}), ({}))", arg0, arg1, arg2));
-                    } else {
-                        result.push_str("hlsl_if(");
-                        result.push_str(&rewrite_hlsl_if_calls(&content));
-                        result.push(')');
-                    }
-                    i = end_content + 1;
-                } else {
-                    result.push_str("hlsl_if(");
-                    i += 8;
-                }
-            } else {
-                result.push(chars[i]);
-                i += 1;
-            }
-        }
-        result
-    }
-
-    let mut body_lines: Vec<String> = Vec::with_capacity(per_pixel_eqs.len());
-    for line in per_pixel_eqs {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with("//") {
-            continue;
-        }
-        let line_rewritten = RE_IF_FN.replace_all(trimmed, "hlsl_if(").to_string();
-        let line_rewritten = RE_INT_FN
-            .replace_all(&line_rewritten, "hlsl_int(")
-            .to_string();
-        let line_rewritten = rewrite_hlsl_if_calls(&line_rewritten);
-        body_lines.push(format!("    {};", line_rewritten));
-    }
-    let body = body_lines.join("\n");
-    if body.is_empty() {
-        return Err("per_pixel_eqs is empty (no per_pixel_* lines found)".to_string());
-    }
-
-    // Build the set of excluded words (keywords, builtins, and already declared locals/globals)
-    let mut excluded = std::collections::HashSet::new();
-    for name in &[
-        // Keywords / types
-        "void",
-        "float",
-        "int",
-        "bool",
-        "vec2",
-        "vec3",
-        "vec4",
-        "main",
-        "discard",
-        "return",
-        "struct",
-        "true",
-        "false",
-        "const",
-        "uniform",
-        "buffer",
-        "in",
-        "out",
-        // Functions
-        "sin",
-        "cos",
-        "tan",
-        "asin",
-        "acos",
-        "atan",
-        "atan2",
-        "sqr",
-        "sqrt",
-        "pow",
-        "exp",
-        "log",
-        "log10",
-        "abs",
-        "sign",
-        "min",
-        "max",
-        "trunc",
-        "fract",
-        "round",
-        "clamp",
-        "mix",
-        "above",
-        "below",
-        "sigmoid",
-        "bnot",
-        "bor",
-        "band",
-        "shr",
-        "shl",
-        "b2n",
-        "inv",
-        "hlsl_if",
-        "hlsl_int",
-        "rand",
-        "GetBlur1",
-        "GetBlur2",
-        "GetBlur3",
-        "GetPixel",
-        "texture",
-        "sampler2D",
-        "dot",
-        "length",
-        "normalize",
-        "pow",
-        // Pre-declared variables in main()
-        "dx",
-        "dy",
-        "cx",
-        "cy",
-        "sx",
-        "sy",
-        "warp",
-        "zoom",
-        "rot",
-        "thresh",
-        "dx_r",
-        "dy_r",
-        "rx",
-        "ry",
-        "bass_thresh",
-        "rot_residual",
-        "du",
-        "dv",
-        "dist",
-        "ang2",
-        "mult",
-        "zm",
-        "foo",
-        "x",
-        "y",
-        "rad",
-        "ang",
-        "uv_in",
-        "fragColor",
-        // AudioBlock / Globals
-        "time",
-        "bass",
-        "mid",
-        "treble",
-        "treb",
-        "vol",
-        "bass_att",
-        "mid_att",
-        "treble_att",
-        "treb_att",
-        "total_energy",
-        "total_energy_att",
-        "vol_att",
-        "spectral_flux",
-        "beat",
-        "delta_time",
-        "resolution",
-        "q_vars",
-        "fps",
-        "frame",
-        "progress",
-        "aspect",
-        "texsize",
-    ] {
-        excluded.insert(name.to_string());
-    }
-    for idx in 1..=32 {
-        excluded.insert(format!("q{}", idx));
-    }
-
-    let mut declared_locals = std::collections::HashSet::new();
-    static RE_IDENT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b").unwrap());
-
-    for cap in RE_IDENT.captures_iter(&body) {
-        let name = cap.get(0).unwrap().as_str();
-        if excluded.contains(name) {
-            continue;
-        }
-
-        let match_start = cap.get(0).unwrap().start();
-        let preceding = &body[..match_start];
-        if preceding.trim_end().ends_with('.') {
-            continue;
-        }
-
-        declared_locals.insert(name.to_string());
-    }
-
-    let mut declarations = String::new();
-    for var in &declared_locals {
-        declarations.push_str(&format!("    float {} = 0.0;\n", var));
-    }
-
-    // 2. Build the GLSL source for the per_pixel fragment shader.
-    //
-    //    Layout (after preamble injection by transpile_milkdrop):
-    //      - AudioBlock uniforms (binding 0) — bass, mid, treble, time, ...
-    //      - q_vars storage buffer (binding 25) — q1..q32 + dx/dy/cx/cy/sx/sy/warp/zoom/rot
-    //      - main() — read q_vars, declare locals, compute x/y/rad/ang,
-    //                 run user equations inline, write back to q_vars, return
-    //                 vec4(0,0,0,0)
-    //
-    //    We inline the user equations directly inside main so that all the local
-    //    and system variables are in scope.
-    let glsl = format!(
-        r#"// D-02: per_pixel fragment shader for MilkDrop preset.
-// Reads q_vars per_pixel system vars, runs user's per_pixel_* math against
-// per-pixel locals, writes q_vars back. Output color is discarded.
-
-void main() {{
-    // Per-pixel system variables — read from q_vars (CPU per_frame sets them).
-    float dx = q_vars.dx;
-    float dy = q_vars.dy;
-    float cx = q_vars.cx;
-    float cy = q_vars.cy;
-    float sx = q_vars.sx;
-    float sy = q_vars.sy;
-    float warp = q_vars.warp;
-    float zoom = q_vars.zoom;
-    float rot = q_vars.rot;
-
-    // Per-pixel locals — start at 0 (presets treat uninitialized state as 0).
-    float thresh = 0.0;
-    float dx_r = 0.0;
-    float dy_r = 0.0;
-    float rx = 0.0;
-    float ry = 0.0;
-    float bass_thresh = 0.0;
-    float rot_residual = 0.0;
-    float du = 0.0;
-    float dv = 0.0;
-    float dist = 0.0;
-    float ang2 = 0.0;
-    float mult = 0.0;
-    float zm = 0.0;
-    float foo = 0.0;
-
-    // Automatically declared custom local variables
-{declarations}
-    // Standard pixel coordinates (project-m convention: x, y in [0,1] from uv,
-    // rad = distance from center, ang = angle from center).
-    float x = uv_in.x;
-    float y = uv_in.y;
-    float rad = sqrt((x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5));
-    float ang = atan(y - 0.5, x - 0.5);
-
-    // Run the user's per_pixel_* equations inline.
-{body}
-
-    // Write the (potentially modified) per_pixel system vars back to q_vars.
-    // The GPU warp pass downstream reads them to displace the UV.
-    q_vars.dx = dx;
-    q_vars.dy = dy;
-    q_vars.cx = cx;
-    q_vars.cy = cy;
-    q_vars.sx = sx;
-    q_vars.sy = sy;
-    q_vars.warp = warp;
-    q_vars.zoom = zoom;
-    q_vars.rot = rot;
-
-    // Output color is unused (per_pixel is a side-effect pass).
-    fragColor = vec4(0.0, 0.0, 0.0, 0.0);
-}}
-"#,
-        declarations = declarations,
-        body = body
-    );
-
-    // 3. Transpile via the same pipeline as warp/composite: q-var rewriter
-    //    routes q1..q32 through `q_vars` (already in our GLSL — no-op for
-    //    those references — but the rewriter is idempotent). The preamble
-    //    is injected, then Naga converts GLSL → WGSL, then postprocess_wgsl
-    //    cleans up. tex_wrap=true: per_pixel doesn't sample textures, so
-    //    the flag has no effect on the per_pixel pass itself, but the
-    //    shared preamble is the same regardless of tex_wrap.
-    transpile_milkdrop(&glsl, true, false)
-}
-
-pub fn translate_milkdrop_hlsl_to_glsl(
-    hlsl: &str,
-    is_warp: bool,
-    _tex_wrap: bool,
-    _preset: Option<&MilkDropPreset>,
-) -> String {
-    let mut glsl =
-        super::milkdrop_rewriter::translate_milkdrop_hlsl_to_glsl_tokenized(hlsl, is_warp);
-
-    glsl = apply_implicit_truncation(&glsl);
-
-    // Move any global variables declared before main() into main()
-    if let Some(pos) = glsl.find("void main()") {
-        let decls = glsl[..pos].trim().to_string();
-        let mut body = glsl[pos + "void main()".len()..].to_string();
-        // D-03 q-var refactor: the `float q1 = q1_uni; ... float q32 = q32_uni;`
-        // read boilerplate is GONE. The warp shader accesses q-var state
-        // through the named uniform block `q_vars.q1`..`q_vars.q32` directly
-        // (via the q-var rewriter applied earlier in transpile_milkdrop).
-        let local_initializers = if is_warp {
-            "vec2 uv_orig = uv_orig_in;\n\
-             vec2 uv = uv_in;\n\
-             {\n\
-                 vec2 uv2 = uv - vec2(q_vars.cx, q_vars.cy);\n\
-                 float c = cos(q_vars.rot);\n\
-                 float s = sin(q_vars.rot);\n\
-                 vec2 uv_rot = vec2(uv2.x * c - uv2.y * s, uv2.x * s + uv2.y * c);\n\
-                 vec2 uv_zoom = uv_rot / q_vars.zoom;\n\
-                 if (q_vars.sx != 0.0) { uv_zoom.x /= q_vars.sx; }\n\
-                 if (q_vars.sy != 0.0) { uv_zoom.y /= q_vars.sy; }\n\
-                 if (q_vars.warp > 0.0) {\n\
-                     uv_zoom.x += sin(uv.x * 30.0 + uv.y * 25.0) * 0.002 * q_vars.warp;\n\
-                     uv_zoom.y += cos(uv.x * 25.0 + uv.y * 30.0) * 0.002 * q_vars.warp;\n\
-                 }\n\
-                 uv = uv_zoom + vec2(q_vars.cx, q_vars.cy) - vec2(q_vars.dx, -q_vars.dy);\n\
-             }\n\
-             vec3 ret = vec3(0.0);\n\
-             float aspectx = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.y / resolution.x) : 1.0;\n\
-             float aspecty = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.x / resolution.y) : 1.0;\n\
-             float rad = length((uv_orig - vec2(0.5)) * vec2(aspectx, aspecty));\n\
-             float ang = atan((uv_orig.y - 0.5) * aspecty, (uv_orig.x - 0.5) * aspectx);\n".to_string()
-        } else {
-            "vec2 uv = uv_in;\n\
-             vec2 uv_orig = uv_orig_in;\n\
-             vec3 ret = vec3(0.0);\n\
-             float aspectx = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.y / resolution.x) : 1.0;\n\
-             float aspecty = (resolution.x > 0.0 && resolution.y > 0.0) ? min(1.0, resolution.x / resolution.y) : 1.0;\n\
-             float rad = length((uv - vec2(0.5)) * vec2(aspectx, aspecty));\n\
-             float ang = atan((uv.y - 0.5) * aspecty, (uv.x - 0.5) * aspectx);\n".to_string()
-        };
-        let mut global_funcs = String::new();
-        let mut global_vars = String::new();
-        if !decls.is_empty() {
-            let mut brace_count = 0;
-            let mut current_block = String::new();
-            for line in decls.lines() {
-                current_block.push_str(line);
-                current_block.push('\n');
-
-                brace_count += line.chars().filter(|&c| c == '{').count() as i32;
-                brace_count -= line.chars().filter(|&c| c == '}').count() as i32;
-
-                if brace_count == 0 {
-                    if current_block.contains('{') {
-                        global_funcs.push_str(&current_block);
-                    } else {
-                        global_vars.push_str(&current_block);
-                    }
-                    current_block.clear();
-                }
-            }
-            if !current_block.is_empty() {
-                global_vars.push_str(&current_block);
-            }
-        }
-
-        let mut local_initializers_str = local_initializers;
-        if !global_vars.is_empty() {
-            local_initializers_str = format!("{}\n{}", local_initializers_str, global_vars);
-        }
-
-        if let Some(last_brace_pos) = body.rfind('}') {
-            let (before_last_brace, after_last_brace) = body.split_at(last_brace_pos);
-            body = format!(
-                "{}\nfragColor = vec4(ret, 1.0);\n{}",
-                before_last_brace, after_last_brace
-            );
-        }
-
-        let main_func = if let Some(brace_pos) = body.find('{') {
-            let (before_brace, after_brace) = body.split_at(brace_pos + 1);
-            format!(
-                "void main() {}{}\n{}",
-                before_brace, local_initializers_str, after_brace
-            )
-        } else {
-            format!("void main() {{\n{}\n{}", local_initializers_str, body)
-        };
-
-        if !global_funcs.is_empty() {
-            glsl = format!(
-                "/* Stripped custom functions:\n{}\n*/\n{}",
-                global_funcs, main_func
-            );
-        } else {
-            glsl = main_func;
-        }
-    }
-
-    glsl
-}
-
-fn apply_implicit_truncation(glsl: &str) -> String {
-    let mut result = String::new();
-
-    let mut parts = Vec::new();
-    let mut last = 0;
-    for (idx, c) in glsl.char_indices() {
-        if c == ';' {
-            parts.push(&glsl[last..=idx]);
-            last = idx + 1;
-        }
-    }
-    if last < glsl.len() {
-        parts.push(&glsl[last..]);
-    }
-
-    for part in parts {
-        if part.trim().is_empty() {
-            result.push_str(part);
-            continue;
-        }
-
-        struct LookupCall {
-            start: usize,
-            end: usize,
-            paren_start: usize,
-            paren_end: usize,
-        }
-
-        let mut lookups = Vec::new();
-        for cap in RE_LOOKUP.captures_iter(part) {
-            let full_match = cap
-                .get(0)
-                .expect("lookup_parts: capture group 0 exists when regex matches");
-            let paren_match = cap
-                .get(2)
-                .expect("lookup_parts: capture group 2 exists when regex matches");
-            lookups.push(LookupCall {
-                start: full_match.start(),
-                end: full_match.end(),
-                paren_start: paren_match.start(),
-                paren_end: paren_match.end(),
-            });
-        }
-
-        if lookups.is_empty() {
-            result.push_str(part);
-            continue;
-        }
-
-        let var_indices: Vec<usize> = RE_VAR_LOOKUP.find_iter(part).map(|m| m.start()).collect();
-        let mut part_string = part.to_string();
-
-        lookups.sort_by_key(|l| l.start);
-
-        for (i, lookup) in lookups.iter().enumerate().rev() {
-            // Skip truncation if immediately preceded by "lum("
-            if lookup.start >= 4 {
-                let prev_text = &part[..lookup.start];
-                if prev_text.trim_end().ends_with("lum(") {
-                    continue;
-                }
-            }
-
-            // Skip truncation if followed by a swizzle (e.g. .x, .y, .z, .w, .r, .g, .b, .a)
-            if lookup.end < part.len() {
-                let next_text = &part[lookup.end..];
-                if next_text.starts_with('.') {
-                    let next_char = next_text.chars().nth(1);
-                    if next_char.is_some_and(|c| c.is_alphabetic()) {
-                        continue;
-                    }
-                }
-            }
-
-            let mut should_truncate = false;
-            for &v_idx in &var_indices {
-                if v_idx >= lookup.paren_start && v_idx < lookup.paren_end {
-                    continue;
-                }
-
-                let mut valid = true;
-                for (j, other) in lookups.iter().enumerate() {
-                    if i == j {
-                        continue;
-                    }
-                    if v_idx >= other.paren_start && v_idx < other.paren_end {
-                        let encloses = other.start < lookup.start && other.end > lookup.end;
-                        if !encloses {
-                            valid = false;
-                            break;
-                        }
-                    }
-                }
-                if valid {
-                    should_truncate = true;
-                    break;
-                }
-            }
-
-            if should_truncate {
-                part_string.insert_str(lookup.end, ".xy");
-            }
-        }
-
-        result.push_str(&part_string);
-    }
-
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1577,50 +483,12 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn test_milkdrop_preamble() {
-        let preamble = generate_milkdrop_preamble();
-        assert!(preamble.contains("float time;"));
-        assert!(
-            preamble.contains("} q_vars;"),
-            "preamble should declare named uniform block `q_vars`, got:\n{}",
-            preamble
-        );
-        assert!(
-            preamble.contains("    float q1;\n"),
-            "preamble should declare field `q1`, got:\n{}",
-            preamble
-        );
-        assert!(
-            preamble.contains("    float q32;\n"),
-            "preamble should declare field `q32`, got:\n{}",
-            preamble
-        );
-        assert!(
-            !preamble.contains("q1_uni"),
-            "preamble should no longer contain q1_uni (D-03 removed), got:\n{}",
-            preamble
-        );
-        assert!(!preamble.contains("uniform sampler2D"));
-    }
-
-    #[test]
-    fn test_milkdrop_functions() {
-        let functions = generate_milkdrop_functions(true);
-        assert!(functions.contains("vec3 GetBlur1(vec2 uv)"));
-        assert!(functions.contains("texture(sampler_main, fract(uv))"));
-        assert!(!functions.contains("uniform sampler2D"));
-
-        let clamped_funcs = generate_milkdrop_functions(false);
-        assert!(clamped_funcs.contains("texture(sampler_main, clamp(uv, 0.0, 1.0))"));
-    }
-
-    #[test]
     fn test_per_pixel_routing_split_from_per_vertex() {
         // D-02: per_pixel_* keys must route to a SEPARATE field from
         // per_vertex_* keys. This test parses a known preset that uses
         // per_pixel_* and verifies the new routing captures them, while
         // per_vertex_eqs (now containing only per_vertex_*) is empty.
-        let path = Path::new("presets/debugging/tests/milkdrop2077/MilkDrop2077.0001.milk");
+        let path = Path::new("presets/debugging/milkdrop/MilkDrop2077.0001.milk");
         if !path.exists() {
             return;
         }
@@ -1644,7 +512,7 @@ mod tests {
         // D-02: presets that don't use per_pixel_* must have an empty
         // per_pixel_eqs field (verifying the new routing does NOT collect
         // from per_vertex_* into the per_pixel slot).
-        let path = Path::new("presets/debugging/tests/milkdrop2077/MilkDrop2077.0005.milk");
+        let path = Path::new("presets/debugging/milkdrop/MilkDrop2077.0005.milk");
         if !path.exists() {
             return;
         }
@@ -1656,19 +524,42 @@ mod tests {
         );
     }
 
+    // ── Phase 5: Texture pack detection tests ──
+
     #[test]
-    fn test_transpile_milkdrop_basic() {
-        let shader = r#"
-void main() {
-    vec3 col = tex2D(uv_in);
-    col.rgb += GetBlur1(uv_in) * 0.3;
-    fragColor = vec4(col, 1.0);
-}
-"#;
-        let res = transpile_milkdrop(shader, false, false);
-        assert!(res.is_ok(), "Transpilation failed: {:?}", res.err());
-        let wgsl = res.unwrap();
-        assert!(wgsl.contains("fn fs_main("));
+    fn test_detect_texpack_texture_basic() {
+        // References sampler_lichen — should detect "lichen"
+        let sources = &["ret = tex2D(sampler_lichen, uv_in) * 0.5;"];
+        assert_eq!(
+            detect_texpack_texture_in_sources(sources),
+            Some("lichen".to_string())
+        );
+    }
+
+    #[test]
+    fn test_detect_texpack_texture_fw_alias() {
+        // sampler_fw_<name> is also a known texpack alias
+        let sources = &["ret = tex2D(sampler_fw_cells, uv_in);"];
+        assert_eq!(
+            detect_texpack_texture_in_sources(sources),
+            Some("cells".to_string())
+        );
+    }
+
+    #[test]
+    fn test_detect_texpack_texture_no_match() {
+        // sampler_main / sampler_noise_lq are NOT texpack names
+        let sources = &["ret = tex2D(sampler_main, uv_in) + tex2D(sampler_noise_lq, uv_in * 0.1);"];
+        assert_eq!(detect_texpack_texture_in_sources(sources), None);
+    }
+
+    #[test]
+    fn test_detect_texpack_texture_word_boundary() {
+        // Substring matches should NOT trigger — only word-boundary matches.
+        // `sampler_my_lichen` contains `lichen` as a substring but not at
+        // a word boundary, so detection should return None.
+        let sources = &["float x = sampler_my_lichen(uv_in);"];
+        assert_eq!(detect_texpack_texture_in_sources(sources), None);
     }
 
     #[test]
@@ -1804,6 +695,10 @@ void main() {
                 );
 
                 q.submit(std::iter::once(encoder.finish()));
+                // Surface bind group / pipeline validation errors that did
+                // not fail at compile time (e.g. wrong texture format,
+                // mismatched binding counts raised at GPU submit).
+                let _ = dev.poll(wgpu::PollType::wait_indefinitely());
                 compiled_count += 1;
             }
         }
@@ -1829,99 +724,10 @@ void main() {
         );
     }
 
-    // ── D-05: GLSL helper overload tests ──
-
-    #[test]
-    fn test_inject_glsl_helpers_adds_functions() {
-        let mut preamble = String::new();
-        inject_glsl_helpers(&mut preamble);
-        assert!(preamble.contains("_tviz_max_vec2_f"));
-        assert!(preamble.contains("_tviz_min_vec2_f"));
-        assert!(preamble.contains("_tviz_max_vec3_f"));
-        assert!(preamble.contains("_tviz_min_vec3_f"));
-        assert!(preamble.contains("_tviz_max_vec4_f"));
-        assert!(preamble.contains("_tviz_min_vec4_f"));
-        assert!(preamble.contains("_tviz_max_if"));
-        assert!(preamble.contains("_tviz_min_if"));
-        assert!(preamble.contains("_tviz_max_fi"));
-        assert!(preamble.contains("_tviz_min_fi"));
-    }
-
-    #[test]
-    fn test_rewrite_reducible_overloads() {
-        // Vec2 + float
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { vec2 a = max(vec2(0.5, 0.3), 0.2); }"),
-            "void main() { vec2 a = _tviz_max_vec2_f(vec2(0.5, 0.3), 0.2); }"
-        );
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { vec2 a = max(0.5, vec2(b)); }"),
-            "void main() { vec2 a = _tviz_max_f_vec2(0.5, vec2(b)); }"
-        );
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { vec2 a = min(vec2(0.5, 0.3), 0.2); }"),
-            "void main() { vec2 a = _tviz_min_vec2_f(vec2(0.5, 0.3), 0.2); }"
-        );
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { vec2 a = min(0.5, vec2(b)); }"),
-            "void main() { vec2 a = _tviz_min_f_vec2(0.5, vec2(b)); }"
-        );
-
-        // Vec3 + float
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { vec3 a = max(vec3(0.5), 0.2); }"),
-            "void main() { vec3 a = _tviz_max_vec3_f(vec3(0.5), 0.2); }"
-        );
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { vec3 a = max(0.5, vec3(b)); }"),
-            "void main() { vec3 a = _tviz_max_f_vec3(0.5, vec3(b)); }"
-        );
-
-        // Int + float
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { float a = max(0, b); }"),
-            "void main() { float a = _tviz_max_if(0, b); }"
-        );
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { float a = max(b, 0); }"),
-            "void main() { float a = _tviz_max_fi(b, 0); }"
-        );
-
-        // No-op cases
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { float a = max(b, c); }"),
-            "void main() { float a = max(b, c); }"
-        );
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { vec2 a = max(vec2(0.5), vec2(0.3)); }"),
-            "void main() { vec2 a = max(vec2(0.5), vec2(0.3)); }"
-        );
-
-        // Nested
-        assert_eq!(
-            rewrite_reducible_overloads(
-                "void main() { float a = zoom - max(0, (mid_att - 1.2)) * cos(time); }"
-            ),
-            "void main() { float a = zoom - _tviz_max_if(0, (mid_att - 1.2)) * cos(time); }"
-        );
-
-        // Preset 0008 per_pixel
-        assert!(
-            rewrite_reducible_overloads("zoom = zoom - max(0,(mid_att-1.2))*cos(time*1.4+rad*9);")
-                .contains("_tviz_max_if(0,")
-        );
-
-        // Should not touch _tviz_ helpers
-        assert_eq!(
-            rewrite_reducible_overloads("void main() { vec2 a = _tviz_max_vec2_f(b, 0.5); }"),
-            "void main() { vec2 a = _tviz_max_vec2_f(b, 0.5); }"
-        );
-    }
-
     // ── MilkDrop2077 integration tests (moved from tests/milkdrop_2077.rs) ──
 
     fn md_presets_dir() -> PathBuf {
-        PathBuf::from("presets/debugging/tests/milkdrop2077")
+        PathBuf::from("presets/debugging/milkdrop")
     }
 
     fn md_load_preset(name: &str) -> super::MilkDropPreset {
@@ -2005,17 +811,17 @@ void main() {
         let mut draws = Vec::new();
         engine.evaluate_custom_geometry(&feats, &mut verts, &mut draws);
 
-        let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
-        if let Some(ref w) = preset.warp_shader {
-            let g = super::translate_milkdrop_hlsl_to_glsl(w, true, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap, false);
-            assert!(r.is_ok(), "warp transpile failed: {:?}", r.err());
-        }
-        if let Some(ref c) = preset.composite_shader {
-            let g = super::translate_milkdrop_hlsl_to_glsl(c, false, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap, true);
-            assert!(r.is_ok(), "composite transpile failed: {:?}", r.err());
-        }
+        let path = dir.join("MilkDrop2077.0001.milk");
+        let source = std::fs::read_to_string(&path).expect("read preset");
+        let contract = l_viz::transpile_contract(&source);
+        assert!(
+            contract.is_ok(),
+            "l-viz contract transpile failed: {:?}",
+            contract.err()
+        );
+        let c = contract.unwrap();
+        assert!(c.warp.is_some(), "warp shader WGSL missing");
+        assert!(c.composite.is_some(), "composite shader WGSL missing");
     }
 
     #[test]
@@ -2054,217 +860,122 @@ void main() {
         let mut draws = Vec::new();
         engine.evaluate_custom_geometry(&feats, &mut verts, &mut draws);
 
-        let tex_wrap = preset.get_param("btexwrap", 1.0) != 0.0;
-        if let Some(ref w) = preset.warp_shader {
-            let g = super::translate_milkdrop_hlsl_to_glsl(w, true, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap, false);
-            assert!(r.is_ok(), "warp transpile failed: {:?}", r.err());
-        }
-        if let Some(ref c) = preset.composite_shader {
-            let g = super::translate_milkdrop_hlsl_to_glsl(c, false, tex_wrap, Some(&preset));
-            let r = super::transpile_milkdrop(&g, tex_wrap, true);
-            assert!(r.is_ok(), "composite transpile failed: {:?}", r.err());
-        }
+        let path = dir.join("MilkDrop2077.0009.milk");
+        let source = std::fs::read_to_string(&path).expect("read preset");
+        let contract = l_viz::transpile_contract(&source);
+        assert!(
+            contract.is_ok(),
+            "l-viz contract transpile failed: {:?}",
+            contract.err()
+        );
+        let c = contract.unwrap();
+        assert!(c.warp.is_some(), "warp shader WGSL missing");
+        assert!(c.composite.is_some(), "composite shader WGSL missing");
     }
 
     #[test]
-    fn probe_0001_features_used() {
+    fn test_per_pixel_contract_presets() {
         let dir = md_presets_dir();
-        if !dir.join("MilkDrop2077.0001.milk").exists() {
-            return;
-        }
-        let preset = md_load_preset("MilkDrop2077.0001.milk");
-        let mut pf_text = String::new();
-        for s in &preset.per_frame_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for s in &preset.per_vertex_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for s in &preset.per_frame_init_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-
-        let checks: &[(&str, &str)] = &[
-            ("loop()", "loop("),
-            ("while()", "while("),
-            ("megabuf", "megabuf"),
-            ("gmegabuf", "gmegabuf"),
-            ("pow()", "pow("),
-            ("mod (%)", "%"),
-            ("if()", "if("),
-            ("above()", "above("),
-            ("below()", "below("),
-            ("equal()", "equal("),
-            ("rand()", "rand("),
-            ("bor/band/bnot", "bor("),
-            ("bnot", "bnot("),
-            ("bit shift", "shl("),
-            ("hex literal", "$x"),
-            ("$pi/$e/$phi", "$pi"),
-            ("sqrt", "sqrt("),
-            ("atan2", "atan2("),
-            ("sqr", "sqr("),
+        let target_presets = [
+            "Telek - Spiral Tabletop (New and Improved!).milk",
+            "yin - 080 - Dream Universe.milk",
+            "baked - TraPped EnCounter.milk",
+            "Fumbling_Foo & Flexi, Martin, Orb, Unchained - Harmony Nova v2a.milk",
+            "EoS - ddg_phat_mix - Bitcore Tweak.milk",
+            "shifter - pulsar.milk",
+            "MilkDrop2077.0009.milk",
+            "Flexi - predator-prey-spirals [stahlregens gelatine finish].milk",
+            "yin - 340 - Under the sun (resonant consciousness 2005).milk",
+            "Idiot - Tentacle Dreams.milk",
+            "martin - sparky caleidoscope.milk",
+            "yin - 160 - Controversial.milk",
+            "yin - 170 - Take a deep breath.milk",
+            "yin - 200 - The all seeing eye.milk",
+            "yin - 220 - Enter the silence.milk",
+            "Flexi + fiShbRaiN - operation fatcap II.milk",
+            "Idiot & Rovastar - Harlequin Trapped In Marphet's Vortex 2.milk",
+            "Idiot - What Shall Come.milk",
+            "Idiot & Rovastar - Rainpainting (Cave Remix (Remix)).milk",
+            "idiot - Nothing Yet - 03 - The worst of the pack.milk",
+            "shifter - liquid circuitry.milk",
+            "Idiot - Typomatic (Remix 2).milk",
+            "idiot - Nucleus.milk",
+            "yin - 191 - Temporal singularities.milk",
+            "Rozzor and Idiot - Any Other Deep Rising.milk",
+            "Zylot & Rovastar - Sully's Trip (The Worstest Mix).milk",
+            "Idiot - What Is.milk",
+            "Idiot - MOTIVATION!.milk",
+            "yin - 190 - Temporal fluctuations.milk",
+            "Flexi + Martin - dive.milk",
+            "Idiot - Star Of Annon.milk",
+            "idiot - Shadows of Annon.milk",
+            "idiot - Dwarf of Annon (before the star).milk",
+            "yin - 060 - PLU.milk",
+            "Mstress & Juppy - Dancers In The Dark.milk",
+            "Idiot - Tentacle Dreams (Remix).milk",
+            "Rozzor + Idiot - Any Other Deep Rising.milk",
+            "raron, martin + flexi - squatting.milk",
+            "Mstress & Darius - Pursuing The Sunset.milk",
+            "yin - 150 - Pap says there's no centrifugal.milk",
+            "idiot - Waterfalls (remix2).milk",
+            "MilkDrop2077.0006.milk",
+            "yin - 010 - Symphonic innerverse.milk",
+            "yin - 120 - Resonant consciousness.milk",
+            "Goody - Ego Decontructor.milk",
+            "Idiot - Subnormal Trance (Remix).milk",
+            "Idiot & Che - Various Abstract Effects.milk",
+            "idiot - Spectrum.milk",
+            "Idiot & Zylot - Unhealthy Love (Idiot's STDs Mix).milk",
+            "martin - mandelbox stepper.milk",
+            "Geiss - Mandelbrot 9a4.milk",
+            "Geiss - Mandelbrot 9c2.milk",
         ];
-        println!("0001 feature usage:");
-        for (name, needle) in checks {
-            let count = pf_text.matches(needle).count();
-            if count > 0 {
-                println!("  {} = {} hits", name, count);
-            }
-        }
-        if let Some(ref w) = preset.warp_shader {
-            println!("  warp shader ({} bytes)", w.len());
-        }
-        if let Some(ref c) = preset.composite_shader {
-            println!("  comp shader  ({} bytes)", c.len());
-        }
-    }
 
-    #[test]
-    fn probe_0009_features_used() {
-        let dir = md_presets_dir();
-        if !dir.join("MilkDrop2077.0009.milk").exists() {
-            return;
-        }
-        let preset = md_load_preset("MilkDrop2077.0009.milk");
-        let mut pf_text = String::new();
-        for s in &preset.per_frame_init_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for s in &preset.per_frame_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for s in &preset.per_vertex_eqs {
-            pf_text.push_str(s);
-            pf_text.push('\n');
-        }
-        for v in &preset.custom_wave_per_point_eqs {
-            for s in v {
-                pf_text.push_str(s);
-                pf_text.push('\n');
+        for preset_name in &target_presets {
+            let path = dir.join(preset_name);
+            if !path.exists() {
+                continue;
             }
-        }
-        for v in &preset.custom_wave_per_frame_eqs {
-            for s in v {
-                pf_text.push_str(s);
-                pf_text.push('\n');
-            }
-        }
-        for v in &preset.custom_wave_init_eqs {
-            for s in v {
-                pf_text.push_str(s);
-                pf_text.push('\n');
-            }
-        }
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {preset_name}: {e}"));
+            let contract = l_viz::transpile_contract(&source)
+                .unwrap_or_else(|e| panic!("transpile_contract failed for {preset_name}: {e}"));
 
-        let checks: &[(&str, &str)] = &[
-            ("loop()", "loop("),
-            ("while()", "while("),
-            ("megabuf", "megabuf("),
-            ("gmegabuf", "gmegabuf("),
-            ("pow()", "pow("),
-            ("mod (%)", "%"),
-            ("if()", "if("),
-            ("above()", "above("),
-            ("below()", "below("),
-            ("equal()", "equal("),
-            ("rand()", "rand("),
-            ("tan()", "tan("),
-            ("abs()", "abs("),
-            ("sqrt()", "sqrt("),
-            ("atan2", "atan2("),
-            ("hex literal", "$x"),
-            ("$pi/$e", "$pi"),
-            ("bor/band/bnot", "bor("),
-            ("bnot", "bnot("),
-            ("bit shift", "shl("),
-            ("nested if/else", "if("),
-            ("rand() call", "rand("),
-        ];
-        println!("0009 feature usage:");
-        for (name, needle) in checks {
-            let count = pf_text.matches(needle).count();
-            if count > 0 {
-                println!("  {} = {} hits", name, count);
+            if let Some(ref pp_wgsl) = contract.per_pixel {
+                let module = naga::front::wgsl::parse_str(pp_wgsl)
+                    .unwrap_or_else(|e| panic!("Naga WGSL parse error on per_pixel for {preset_name}:\n{pp_wgsl}\nError: {e:?}"));
+                let mut validator = naga::valid::Validator::new(
+                    naga::valid::ValidationFlags::all(),
+                    naga::valid::Capabilities::all(),
+                );
+                validator
+                    .validate(&module)
+                    .unwrap_or_else(|e| panic!("Naga validation error on per_pixel for {preset_name}:\n{pp_wgsl}\nError: {e:?}"));
             }
-        }
-        if let Some(ref w) = preset.warp_shader {
-            println!("  warp shader ({} bytes)", w.len());
-            let wc: &[(&str, &str)] = &[
-                ("GetBlur1/2/3", "GetBlur"),
-                ("sampler_worms", "sampler_worms"),
-                ("roam_cos", "roam_cos"),
-                ("rand_frame", "rand_frame"),
-                ("tex2D", "tex2D"),
-                ("aspect.xy", "aspect.xy"),
-                ("q10", "q10"),
-                ("q25", "q25"),
-            ];
-            println!("  warp shader features:");
-            for (name, needle) in wc {
-                let count = w.matches(needle).count();
-                if count > 0 {
-                    println!("    {} = {} hits", name, count);
-                }
+
+            if let Some(ref warp_wgsl) = contract.warp {
+                let module = naga::front::wgsl::parse_str(warp_wgsl)
+                    .unwrap_or_else(|e| panic!("Naga WGSL parse error on warp for {preset_name}:\n{warp_wgsl}\nError: {e:?}"));
+                let mut validator = naga::valid::Validator::new(
+                    naga::valid::ValidationFlags::all(),
+                    naga::valid::Capabilities::all(),
+                );
+                validator
+                    .validate(&module)
+                    .unwrap_or_else(|e| panic!("Naga validation error on warp for {preset_name}:\n{warp_wgsl}\nError: {e:?}"));
             }
-        }
-        if let Some(ref c) = preset.composite_shader {
-            println!("  comp shader  ({} bytes)", c.len());
-        }
-    }
 
-    #[test]
-    fn probe_loop_bug_0009() {
-        let dir = md_presets_dir();
-        if !dir.join("MilkDrop2077.0009.milk").exists() {
-            return;
-        }
-        let preset = md_load_preset("MilkDrop2077.0009.milk");
-        assert!(!preset.per_frame_init_eqs.is_empty());
-        let _engine = md_build_engine(&preset);
-
-        println!("per_frame_init equations:");
-        for (i, eq) in preset.per_frame_init_eqs.iter().enumerate() {
-            let trimmed = eq.trim();
-            if trimmed.contains("loop") || trimmed.contains("while") {
-                println!("  [{}] {}", i, trimmed);
+            if let Some(ref comp_wgsl) = contract.composite {
+                let module = naga::front::wgsl::parse_str(comp_wgsl)
+                    .unwrap_or_else(|e| panic!("Naga WGSL parse error on comp for {preset_name}:\n{comp_wgsl}\nError: {e:?}"));
+                let mut validator = naga::valid::Validator::new(
+                    naga::valid::ValidationFlags::all(),
+                    naga::valid::Capabilities::all(),
+                );
+                validator
+                    .validate(&module)
+                    .unwrap_or_else(|e| panic!("Naga validation error on comp for {preset_name}:\n{comp_wgsl}\nError: {e:?}"));
             }
-        }
-        println!("per_frame equations with loop/while:");
-        for (i, eq) in preset.per_frame_eqs.iter().enumerate() {
-            let trimmed = eq.trim();
-            if trimmed.contains("loop") || trimmed.contains("while") {
-                println!("  [{}] {}", i, trimmed);
-            }
-        }
-    }
-
-    #[test]
-    fn probe_0009_state_after_run() {
-        let dir = md_presets_dir();
-        if !dir.join("MilkDrop2077.0009.milk").exists() {
-            return;
-        }
-        let preset = md_load_preset("MilkDrop2077.0009.milk");
-        let feats = md_audio_features();
-
-        for t in [0.1, 0.5, 1.0, 2.0, 5.0] {
-            let mut engine = md_build_engine(&preset);
-            engine.run_per_frame(&feats, t, 0.016, (800, 600));
-            let q = engine.get_q_values();
-            let nonfinite: Vec<(usize, f32)> = q
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| !v.is_finite())
-                .map(|(i, v)| (i, *v))
-                .collect();
-            println!("t={} NaN/inf in q: {:?}", t, nonfinite);
         }
     }
 
@@ -2380,9 +1091,8 @@ void main() {
     #[test]
     fn test_uat_presets_verification() {
         // 1. Verify 300-beatdetect-bassmidtreb.milk
-        let preset_300_path = std::path::Path::new(
-            "presets/debugging/tests/milkdrop2077/300-beatdetect-bassmidtreb.milk",
-        );
+        let preset_300_path =
+            std::path::Path::new("presets/debugging/milkdrop/300-beatdetect-bassmidtreb.milk");
         if preset_300_path.exists() {
             let preset = super::parse_milk_file(preset_300_path).unwrap();
 
@@ -2405,7 +1115,7 @@ void main() {
 
         // 2. Verify MilkDropEqualizer1OG.milk
         let preset_10g_path =
-            std::path::Path::new("presets/debugging/tests/milkdrop2077/MilkDropEqualizer1OG.milk");
+            std::path::Path::new("presets/debugging/milkdrop/MilkDropEqualizer1OG.milk");
         if preset_10g_path.exists() {
             let preset = super::parse_milk_file(preset_10g_path).unwrap();
             // Assert it has a custom warp shader (so it skips the video echo node)

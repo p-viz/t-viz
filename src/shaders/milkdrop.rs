@@ -854,7 +854,7 @@ mod tests {
         engine.run_per_frame(&feats, 1.0, 0.016, (800, 600));
 
         let q = engine.get_q_values();
-        println!("0009 q1..q32 = {:?}", &q);
+        println!("0009 q1..q32 = {:?}", q);
 
         let mut verts = Vec::new();
         let mut draws = Vec::new();

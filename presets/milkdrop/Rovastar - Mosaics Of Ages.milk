@@ -1,5 +1,4 @@
 [preset00]
-fRating=3.000000
 fGammaAdj=1.000000
 fDecay=1.000000
 fVideoEchoZoom=0.999609
@@ -95,3 +94,4 @@ per_pixel_6=zoom = if(above(box,1.5),q1*.1,zoom);
 per_pixel_7=rot = if(above(box,1.5),1*sin(0.385*time),rot);
 per_pixel_8=cx= q2*(0&(x*4-0.5))*0.25+0.05;
 per_pixel_9=cy= q2*(0&(y*4-0.5))*0.25+0.05;
+fRating=5.000000

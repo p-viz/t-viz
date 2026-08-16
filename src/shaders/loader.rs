@@ -885,7 +885,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         };
 
         let path =
-            std::path::PathBuf::from("presets/debugging/milkdrop/Geiss - Bipolar 2 Enhanced.milk");
+            std::path::PathBuf::from("presets/debugging/milkdrop/Geiss - Explosion 3 nz+ blaspheming nihilism via holy barf plains.milk");
         let text = std::fs::read_to_string(&path).expect("slice preset file present");
         let mut source = ShaderSource {
             name: "Geiss - Bipolar 2 Enhanced".to_string(),

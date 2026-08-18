@@ -8,6 +8,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_NET_GIT_FETCH_WITH_CLI: true
 
 jobs:
   lint:
@@ -15,6 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      
+      - name: Configure git to fetch private l-viz dependency
+        shell: bash
+        env:
+          L_VIZ_GIT_PAT: ${{ secrets.L_VIZ_GIT_PAT }}
+        run: |
+          git config --global url."https://x-access-token:${L_VIZ_GIT_PAT}@github.com/".insteadOf "https://github.com/"      
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -51,6 +59,13 @@ jobs:
         os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+      
+      - name: Configure git to fetch private l-viz dependency
+        shell: bash
+        env:
+          L_VIZ_GIT_PAT: ${{ secrets.L_VIZ_GIT_PAT }}
+        run: |
+          git config --global url."https://x-access-token:${L_VIZ_GIT_PAT}@github.com/".insteadOf "https://github.com/"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

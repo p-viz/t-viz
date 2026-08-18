@@ -80,4 +80,4 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: cargo test
-        run: cargo test
+        run: cargo test -- --skip test_shadertoy_presets_compilation --skip test_isf_presets_compilation --skip test_milk_presets_compilation

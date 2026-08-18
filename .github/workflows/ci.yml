@@ -60,7 +60,7 @@ jobs:
 
       - name: Configure git to fetch private l-viz dependency
         env:
-	        CARGO_NET_GIT_FETCH_WITH_CLI=true
+          CARGO_NET_GIT_FETCH_WITH_CLI: true
           L_VIZ_GIT_PAT: ${{ secrets.L_VIZ_GIT_PAT }}
         run: |
           git config --global url."https://x-access-token:${L_VIZ_GIT_PAT}@github.com/".insteadOf "https://github.com/"

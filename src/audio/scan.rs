@@ -9,9 +9,10 @@ use crate::engine::state::EngineState;
 pub const DEFAULT_MUSIC_FOLDER: &str = "music";
 
 /// Scan a directory for supported audio files.
-/// Returns files sorted alphabetically, case-insensitive.
 pub fn scan_audio_files(dir: &Path, recursive: bool) -> Vec<String> {
-    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac"];
+    const SUPPORTED: &[&str] = &[
+        "mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac", "mod", "xm", "s3m", "it",
+    ];
     let mut files = Vec::new();
 
     let entries: Vec<_> = match std::fs::read_dir(dir) {
@@ -104,7 +105,9 @@ pub fn parse_m3u(path: &Path) -> Vec<String> {
 
     let parent = path.parent().unwrap_or(Path::new("."));
     let parent_canon_opt = std::fs::canonicalize(parent).ok();
-    const SUPPORTED: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac"];
+    const SUPPORTED: &[&str] = &[
+        "mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac", "mod", "xm", "s3m", "it",
+    ];
     let mut files = Vec::new();
 
     for line in content.lines() {

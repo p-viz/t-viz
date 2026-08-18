@@ -517,18 +517,25 @@ fn scroll_text(text: &str, max_len: usize, scroll_frame: u64, buf: &mut String) 
 }
 
 fn guess_codec(filename: &str) -> &'static str {
-    if filename.ends_with(".mp3") || filename.ends_with(".MP3") {
+    let lower = filename.to_lowercase();
+    if lower.ends_with(".mp3") {
         "MP3"
-    } else if filename.ends_with(".flac") || filename.ends_with(".FLAC") {
+    } else if lower.ends_with(".flac") {
         "FLAC"
-    } else if filename.ends_with(".wav") || filename.ends_with(".WAV") {
+    } else if lower.ends_with(".wav") {
         "WAV"
-    } else if filename.ends_with(".ogg") || filename.ends_with(".OGG") {
+    } else if lower.ends_with(".ogg") {
         "OGG"
-    } else if (filename.ends_with(".m4a") || filename.ends_with(".M4A"))
-        || (filename.ends_with(".aac") || filename.ends_with(".AAC"))
-    {
+    } else if lower.ends_with(".m4a") || lower.ends_with(".aac") {
         "AAC"
+    } else if lower.ends_with(".mod") {
+        "MOD"
+    } else if lower.ends_with(".xm") {
+        "XM"
+    } else if lower.ends_with(".s3m") {
+        "S3M"
+    } else if lower.ends_with(".it") {
+        "IT"
     } else {
         "Audio"
     }

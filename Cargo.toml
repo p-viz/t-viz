@@ -5,6 +5,8 @@ edition = "2024"
 
 [dependencies]
 symphonia = { version = "0.6", features = ["mp3", "flac", "ogg", "wav", "isomp4", "aac"] }
+xmrs = { version = "0.15", default-features = false, features = ["std", "import_mod", "import_xm", "import_s3m", "import_it"] }
+xmrsplayer = { version = "0.15", default-features = false, features = ["std", "import_mod", "import_xm", "import_s3m", "import_it"] }
 cpal = "0.17"
 rustfft = "6"
 realfft = "3"

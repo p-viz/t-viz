@@ -2,11 +2,13 @@ pub mod loader;
 pub mod player;
 pub mod scan;
 pub mod seek;
+pub mod tracker;
 
-pub use loader::{AudioError, AudioFormat, AudioLoader, LoadedAudio, TrackMeta};
+pub use loader::{AudioDecoderBackend, AudioError, AudioFormat, AudioLoader, LoadedAudio, TrackMeta};
 pub use player::{AudioPlayer, PlayerError};
 pub use scan::*;
 pub use seek::{SeekError, SeekTarget};
+pub use tracker::TrackerBackend;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

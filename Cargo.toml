@@ -32,7 +32,7 @@ zip = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 # l-viz: contract-targeted MilkDrop HLSL -> WGSL transpilation (vertical slice).
-l-viz = { path = "../l-viz/crates/l-viz" }
+l-viz = { git = "https://github.com/p-viz/l-viz", branch = "main" }
 
 [lints.clippy]
 approx_constant = "allow"

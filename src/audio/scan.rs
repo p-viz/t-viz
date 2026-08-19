@@ -11,7 +11,7 @@ pub const DEFAULT_MUSIC_FOLDER: &str = "music";
 /// Scan a directory for supported audio files.
 pub fn scan_audio_files(dir: &Path, recursive: bool) -> Vec<String> {
     const SUPPORTED: &[&str] = &[
-        "mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac", "mod", "xm", "s3m", "it",
+        "mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac", "mod", "xm", "s3m", "it", "sid",
     ];
     let mut files = Vec::new();
 
@@ -106,7 +106,7 @@ pub fn parse_m3u(path: &Path) -> Vec<String> {
     let parent = path.parent().unwrap_or(Path::new("."));
     let parent_canon_opt = std::fs::canonicalize(parent).ok();
     const SUPPORTED: &[&str] = &[
-        "mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac", "mod", "xm", "s3m", "it",
+        "mp3", "flac", "wav", "ogg", "m4a", "mp4", "aac", "mod", "xm", "s3m", "it", "sid",
     ];
     let mut files = Vec::new();
 

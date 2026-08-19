@@ -174,6 +174,13 @@ impl AudioLoader {
             return TrackerBackend::load_file(path);
         }
 
+        // Fast path for Commodore 64 SID files
+        if let Some(ref e) = ext
+            && e == "sid"
+        {
+            return crate::audio::sid::SidBackend::load_file(path);
+        }
+
         // 1. Open file for symphonia decoding
         let file = File::open(path).map_err(|_| AudioError::NotFound)?;
         let mss = symphonia::core::io::MediaSourceStream::new(Box::new(file), Default::default());
@@ -190,9 +197,12 @@ impl AudioLoader {
         let mut format_reader = match symphonia::default::get_probe().probe(&hint, mss, fmt_opts, meta_opts) {
             Ok(fr) => fr,
             Err(e) => {
-                // Fallback attempt with tracker module loader on format failure
+                // Fallback attempt with tracker module or SID loader on format failure
                 if let Ok(loaded_tracker) = TrackerBackend::load_file(path) {
                     return Ok(loaded_tracker);
+                }
+                if let Ok(loaded_sid) = crate::audio::sid::SidBackend::load_file(path) {
+                    return Ok(loaded_sid);
                 }
                 return Err(match e {
                     SymphoniaError::Unsupported(_) => AudioError::UnsupportedFormat(e.to_string()),

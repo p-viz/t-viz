@@ -536,6 +536,8 @@ fn guess_codec(filename: &str) -> &'static str {
         "S3M"
     } else if lower.ends_with(".it") {
         "IT"
+    } else if lower.ends_with(".sid") {
+        "SID"
     } else {
         "Audio"
     }

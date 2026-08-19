@@ -48,6 +48,7 @@ pub struct Settings {
     pub hard_cuts: Option<Toggle>,
     pub glitch_cuts: Option<Toggle>,
     pub mic: Option<Toggle>,
+    pub songlengths: Option<String>,
 }
 
 impl Settings {
@@ -86,6 +87,7 @@ impl Settings {
         Settings {
             media: self.media.map(|s| s.replace('\\', "/")),
             preset: self.preset.map(|s| s.replace('\\', "/")),
+            songlengths: self.songlengths.map(|s| s.replace('\\', "/")),
             ..self
         }
     }
@@ -163,5 +165,16 @@ mod tests {
         assert_eq!(format!("{}", Toggle::Off), "off");
         assert_eq!("on".parse::<Toggle>(), Ok(Toggle::On));
         assert_eq!("off".parse::<Toggle>(), Ok(Toggle::Off));
+    }
+
+    #[test]
+    fn test_settings_deserialize_songlengths() {
+        let toml_str = r#"
+            media = "music/retro"
+            songlengths = "docs/Songlengths.md5"
+        "#;
+        let s: Settings = toml::from_str(toml_str).expect("parse settings");
+        assert_eq!(s.media.as_deref(), Some("music/retro"));
+        assert_eq!(s.songlengths.as_deref(), Some("docs/Songlengths.md5"));
     }
 }

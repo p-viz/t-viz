@@ -1,0 +1,9 @@
+[preset00]
+// Built-in wave MODE=0 (circle).
+fDecay=0
+nWaveMode=0
+fZoomExponent=1.0
+warp=0.0
+wave_r=1
+wave_x=0.5
+wave_y=0.5

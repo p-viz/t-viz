@@ -1,0 +1,9 @@
+[preset00]
+// Built-in wave MODE=15 (multi) — exercises the highest built-in mode.
+fDecay=0
+nWaveMode=15
+fZoomExponent=1.0
+warp=0.0
+wave_r=1
+wave_x=0.5
+wave_y=0.5

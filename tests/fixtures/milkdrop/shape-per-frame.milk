@@ -1,0 +1,14 @@
+[preset00]
+// Shape with per-frame code modifying ang/x/y (motion over time + q vars).
+shapecode_0_enabled=1
+shapecode_0_sides=6
+shapecode_0_rad=0.2
+shapecode_0_ang=0.0
+shapecode_0_r=1.0
+shapecode_0_g=0.5
+shapecode_0_b=0.0
+shapecode_0_a=0.8
+
+shape_0_per_frame1=ang = .25*time;
+shape_0_per_frame2=x=sin(q1*0.5) * 0.05 + 0.5
+shape_0_per_frame3=y=cos(q1*0.63)* 0.05 + 0.5

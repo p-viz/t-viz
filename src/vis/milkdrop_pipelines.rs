@@ -157,7 +157,7 @@ impl MilkDropPipelines {
             source: wgpu::ShaderSource::Wgsl(Cow::Owned(warp_wgsl_source.to_string())),
         });
 
-        let vertex_buffers = vec![wgpu::VertexBufferLayout {
+        let vertex_buffers = vec![Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<WarpVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &[
@@ -172,7 +172,7 @@ impl MilkDropPipelines {
                     format: wgpu::VertexFormat::Float32x2,
                 },
             ],
-        }];
+        })];
 
         let warp_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Warp Pipeline"),
@@ -270,7 +270,7 @@ impl MilkDropPipelines {
             vertex: wgpu::VertexState {
                 module: &comp_vs,
                 entry_point: Some("vs_main"),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: 24, // pos(8) + uv(8) + rad_ang(8)
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &[
@@ -290,7 +290,7 @@ impl MilkDropPipelines {
                             shader_location: 2,
                         },
                     ],
-                }],
+                })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -410,7 +410,7 @@ impl MilkDropPipelines {
             vertex: wgpu::VertexState {
                 module: &border_vs,
                 entry_point: Some("vs_main"),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: 24, // pos(8) + color(16)
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &[
@@ -425,7 +425,7 @@ impl MilkDropPipelines {
                             shader_location: 1,
                         },
                     ],
-                }],
+                })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {

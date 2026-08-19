@@ -31,10 +31,8 @@ impl SonglengthDb {
         }
     }
 
-    /// Load and parse a `Songlengths.md5` or `Songlengths.txt` file from disk.
-    pub fn load_from_file(path: &Path) -> std::io::Result<Self> {
-        let file = File::open(path)?;
-        let reader = BufReader::new(file);
+    /// Load and parse Songlengths database from any reader implementing BufRead.
+    pub fn load_from_reader<R: BufRead>(reader: R) -> std::io::Result<Self> {
         let mut entries_by_hash = HashMap::new();
         let mut entries_by_path = HashMap::new();
         let mut entries_by_filename = HashMap::new();
@@ -100,19 +98,33 @@ impl SonglengthDb {
             }
         }
 
-        tracing::info!(
-            "Loaded SID song length database: {} hashes, {} paths, {} unique filenames from {}",
-            entries_by_hash.len(),
-            entries_by_path.len(),
-            entries_by_filename.len(),
-            path.display()
-        );
-
         Ok(Self {
             entries_by_hash,
             entries_by_path,
             entries_by_filename,
         })
+    }
+
+    /// Load and parse a `Songlengths.md5` or `Songlengths.txt` file from disk.
+    pub fn load_from_file(path: &Path) -> std::io::Result<Self> {
+        let file = File::open(path)?;
+        let reader = BufReader::new(file);
+        let db = Self::load_from_reader(reader)?;
+
+        tracing::info!(
+            "Loaded SID song length database: {} hashes, {} paths, {} unique filenames from {}",
+            db.entries_by_hash.len(),
+            db.entries_by_path.len(),
+            db.entries_by_filename.len(),
+            path.display()
+        );
+
+        Ok(db)
+    }
+
+    /// Parse Songlengths database from a string slice.
+    pub fn load_from_str(content: &str) -> Self {
+        Self::load_from_reader(content.as_bytes()).unwrap_or_default()
     }
 
     /// Look up the duration for a given SID track by MD5 hash, file path, and subtune (1-indexed).
@@ -418,35 +430,65 @@ mod tests {
 
     #[test]
     fn test_find_songlengths_file() {
-        let found = find_songlengths_file(Some(Path::new("docs")));
-        assert!(found.is_some(), "Should find docs/Songlengths.md5");
+        let dir = std::env::temp_dir().join(format!("t_viz_songlen_find_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let sl_path = dir.join("Songlengths.md5");
+        std::fs::write(&sl_path, "dummy").expect("write dummy Songlengths.md5");
+
+        let found = find_songlengths_file(Some(&dir));
+        assert_eq!(found, Some(sl_path.clone()), "Should find Songlengths.md5 in directory");
+
+        let _ = std::fs::remove_file(&sl_path);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]
     fn test_load_real_songlengths_md5_hash_and_filename() {
-        let path = Path::new("docs/Songlengths.md5");
-        if path.is_file() {
-            let db = SonglengthDb::load_from_file(path).expect("parse Songlengths.md5");
-            assert!(db.len() > 10000, "Database should contain thousands of entries");
+        // Read Commando.sid test fixture
+        let fixture_path = Path::new("tests/fixtures/sid/Commando.sid");
+        assert!(fixture_path.is_file(), "Fixture tests/fixtures/sid/Commando.sid must exist");
 
-            // 1. Commando.sid hash lookup
-            let commando_hash = hex_to_16bytes("6d019ecba831a9f853675aac29a61c10").unwrap();
-            let dur1 = db.get_duration(Some(&commando_hash), None, 1);
-            assert!(dur1.is_some(), "Subtune 1 duration should be found by hash");
-            assert_eq!(dur1.unwrap(), Duration::from_secs_f64(235.594));
+        let sid_data = std::fs::read(fixture_path).expect("read Commando.sid fixture");
+        let header = crate::audio::sid::backend::SidHeader::parse(&sid_data).expect("parse Commando.sid header");
+        assert_eq!(header.name, "Commando");
+        assert_eq!(header.author, "Rob Hubbard");
+        assert_eq!(header.songs, 19);
 
-            // 2. Commando.sid filename lookup (standalone filename without full HVSC path)
-            let dur_fn = db.get_duration(None, Some("Commando.sid"), 1);
-            assert!(dur_fn.is_some(), "Subtune 1 duration should be found by filename");
+        // Whole-file MD5 matches the HVSC Songlengths database key for Commando.sid
+        let file_md5 = compute_file_md5(&sid_data);
+        let expected_hash = hex_to_16bytes("6d019ecba831a9f853675aac29a61c10").unwrap();
+        assert_eq!(file_md5, expected_hash, "Commando.sid file MD5 hash should match HVSC entry");
 
-            // 3. Commando.sid relative path lookup
-            let dur_path = db.get_duration(None, Some("MUSICIANS/H/Hubbard_Rob/Commando.sid"), 2);
-            assert!(dur_path.is_some(), "Subtune 2 duration should be found by path");
-            assert_eq!(dur_path.unwrap(), Duration::from_secs_f64(61.288));
+        // Database snippet for Commando.sid
+        let snippet = "\
+; /MUSICIANS/H/Hubbard_Rob/Commando.sid
+6d019ecba831a9f853675aac29a61c10=3:55.594 1:01.288 0:06 0:01.124 0:00.645 0:00.964 0:04.435 0:01.882 0:03.518 0:05.592 0:03.5 0:01.922 0:02.879 0:00.804 0:01.124 0:02.7 0:02.281 0:01.503 0:00.824
+";
+        let db = SonglengthDb::load_from_str(snippet);
+        assert!(!db.is_empty(), "Database should contain parsed Commando.sid entries");
 
-            // 4. Case-insensitive basename lookup from local path
-            let dur_local = db.get_duration(None, Some("C:\\Users\\user\\Music\\commando.sid"), 1);
-            assert!(dur_local.is_some(), "Subtune 1 duration should be found by local filepath");
-        }
+        // 1. Commando.sid hash lookup using computed file MD5 from fixture file
+        let dur1 = db.get_duration(Some(&file_md5), None, 1);
+        assert!(dur1.is_some(), "Subtune 1 duration should be found by hash");
+        assert_eq!(dur1.unwrap(), Duration::from_secs_f64(235.594));
+
+        // 2. Commando.sid filename lookup (standalone filename without full HVSC path)
+        let dur_fn = db.get_duration(None, Some("Commando.sid"), 1);
+        assert!(dur_fn.is_some(), "Subtune 1 duration should be found by filename");
+        assert_eq!(dur_fn.unwrap(), Duration::from_secs_f64(235.594));
+
+        // 3. Commando.sid relative path lookup
+        let dur_path = db.get_duration(None, Some("MUSICIANS/H/Hubbard_Rob/Commando.sid"), 2);
+        assert!(dur_path.is_some(), "Subtune 2 duration should be found by path");
+        assert_eq!(dur_path.unwrap(), Duration::from_secs_f64(61.288));
+
+        // 4. Case-insensitive basename lookup from local path
+        let dur_local = db.get_duration(None, Some("C:\\Users\\user\\Music\\commando.sid"), 1);
+        assert!(dur_local.is_some(), "Subtune 1 duration should be found by local filepath");
+        assert_eq!(dur_local.unwrap(), Duration::from_secs_f64(235.594));
+
+        // 5. Additional subtune duration lookup (subtune 3)
+        let dur3 = db.get_duration(Some(&file_md5), None, 3);
+        assert_eq!(dur3, Some(Duration::from_secs(6)));
     }
 }

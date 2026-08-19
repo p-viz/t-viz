@@ -69,7 +69,7 @@ impl GeometryPipelines {
             immediate_size: 0,
         });
 
-        let geom_vertex_layouts = vec![wgpu::VertexBufferLayout {
+        let geom_vertex_layouts = vec![Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<GeometryVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &[
@@ -84,7 +84,7 @@ impl GeometryPipelines {
                     format: wgpu::VertexFormat::Float32x4,
                 },
             ],
-        }];
+        })];
 
         let standard_blend = wgpu::BlendState {
             color: wgpu::BlendComponent {

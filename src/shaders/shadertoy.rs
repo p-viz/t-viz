@@ -875,7 +875,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                             });
                             rx.recv().unwrap().unwrap();
 
-                            let data = buffer_slice.get_mapped_range();
+                            let data = buffer_slice.get_mapped_range().unwrap();
                             let mut all_black = true;
                             for &byte in data.iter() {
                                 if byte != 0 {

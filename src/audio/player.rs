@@ -9,7 +9,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use ringbuf::{HeapCons, HeapProd, HeapRb, traits::*};
 use rubato::{Fft, FixedSync, Resampler};
 
-use crate::audio::loader::{LoadedAudio, TrackMeta, decode_packet_to_f32};
+use crate::audio::loader::{LoadedAudio, TrackMeta};
 use crate::audio::seek::{SeekError, SeekTarget};
 use crate::fft::eq_bins::FFT_SIZE;
 
@@ -830,64 +830,19 @@ impl AudioPlayer {
                     break;
                 }
 
-                // Read next packet from format reader
-                let packet = {
+                // Read next chunk of samples from the loaded backend
+                let next_chunk_res = panic::catch_unwind(AssertUnwindSafe(|| {
                     let mut audio = loaded.lock().unwrap_or_else(|e| e.into_inner());
-                    match audio.format_reader.next_packet() {
-                        Ok(Some(pkt)) => Some(pkt),
-                        Ok(None) => {
-                            track_ended_flag.store(true, Ordering::SeqCst);
-                            fft_clear.store(true, Ordering::Release);
-                            None // End of stream — exit decode loop
-                        }
-                        Err(symphonia::core::errors::Error::ResetRequired) => {
-                            tracing::debug!("ResetRequired: resetting decoder");
-                            drop(audio);
-                            {
-                                let mut audio = loaded.lock().unwrap_or_else(|e| e.into_inner());
-                                audio.decoder.reset();
-                            }
-                            continue;
-                        }
-                        Err(e) => {
-                            tracing::debug!(
-                                "Packet error: format={}ch@{}Hz track_id={} error={}",
-                                num_ch,
-                                file_rate,
-                                loaded.lock().map(|a| a.track_id).unwrap_or(0),
-                                e,
-                            );
-                            tracing::error!("Decode error: {}", e);
-                            track_ended_flag.store(true, Ordering::Release);
-                            fft_clear.store(true, Ordering::Release);
-                            None
-                        }
-                    }
-                };
-
-                let packet = match packet {
-                    Some(p) => p,
-                    None => break, // End of stream — exit loop
-                };
-
-                // Decode packet to interleaved f32 samples
-                // Wrap in catch_unwind to recover from decoder panics (e.g. OGG Vorbis crashes).
-                let samples_result = panic::catch_unwind(AssertUnwindSafe(|| {
-                    let mut audio = loaded.lock().unwrap_or_else(|e| e.into_inner());
-                    decode_packet_to_f32(&mut *audio.decoder, &packet)
+                    audio.backend.next_chunk(chunk_frames)
                 }));
 
-                let samples = match samples_result {
+                let samples_opt = match next_chunk_res {
                     Ok(Ok(s)) => s,
                     Ok(Err(e)) => {
-                        tracing::debug!(
-                            "Packet decode error: packet_duration={}us packet_size={} bytes error={}",
-                            packet.dur,
-                            packet.data.len(),
-                            e,
-                        );
-                        tracing::warn!("Decode error: {}", e);
-                        continue;
+                        tracing::error!("Decode error: {}", e);
+                        track_ended_flag.store(true, Ordering::Release);
+                        fft_clear.store(true, Ordering::Release);
+                        None
                     }
                     Err(panic_info) => {
                         let msg = if let Some(s) = panic_info.downcast_ref::<&str>() {
@@ -897,8 +852,17 @@ impl AudioPlayer {
                         } else {
                             "unknown panic".to_string()
                         };
-                        tracing::warn!("Decoder panic in packet: {}", msg);
-                        continue;
+                        tracing::warn!("Decoder panic: {}", msg);
+                        None
+                    }
+                };
+
+                let samples = match samples_opt {
+                    Some(s) => s,
+                    None => {
+                        track_ended_flag.store(true, Ordering::SeqCst);
+                        fft_clear.store(true, Ordering::Release);
+                        break; // End of stream — exit decode loop
                     }
                 };
 
@@ -1172,49 +1136,11 @@ impl AudioPlayer {
 
             // Validate target position
             let total_secs = audio.format.total_samples as f64 / audio.format.sample_rate as f64;
-            if target.position.as_secs_f64() > total_secs {
+            if target.position.as_secs_f64() > total_secs && audio.format.total_samples > 0 {
                 return Err(SeekError::InvalidPosition);
             }
 
-            let seconds = target.position.as_secs_f64();
-            let time = symphonia::core::units::Time::try_from_secs_f64(seconds).unwrap_or_default();
-            let track_id = audio.track_id; // Copy before mutable borrow
-
-            let seek_result = audio.format_reader.seek(
-                symphonia::core::formats::SeekMode::Accurate,
-                symphonia::core::formats::SeekTo::Time {
-                    time,
-                    track_id: Some(track_id),
-                },
-            );
-
-            let seeked_to = match seek_result {
-                Ok(seeked) => seeked,
-                Err(symphonia::core::errors::Error::Unsupported(_)) => {
-                    return Err(SeekError::UnsupportedSeek);
-                }
-                Err(e) => {
-                    return Err(SeekError::DecodeError(e.to_string()));
-                }
-            };
-
-            // Calculate actual seeked duration using track time_base
-            let track = audio
-                .format_reader
-                .tracks()
-                .iter()
-                .find(|t| t.id == track_id)
-                .ok_or_else(|| SeekError::DecodeError("track not found".to_string()))?;
-            let time_base = track
-                .time_base
-                .ok_or_else(|| SeekError::DecodeError("no time base found".to_string()))?;
-            let time = time_base
-                .calc_time(seeked_to.actual_ts)
-                .ok_or_else(|| SeekError::DecodeError("time calculation overflow".to_string()))?;
-            let actual_duration = Duration::from_secs_f64(time.as_secs_f64());
-
-            // Reset decoder after seek (Pitfall 4)
-            audio.decoder.reset();
+            let actual_duration = audio.backend.seek(target.position)?;
             drop(audio); // Release loaded lock before clearing ring buffer
 
             // Flush ring buffer (prevents stale samples from playing)

@@ -51,17 +51,104 @@ pub struct TrackMeta {
     pub artist: String,
 }
 
-/// Metadata returned after loading an audio file.
-/// Contains the decoder and format reader for streaming playback.
-pub struct LoadedAudio {
-    pub format: AudioFormat,
-    pub decoder: Box<dyn AudioDecoder>,
-    pub format_reader: Box<dyn FormatReader>,
-    pub total_samples: u64,
-    pub track_id: u32,
+use std::time::Duration;
+
+use crate::audio::seek::SeekError;
+use crate::audio::tracker::TrackerBackend;
+
+/// Trait for audio decoders / audio sources that produce interleaved f32 PCM samples.
+pub trait AudioDecoderBackend: Send {
+    /// Read the next chunk of interleaved f32 samples.
+    /// Returns:
+    /// - `Ok(Some(samples))` for new audio samples.
+    /// - `Ok(None)` when the stream/song ends.
+    /// - `Err(AudioError)` on unrecoverable decode error.
+    fn next_chunk(&mut self, max_frames: usize) -> Result<Option<Vec<f32>>, AudioError>;
+
+    /// Seek to a target duration. Returns the actual duration reached.
+    fn seek(&mut self, target: Duration) -> Result<Duration, SeekError>;
 }
 
-/// Loads audio files using symphonia decoder.
+/// Metadata returned after loading an audio file.
+/// Contains the decoder backend for streaming playback.
+pub struct LoadedAudio {
+    pub format: AudioFormat,
+    pub backend: Box<dyn AudioDecoderBackend>,
+    pub total_samples: u64,
+}
+
+/// Symphonia decoder backend for compressed & container audio (MP3, FLAC, OGG, WAV, AAC, M4A).
+pub struct SymphoniaBackend {
+    pub decoder: Box<dyn AudioDecoder>,
+    pub format_reader: Box<dyn FormatReader>,
+    pub track_id: u32,
+    pub time_base: Option<symphonia::core::units::TimeBase>,
+}
+
+impl AudioDecoderBackend for SymphoniaBackend {
+    fn next_chunk(&mut self, _max_frames: usize) -> Result<Option<Vec<f32>>, AudioError> {
+        loop {
+            let packet = match self.format_reader.next_packet() {
+                Ok(Some(pkt)) => pkt,
+                Ok(None) => return Ok(None),
+                Err(SymphoniaError::IoError(ref err))
+                    if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    return Ok(None);
+                }
+                Err(SymphoniaError::ResetRequired) => {
+                    self.decoder.reset();
+                    continue;
+                }
+                Err(e) => {
+                    return Err(AudioError::Decode(e.to_string()));
+                }
+            };
+
+            if packet.track_id != self.track_id {
+                continue;
+            }
+
+            let samples = decode_packet_to_f32(&mut *self.decoder, &packet)?;
+            return Ok(Some(samples));
+        }
+    }
+
+    fn seek(&mut self, target: Duration) -> Result<Duration, SeekError> {
+        let seconds = target.as_secs_f64();
+        let time = symphonia::core::units::Time::try_from_secs_f64(seconds).unwrap_or_default();
+        let seek_result = self.format_reader.seek(
+            symphonia::core::formats::SeekMode::Accurate,
+            symphonia::core::formats::SeekTo::Time {
+                time,
+                track_id: Some(self.track_id),
+            },
+        );
+
+        let seeked_to = match seek_result {
+            Ok(seeked) => seeked,
+            Err(symphonia::core::errors::Error::Unsupported(_)) => {
+                return Err(SeekError::UnsupportedSeek);
+            }
+            Err(e) => {
+                return Err(SeekError::DecodeError(e.to_string()));
+            }
+        };
+
+        let time_base = self
+            .time_base
+            .ok_or_else(|| SeekError::DecodeError("no time base found".to_string()))?;
+        let time = time_base
+            .calc_time(seeked_to.actual_ts)
+            .ok_or_else(|| SeekError::DecodeError("time calculation overflow".to_string()))?;
+        let actual_duration = Duration::from_secs_f64(time.as_secs_f64());
+
+        self.decoder.reset();
+        Ok(actual_duration)
+    }
+}
+
+/// Loads audio files using symphonia or tracker module decoders.
 pub struct AudioLoader;
 
 impl AudioLoader {
@@ -72,34 +159,60 @@ impl AudioLoader {
 
     /// Load an audio file from the given path.
     ///
-    /// Opens the file, probes its format with symphonia, extracts
-    /// AudioFormat (sample_rate, channels, total_samples), and returns
-    /// a LoadedAudio struct containing the decoder and format reader
-    /// for streaming playback.
+    /// Checks format/extension and routes to either Symphonia or the pure-Rust
+    /// Tracker backend (for Amiga MOD, XM, S3M, IT).
     pub fn load(&self, path: &str) -> Result<(LoadedAudio, TrackMeta), AudioError> {
+        let ext = Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_lowercase());
+
+        // Fast path for tracker module extensions
+        if let Some(ref e) = ext
+            && (e == "mod" || e == "xm" || e == "s3m" || e == "it")
+        {
+            return TrackerBackend::load_file(path);
+        }
+
+        // Fast path for Commodore 64 SID files
+        if let Some(ref e) = ext
+            && e == "sid"
+        {
+            return crate::audio::sid::SidBackend::load_file(path);
+        }
+
         // 1. Open file for symphonia decoding
         let file = File::open(path).map_err(|_| AudioError::NotFound)?;
         let mss = symphonia::core::io::MediaSourceStream::new(Box::new(file), Default::default());
 
         // 2. Probe format using file extension hint
         let mut hint = Hint::new();
-        if let Some(ext) = Path::new(path).extension().and_then(|e| e.to_str()) {
-            hint.with_extension(ext);
+        if let Some(ref ext_str) = ext {
+            hint.with_extension(ext_str);
         }
 
         let fmt_opts: FormatOptions = Default::default();
         let meta_opts: MetadataOptions = Default::default();
 
-        // probe().format() returns ProbeResult which contains:
-        // - .format: the FormatReader (consumed below)
-        // - .metadata: ProbedMetadata with probe-level tags, accessible via .get()
-        let mut format_reader = symphonia::default::get_probe()
+        let mut format_reader = match symphonia::default::get_probe()
             .probe(&hint, mss, fmt_opts, meta_opts)
-            .map_err(|e| match e {
-                SymphoniaError::Unsupported(_) => AudioError::UnsupportedFormat(e.to_string()),
-                SymphoniaError::IoError(_) => AudioError::Format(e.to_string()),
-                _ => AudioError::Format(e.to_string()),
-            })?;
+        {
+            Ok(fr) => fr,
+            Err(e) => {
+                // Fallback attempt with tracker module or SID loader on format failure
+                if let Ok(loaded_tracker) = TrackerBackend::load_file(path) {
+                    return Ok(loaded_tracker);
+                }
+                if let Ok(loaded_sid) = crate::audio::sid::SidBackend::load_file(path) {
+                    return Ok(loaded_sid);
+                }
+                return Err(match e {
+                    SymphoniaError::Unsupported(_) => AudioError::UnsupportedFormat(e.to_string()),
+                    SymphoniaError::IoError(_) => AudioError::Format(e.to_string()),
+                    _ => AudioError::Format(e.to_string()),
+                });
+            }
+        };
 
         // Extract metadata from format reader (populated during probing).
         let mut track_meta = TrackMeta::default();
@@ -128,6 +241,7 @@ impl AudioLoader {
             .ok_or_else(|| AudioError::Format("no default audio track found".to_string()))?;
 
         let track_id = track.id;
+        let time_base = track.time_base;
 
         // 4. Extract AudioFormat from track codec params
         let codec_params = track.codec_params.as_ref().and_then(|cp| cp.audio());
@@ -217,13 +331,18 @@ impl AudioLoader {
             )
             .map_err(|e| AudioError::Decode(e.to_string()))?;
 
+        let backend = Box::new(SymphoniaBackend {
+            decoder,
+            format_reader,
+            track_id,
+            time_base,
+        });
+
         Ok((
             LoadedAudio {
                 format: audio_format,
-                decoder,
-                format_reader,
+                backend,
                 total_samples,
-                track_id,
             },
             track_meta,
         ))

@@ -78,6 +78,10 @@ pub struct Cli {
     /// Enable microphone input capture instead of loopback.
     #[arg(long, default_value = "off", value_parser = parse_toggle)]
     pub mic: Toggle,
+
+    /// Path to a Songlengths.md5 / Songlengths.txt file for C64 SID duration lookup.
+    #[arg(long)]
+    pub songlengths: Option<String>,
 }
 
 #[cfg(test)]

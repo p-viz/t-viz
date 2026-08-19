@@ -30,6 +30,11 @@ fn main() {
     // Merge config with CLI args (CLI takes precedence)
     let merged_cli = merge_config(cli, config);
 
+    // Set custom songlengths database path if provided
+    if let Some(ref sl) = merged_cli.songlengths {
+        t_viz::audio::set_custom_songlengths_path(std::path::PathBuf::from(sl));
+    }
+
     // Re-init logging if dev_mode was changed by config file (may be silently
     // ignored if a subscriber is already registered, which is acceptable)
     init_logging(merged_cli.dev_mode.is_on());
@@ -164,6 +169,7 @@ fn merge_config(cli: Cli, config: Settings) -> Cli {
         } else {
             cli.mic
         },
+        songlengths: cli.songlengths.or(config.songlengths),
     }
 }
 

@@ -765,7 +765,9 @@ pub fn preprocess_conditional_directives(glsl: &str) -> String {
 
 /// preprocess_for_naga — shared GLSL preprocessing pipeline.
 ///
-/// Runs rewrites that are safe for ALL shader formats (ShaderToy, ISF, MilkDrop).
+/// Runs rewrites that are safe for the remaining GLSL-IN consumers (ShaderToy,
+/// and vanilla/legacy `.fs` GLSL). ISF has migrated to the l-viz WGSL-IN
+/// pipeline (`isf-frontend` + `isf-to-wgsl`) and no longer passes through here.
 /// Format-specific rewrites (e.g. MilkDrop's max/min overload rewrite) belong in
 /// the respective format module and should be called separately.
 pub fn preprocess_for_naga(glsl: &str) -> String {
@@ -2828,8 +2830,8 @@ mod tests {
     }
 
     // W4: Naga 29 accepts both constant AND runtime initializers at global scope
-    // (The extract_and_move_global_initializers function is still needed for ISF
-    // because the validation stage rejects the IR in certain patterns, not parse)
+    // (The extract_and_move_global_initializers helper remains for the ShaderToy
+    // GLSL-IN path, which the ISF pipeline no longer uses.)
     #[test]
     fn naga29_accepts_runtime_global_initializer() {
         let glsl = "#version 440\nlayout(binding = 0) uniform AudioBlock { float time; };\nfloat tt = time;\nlayout(location = 0) out vec4 fragColor;\nvoid main() { fragColor = vec4(tt); }";

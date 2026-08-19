@@ -467,41 +467,18 @@ pub fn load_shader_as_effect(
             ShaderFormat::GlslShaderToy | ShaderFormat::GlslGeneric => {
                 let is_isf = isf_metadata.is_some();
                 if is_isf {
-                    if let Err(diag) =
-                        super::transpile::check_compatibility(&shader_source.source, is_isf)
-                    {
-                        return Err(diag.human_readable());
+                    // WGSL-IN path: l-viz isf-frontend + isf-to-wgsl emit a single
+                    // naga-valid fragment directly (no GLSL-text rewriting). ISF
+                    // PASSES are not yet modelled by the WGSL-IN emitter, so the
+                    // per-pass metadata is cleared and the single fragment is
+                    // rendered as one fullscreen-quad pass (see IsfEffect).
+                    let wgsl = super::isf::transpile_isf(&shader_source.source)
+                        .map_err(|e| format!("ISF WGSL-IN conversion error: {e}"))?;
+                    if let Some(ref mut m) = isf_metadata {
+                        m.passes = Vec::new();
                     }
-                    if let Some(ref mut metadata) = isf_metadata {
-                        let pass_count = metadata.passes.len();
-                        if pass_count > 0 {
-                            for i in 0..pass_count {
-                                let wgsl = super::isf::transpile_isf_pass(
-                                    &shader_source.source,
-                                    metadata,
-                                    i,
-                                )
-                                .map_err(|e| {
-                                    format!("Naga conversion error in ISF pass {}: {}", i, e)
-                                })?;
-                                metadata.passes[i].wgsl = Some(wgsl);
-                            }
-                            shader_source.isf_metadata = Some(metadata.clone());
-                            metadata.passes[pass_count - 1]
-                                .wgsl
-                                .clone()
-                                .ok_or_else(|| {
-                                    "ISF final pass WGSL missing after transpilation".to_string()
-                                })?
-                        } else {
-                            let trans = super::isf::transpile_isf(&shader_source.source, metadata)
-                                .map_err(|e| format!("Naga conversion error: {}", e))?;
-                            shader_source.isf_metadata = Some(metadata.clone());
-                            trans
-                        }
-                    } else {
-                        return Err("ISF metadata missing".to_string());
-                    }
+                    shader_source.isf_metadata = isf_metadata.clone();
+                    wgsl
                 } else if let Some(ref mut st_meta) = shadertoy_metadata {
                     let common_code = st_meta
                         .passes

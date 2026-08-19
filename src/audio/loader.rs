@@ -194,7 +194,9 @@ impl AudioLoader {
         let fmt_opts: FormatOptions = Default::default();
         let meta_opts: MetadataOptions = Default::default();
 
-        let mut format_reader = match symphonia::default::get_probe().probe(&hint, mss, fmt_opts, meta_opts) {
+        let mut format_reader = match symphonia::default::get_probe()
+            .probe(&hint, mss, fmt_opts, meta_opts)
+        {
             Ok(fr) => fr,
             Err(e) => {
                 // Fallback attempt with tracker module or SID loader on format failure

@@ -57,9 +57,12 @@ impl SonglengthDb {
             }
 
             // Check for path comment like "; /MUSICIANS/H/Hubbard_Rob/Commando.sid"
-            if trimmed.starts_with(';') {
-                let comment_body = trimmed[1..].trim();
-                if comment_body.ends_with(".sid") || comment_body.contains('/') || comment_body.contains('\\') {
+            if let Some(comment_body) = trimmed.strip_prefix(';') {
+                let comment_body = comment_body.trim();
+                if comment_body.ends_with(".sid")
+                    || comment_body.contains('/')
+                    || comment_body.contains('\\')
+                {
                     current_path = Some(normalize_sid_path(comment_body));
                 }
                 continue;
@@ -91,9 +94,11 @@ impl SonglengthDb {
                 entries_by_path.insert(rel_path.clone(), durations.clone());
 
                 // Index by filename (e.g. "commando.sid")
-                if let Some(filename) = rel_path.split('/').last() {
+                if let Some(filename) = rel_path.split('/').next_back() {
                     let fn_lower = filename.to_lowercase();
-                    entries_by_filename.entry(fn_lower).or_insert_with(|| durations.clone());
+                    entries_by_filename
+                        .entry(fn_lower)
+                        .or_insert_with(|| durations.clone());
                 }
             }
         }
@@ -158,7 +163,7 @@ impl SonglengthDb {
             }
 
             // Check filename basename match (e.g. "commando.sid")
-            if let Some(filename) = normalized.split('/').last()
+            if let Some(filename) = normalized.split('/').next_back()
                 && let Some(list) = self.entries_by_filename.get(filename)
             {
                 return get_subtune_duration(list, subtune);
@@ -170,7 +175,9 @@ impl SonglengthDb {
 
     /// Number of hash entries in the database.
     pub fn len(&self) -> usize {
-        self.entries_by_hash.len().max(self.entries_by_filename.len())
+        self.entries_by_hash
+            .len()
+            .max(self.entries_by_filename.len())
     }
 
     /// Returns true if empty.
@@ -183,7 +190,9 @@ fn get_subtune_duration(list: &[Duration], subtune: usize) -> Option<Duration> {
     if subtune == 0 {
         list.first().copied()
     } else {
-        list.get(subtune - 1).copied().or_else(|| list.first().copied())
+        list.get(subtune - 1)
+            .copied()
+            .or_else(|| list.first().copied())
     }
 }
 
@@ -205,7 +214,7 @@ pub fn set_custom_songlengths_path(path: PathBuf) {
 /// Locate and get or load the global SonglengthDb.
 pub fn get_or_load_db(media_path: Option<&Path>) -> Option<SonglengthDb> {
     let global = GLOBAL_SONGLENGTH_DB.get_or_init(|| RwLock::new(None));
-    
+
     // Fast path: already loaded
     if let Ok(lock) = global.read()
         && let Some(ref db) = *lock
@@ -223,7 +232,11 @@ pub fn get_or_load_db(media_path: Option<&Path>) -> Option<SonglengthDb> {
             Some(db)
         }
         Err(e) => {
-            tracing::warn!("Failed to load Songlengths.md5 at {}: {}", discovered_path.display(), e);
+            tracing::warn!(
+                "Failed to load Songlengths.md5 at {}: {}",
+                discovered_path.display(),
+                e
+            );
             None
         }
     }
@@ -251,11 +264,7 @@ pub fn find_songlengths_file(media_path: Option<&Path>) -> Option<PathBuf> {
 
     // 2. Check in media file directory and parent dirs (e.g. HVSC root)
     if let Some(mp) = media_path {
-        let mut cur = if mp.is_file() {
-            mp.parent()
-        } else {
-            Some(mp)
-        };
+        let mut cur = if mp.is_file() { mp.parent() } else { Some(mp) };
 
         for _ in 0..4 {
             if let Some(dir) = cur {
@@ -321,15 +330,19 @@ pub fn parse_single_duration(s: &str) -> Option<Duration> {
     }
 }
 
+/// A small error type for parsing a 32-character hex string.
+#[derive(Debug)]
+pub struct HexParseError;
+
 /// Convert a 32-character hex string into a 16-byte array.
-pub fn hex_to_16bytes(s: &str) -> Result<[u8; 16], ()> {
+pub fn hex_to_16bytes(s: &str) -> Result<[u8; 16], HexParseError> {
     if s.len() != 32 {
-        return Err(());
+        return Err(HexParseError);
     }
     let mut bytes = [0u8; 16];
     for i in 0..16 {
         let byte_str = &s[i * 2..i * 2 + 2];
-        bytes[i] = u8::from_str_radix(byte_str, 16).map_err(|_| ())?;
+        bytes[i] = u8::from_str_radix(byte_str, 16).map_err(|_| HexParseError)?;
     }
     Ok(bytes)
 }
@@ -352,13 +365,13 @@ pub fn compute_sid_md5(
     }
 
     // 2. Init address (little-endian)
-    hasher.update(&init_addr.to_le_bytes());
+    hasher.update(init_addr.to_le_bytes());
 
     // 3. Play address (little-endian)
-    hasher.update(&play_addr.to_le_bytes());
+    hasher.update(play_addr.to_le_bytes());
 
     // 4. Songs count (little-endian)
-    hasher.update(&songs.to_le_bytes());
+    hasher.update(songs.to_le_bytes());
 
     // 5. Per-song speed bytes
     for song_idx in 0..songs {
@@ -368,12 +381,8 @@ pub fn compute_sid_md5(
             (speed_bits >> 31) & 1
         };
 
-        let speed_byte = if is_ntsc || bit != 0 {
-            60u8
-        } else {
-            0u8
-        };
-        hasher.update(&[speed_byte]);
+        let speed_byte = if is_ntsc || bit != 0 { 60u8 } else { 0u8 };
+        hasher.update([speed_byte]);
     }
 
     let result = hasher.finalize();
@@ -436,7 +445,11 @@ mod tests {
         std::fs::write(&sl_path, "dummy").expect("write dummy Songlengths.md5");
 
         let found = find_songlengths_file(Some(&dir));
-        assert_eq!(found, Some(sl_path.clone()), "Should find Songlengths.md5 in directory");
+        assert_eq!(
+            found,
+            Some(sl_path.clone()),
+            "Should find Songlengths.md5 in directory"
+        );
 
         let _ = std::fs::remove_file(&sl_path);
         let _ = std::fs::remove_dir(&dir);
@@ -446,10 +459,14 @@ mod tests {
     fn test_load_real_songlengths_md5_hash_and_filename() {
         // Read Commando.sid test fixture
         let fixture_path = Path::new("tests/fixtures/sid/Commando.sid");
-        assert!(fixture_path.is_file(), "Fixture tests/fixtures/sid/Commando.sid must exist");
+        assert!(
+            fixture_path.is_file(),
+            "Fixture tests/fixtures/sid/Commando.sid must exist"
+        );
 
         let sid_data = std::fs::read(fixture_path).expect("read Commando.sid fixture");
-        let header = crate::audio::sid::backend::SidHeader::parse(&sid_data).expect("parse Commando.sid header");
+        let header = crate::audio::sid::backend::SidHeader::parse(&sid_data)
+            .expect("parse Commando.sid header");
         assert_eq!(header.name, "Commando");
         assert_eq!(header.author, "Rob Hubbard");
         assert_eq!(header.songs, 19);
@@ -457,7 +474,10 @@ mod tests {
         // Whole-file MD5 matches the HVSC Songlengths database key for Commando.sid
         let file_md5 = compute_file_md5(&sid_data);
         let expected_hash = hex_to_16bytes("6d019ecba831a9f853675aac29a61c10").unwrap();
-        assert_eq!(file_md5, expected_hash, "Commando.sid file MD5 hash should match HVSC entry");
+        assert_eq!(
+            file_md5, expected_hash,
+            "Commando.sid file MD5 hash should match HVSC entry"
+        );
 
         // Database snippet for Commando.sid
         let snippet = "\
@@ -465,7 +485,10 @@ mod tests {
 6d019ecba831a9f853675aac29a61c10=3:55.594 1:01.288 0:06 0:01.124 0:00.645 0:00.964 0:04.435 0:01.882 0:03.518 0:05.592 0:03.5 0:01.922 0:02.879 0:00.804 0:01.124 0:02.7 0:02.281 0:01.503 0:00.824
 ";
         let db = SonglengthDb::load_from_str(snippet);
-        assert!(!db.is_empty(), "Database should contain parsed Commando.sid entries");
+        assert!(
+            !db.is_empty(),
+            "Database should contain parsed Commando.sid entries"
+        );
 
         // 1. Commando.sid hash lookup using computed file MD5 from fixture file
         let dur1 = db.get_duration(Some(&file_md5), None, 1);
@@ -474,17 +497,26 @@ mod tests {
 
         // 2. Commando.sid filename lookup (standalone filename without full HVSC path)
         let dur_fn = db.get_duration(None, Some("Commando.sid"), 1);
-        assert!(dur_fn.is_some(), "Subtune 1 duration should be found by filename");
+        assert!(
+            dur_fn.is_some(),
+            "Subtune 1 duration should be found by filename"
+        );
         assert_eq!(dur_fn.unwrap(), Duration::from_secs_f64(235.594));
 
         // 3. Commando.sid relative path lookup
         let dur_path = db.get_duration(None, Some("MUSICIANS/H/Hubbard_Rob/Commando.sid"), 2);
-        assert!(dur_path.is_some(), "Subtune 2 duration should be found by path");
+        assert!(
+            dur_path.is_some(),
+            "Subtune 2 duration should be found by path"
+        );
         assert_eq!(dur_path.unwrap(), Duration::from_secs_f64(61.288));
 
         // 4. Case-insensitive basename lookup from local path
         let dur_local = db.get_duration(None, Some("C:\\Users\\user\\Music\\commando.sid"), 1);
-        assert!(dur_local.is_some(), "Subtune 1 duration should be found by local filepath");
+        assert!(
+            dur_local.is_some(),
+            "Subtune 1 duration should be found by local filepath"
+        );
         assert_eq!(dur_local.unwrap(), Duration::from_secs_f64(235.594));
 
         // 5. Additional subtune duration lookup (subtune 3)

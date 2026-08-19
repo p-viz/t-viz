@@ -5,11 +5,16 @@ pub mod seek;
 pub mod sid;
 pub mod tracker;
 
-pub use loader::{AudioDecoderBackend, AudioError, AudioFormat, AudioLoader, LoadedAudio, TrackMeta};
+pub use loader::{
+    AudioDecoderBackend, AudioError, AudioFormat, AudioLoader, LoadedAudio, TrackMeta,
+};
 pub use player::{AudioPlayer, PlayerError};
 pub use scan::*;
 pub use seek::{SeekError, SeekTarget};
-pub use sid::{SidBackend, SidHeader, SonglengthDb, find_songlengths_file, get_or_load_db, set_custom_songlengths_path};
+pub use sid::{
+    SidBackend, SidHeader, SonglengthDb, find_songlengths_file, get_or_load_db,
+    set_custom_songlengths_path,
+};
 pub use tracker::TrackerBackend;
 
 use std::sync::{Arc, Mutex};

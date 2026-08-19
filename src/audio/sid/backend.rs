@@ -3,7 +3,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
-use sidera::{ChipModel, Sid, NTSC_CLOCK, PAL_CLOCK};
+use sidera::{ChipModel, NTSC_CLOCK, PAL_CLOCK, Sid};
 
 use crate::audio::loader::{AudioDecoderBackend, AudioError, AudioFormat, LoadedAudio, TrackMeta};
 use crate::audio::seek::SeekError;
@@ -37,7 +37,9 @@ impl SidHeader {
     /// Parse header from raw SID file bytes.
     pub fn parse(data: &[u8]) -> Result<Self, AudioError> {
         if data.len() < 0x76 {
-            return Err(AudioError::Format("SID file is smaller than header minimum (0x76 bytes)".to_string()));
+            return Err(AudioError::Format(
+                "SID file is smaller than header minimum (0x76 bytes)".to_string(),
+            ));
         }
 
         let magic = [data[0], data[1], data[2], data[3]];
@@ -45,7 +47,9 @@ impl SidHeader {
         let is_rsid = &magic == b"RSID";
 
         if !is_psid && !is_rsid {
-            return Err(AudioError::UnsupportedFormat("Not a valid PSID or RSID file".to_string()));
+            return Err(AudioError::UnsupportedFormat(
+                "Not a valid PSID or RSID file".to_string(),
+            ));
         }
 
         let version = u16::from_be_bytes([data[4], data[5]]);
@@ -379,7 +383,8 @@ impl AudioDecoderBackend for SidBackend {
         self.elapsed_samples = 0;
 
         // Fast-forward emulation in frame chunks to reach target timestamp
-        let frames_to_advance = (target_secs * (self.sample_rate as f64 / self.samples_per_tick)) as usize;
+        let frames_to_advance =
+            (target_secs * (self.sample_rate as f64 / self.samples_per_tick)) as usize;
         for _ in 0..frames_to_advance {
             self.step_frame();
             // Fast-clock SID oscillator state
@@ -452,7 +457,11 @@ mod tests {
     fn test_sid_backend_synthetic_load_and_decode() {
         let sid_data = create_synthetic_sid();
         let result = SidBackend::load_bytes(&sid_data, Some(Path::new("docs")), "test.sid");
-        assert!(result.is_ok(), "Failed to load synthetic SID: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Failed to load synthetic SID: {:?}",
+            result.err()
+        );
 
         let (mut loaded, meta) = result.unwrap();
         assert_eq!(meta.title, "Synthetic SID Tune");
@@ -485,7 +494,10 @@ mod tests {
 
         let loader = crate::audio::AudioLoader::new();
         let res = loader.load(path.to_str().unwrap());
-        assert!(res.is_ok(), "AudioLoader should successfully load .sid file");
+        assert!(
+            res.is_ok(),
+            "AudioLoader should successfully load .sid file"
+        );
 
         let (loaded, meta) = res.unwrap();
         assert_eq!(meta.title, "Synthetic SID Tune");
@@ -500,7 +512,8 @@ mod tests {
     #[test]
     fn test_audio_engine_with_synthetic_sid() {
         let sid_data = create_synthetic_sid();
-        let dir = std::env::temp_dir().join(format!("t_viz_engine_sid_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("t_viz_engine_sid_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("tune.sid");
         std::fs::write(&path, &sid_data).expect("write sid file");

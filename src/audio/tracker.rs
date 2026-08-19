@@ -49,7 +49,9 @@ impl TrackerBackend {
             Some("it") => Module::load_it(data).or_else(|_| Module::load(data)),
             _ => Module::load(data),
         }
-        .map_err(|e| AudioError::UnsupportedFormat(format!("Failed to parse tracker module: {:?}", e)))?;
+        .map_err(|e| {
+            AudioError::UnsupportedFormat(format!("Failed to parse tracker module: {:?}", e))
+        })?;
 
         let codec_name = match module.origin {
             Some(ModuleFormat::Mod) => "MOD".to_string(),
@@ -201,7 +203,11 @@ mod tests {
     fn test_tracker_backend_synthetic_mod() {
         let mod_data = create_synthetic_mod();
         let result = TrackerBackend::load_bytes(&mod_data, Some("mod"), "test.mod");
-        assert!(result.is_ok(), "Failed to load synthetic MOD: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Failed to load synthetic MOD: {:?}",
+            result.err()
+        );
 
         let (mut loaded, meta) = result.unwrap();
         assert_eq!(meta.title, "Synthetic Amiga MOD");
@@ -235,7 +241,10 @@ mod tests {
 
         let loader = crate::audio::AudioLoader::new();
         let res = loader.load(path.to_str().unwrap());
-        assert!(res.is_ok(), "AudioLoader should successfully load .mod file");
+        assert!(
+            res.is_ok(),
+            "AudioLoader should successfully load .mod file"
+        );
 
         let (loaded, meta) = res.unwrap();
         assert_eq!(meta.title, "Synthetic Amiga MOD");
@@ -248,7 +257,8 @@ mod tests {
     #[test]
     fn test_audio_engine_with_synthetic_mod() {
         let mod_data = create_synthetic_mod();
-        let dir = std::env::temp_dir().join(format!("t_viz_engine_mod_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("t_viz_engine_mod_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("tune.mod");
         std::fs::write(&path, &mod_data).expect("write mod file");

@@ -1,0 +1,25 @@
+[preset00]
+// per_pixel equation driving zoom from fragment radius — exercises the
+// true per-fragment pass (D-02 routing in t-viz).
+per_frame_1=ib_r=0.7+0.4*sin(3*time);
+per_frame_2=ib_g=0.7+0.4*sin(4*time);
+per_frame_3=ib_b=0.7+0.4*sin(5*time);
+
+per_pixel_1=zoom=0.9615-rad*0.1;
+
+fDecay=0.98
+fWarpScale=2.853
+fZoomExponent=1.0
+warp=0.0
+sx=1.0
+sy=1.0
+ob_size=0.2
+ob_r=0.0
+ob_g=0.0
+ob_b=0.0
+ob_a=0.0
+ib_size=0.01
+ib_r=1.0
+ib_g=0.0
+ib_b=0.0
+ib_a=1.0

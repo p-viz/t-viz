@@ -1,0 +1,34 @@
+[preset00]
+// wavecode block (custom wave). Red wave suppressed; cyan custom wave
+// driven by value1/value2 per-point audio samples.
+fDecay=0.98
+nWaveMode=0
+bMaximizeWaveColor=1
+fWaveAlpha=4.4
+fWaveScale=1.5
+fZoomExponent=1.0
+zoom=1.0
+warp=0.0
+sx=1.0
+sy=1.0
+wave_r=0.0
+wave_g=0.0
+wave_b=0.0
+wave_a=0.0
+wave_x=0.5
+wave_y=0.5
+
+wavecode_0_enabled=1
+wavecode_0_mode=0
+wavecode_0_bDrawThick=0
+wavecode_0_bAdditive=1
+wavecode_0_scaling=1.0
+wavecode_0_smoothing=0.5
+wavecode_0_r=0.0
+wavecode_0_g=1.0
+wavecode_0_b=1.0
+wavecode_0_a=1.0
+wave_0_per_point41=x=x+value1/2
+wave_0_per_point42=y=y+value2/2;
+
+per_frame_1=zoom=1

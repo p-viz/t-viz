@@ -1,0 +1,11 @@
+[preset00]
+// Composite shader sampling the low-quality 3D noise volume, slicing
+// through the cube over time.
+comp_1=`shader_body
+comp_2=`{
+comp_3=`ret = tex3D(sampler_fw_noisevol_lq, float3(uv, time / 10.0)).xyz;
+comp_4=`}
+
+fDecay=0
+warp=0.0
+wave_a=0

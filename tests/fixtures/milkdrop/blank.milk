@@ -1,0 +1,5 @@
+[preset00]
+// Minimal preset — a single param and nothing else. Exercises the
+// blank/default path (no equations, no warp/composite shaders, no waves,
+// no shapes). l-viz and t-viz must both render something sane.
+wave_r=1

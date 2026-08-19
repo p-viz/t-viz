@@ -1,0 +1,12 @@
+[preset00]
+// Texpack texture reference: composite samples the built-in "cells"
+// texture-pack texture. Exercises texpack binding detection in t-viz
+// (sampler_fw_cells -> "cells").
+fDecay=0
+warp=0.0
+wave_a=0
+
+comp_1=`shader_body
+comp_2=`{
+comp_3=`ret = tex2D(sampler_fw_cells, uv).xyz;
+comp_4=`}

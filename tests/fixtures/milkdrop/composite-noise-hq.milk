@@ -1,0 +1,10 @@
+[preset00]
+// Composite shader sampling the high-quality 2D noise texture.
+comp_1=`shader_body
+comp_2=`{
+comp_3=`ret = tex2D(sampler_fw_noise_hq, uv).xyz;
+comp_4=`}
+
+fDecay=0
+warp=0.0
+wave_a=0

@@ -1,0 +1,13 @@
+[preset00]
+// Basic preset params only: built-in line wave (nWaveMode=6) with decay
+// disabled. Exercises param parsing + default built-in wave path.
+fDecay=0
+warp=0
+nWaveMode=6
+fWaveScale=1
+fWaveSmoothing=0.01
+wave_r=1.0
+wave_g=1.0
+wave_b=1.0
+wave_x=0.5
+wave_y=0.5

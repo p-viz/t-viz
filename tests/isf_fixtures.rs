@@ -51,9 +51,8 @@ fn fixture_source(path: &PathBuf) -> String {
 
 /// Parse a fragment WGSL module with naga and run full validation.
 fn validate_wgsl(wgsl: &str, fixture: &str) {
-    let module = naga::front::wgsl::parse_str(wgsl).unwrap_or_else(|e| {
-        panic!("[{fixture}] naga parse failed:\n{e:?}\n{wgsl}")
-    });
+    let module = naga::front::wgsl::parse_str(wgsl)
+        .unwrap_or_else(|e| panic!("[{fixture}] naga parse failed:\n{e:?}\n{wgsl}"));
     let mut validator = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
@@ -155,9 +154,7 @@ fn isf_contract_bindings_preserved() {
         if !wgsl.contains("@group(0) @binding(0)") {
             failures.push(format!("{}: binding(0) uniform missing", stem));
         }
-        if wgsl.contains("uniform iResolution")
-            || wgsl.contains("layout(binding = 2)")
-        {
+        if wgsl.contains("uniform iResolution") || wgsl.contains("layout(binding = 2)") {
             failures.push(format!(
                 "{}: GLSL-text (rewriter-era) markers must not appear in WGSL-IN output",
                 stem
@@ -170,8 +167,7 @@ fn isf_contract_bindings_preserved() {
             if !isf_contract_binding(b) {
                 failures.push(format!(
                     "{}: emitted @binding({}) is outside the ISF contract",
-                    stem,
-                    b
+                    stem, b
                 ));
             }
         }

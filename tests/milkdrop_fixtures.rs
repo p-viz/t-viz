@@ -64,9 +64,8 @@ fn fixture_source(name: &str) -> String {
 
 /// Parse a fragment WGSL stage with naga and run full validation.
 fn validate_wgsl(wgsl: &str, fixture: &str, pass: &str) {
-    let module = naga::front::wgsl::parse_str(wgsl).unwrap_or_else(|e| {
-        panic!("[{fixture}] naga parse failed for {pass}:\n{e:?}\n{wgsl}")
-    });
+    let module = naga::front::wgsl::parse_str(wgsl)
+        .unwrap_or_else(|e| panic!("[{fixture}] naga parse failed for {pass}:\n{e:?}\n{wgsl}"));
     let mut validator = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
@@ -307,7 +306,8 @@ fn milkdrop_fixtures_gpu_compile_render() {
 
         let render_target = create_render_texture(dev, &render_config);
         let intermediate_target = create_render_texture(dev, &render_config);
-        let mut encoder = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut encoder =
+            dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
 
         let audio_texture = create_audio_texture(dev);
         effect.bind_textures(

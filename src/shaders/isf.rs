@@ -127,14 +127,14 @@ pub fn generate_uniform_struct(params: &[IsfParam]) -> String {
 /// This replaces the former regex / GLSL-text rewriter that transpiled ISF
 /// bodies by textual rewriting before handing them to `naga`'s GLSL front end.
 pub fn transpile_isf(source: &str) -> Result<String, String> {
-    let outcome = l_viz::transpile_isf(source)
-        .map_err(|e| format!("l-viz ISF transpile failure: {e}"))?;
+    let outcome =
+        l_viz::transpile_isf(source).map_err(|e| format!("l-viz ISF transpile failure: {e}"))?;
     if outcome.validated {
         Ok(outcome.wgsl)
     } else {
-        Err(outcome.error.unwrap_or_else(
-            || "l-viz ISF emission failed naga validation".to_string()
-        ))
+        Err(outcome
+            .error
+            .unwrap_or_else(|| "l-viz ISF emission failed naga validation".to_string()))
     }
 }
 
@@ -323,11 +323,26 @@ void main() {
 }
 "#;
         let wgsl = transpile_isf(source).unwrap();
-        assert!(wgsl.contains("@fragment"), "must be a fragment module:\n{wgsl}");
-        assert!(wgsl.contains("fn fs_main"), "must emit fs_main entry:\n{wgsl}");
-        assert!(wgsl.contains("struct AudioBlock"), "AudioBlock at binding 0:\n{wgsl}");
-        assert!(wgsl.contains("struct IsfUniforms"), "IsfUniforms for scalar inputs:\n{wgsl}");
-        assert!(wgsl.contains("@binding(2)"), "ISF uniform block at binding 2:\n{wgsl}");
+        assert!(
+            wgsl.contains("@fragment"),
+            "must be a fragment module:\n{wgsl}"
+        );
+        assert!(
+            wgsl.contains("fn fs_main"),
+            "must emit fs_main entry:\n{wgsl}"
+        );
+        assert!(
+            wgsl.contains("struct AudioBlock"),
+            "AudioBlock at binding 0:\n{wgsl}"
+        );
+        assert!(
+            wgsl.contains("struct IsfUniforms"),
+            "IsfUniforms for scalar inputs:\n{wgsl}"
+        );
+        assert!(
+            wgsl.contains("@binding(2)"),
+            "ISF uniform block at binding 2:\n{wgsl}"
+        );
         assert!(wgsl.contains("isf.zoom"), "uniform read:\n{wgsl}");
     }
 

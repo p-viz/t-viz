@@ -70,8 +70,18 @@ fn test_reproduce_isf_transition_crash() {
 
         // Render steady frames
         for frame in 0..5 {
-            let res = renderer.render_frame(&features, (i * 10 + frame) as f32 * 0.016, 1.0 / 60.0, false);
-            assert!(res.is_ok(), "Frame render failed on preset {}: {:?}", i, res);
+            let res = renderer.render_frame(
+                &features,
+                (i * 10 + frame) as f32 * 0.016,
+                1.0 / 60.0,
+                false,
+            );
+            assert!(
+                res.is_ok(),
+                "Frame render failed on preset {}: {:?}",
+                i,
+                res
+            );
         }
 
         // Start transition
@@ -79,8 +89,19 @@ fn test_reproduce_isf_transition_crash() {
 
         // Render frames during transition
         for frame in 0..10 {
-            let res = renderer.render_frame(&features, (i * 10 + 5 + frame) as f32 * 0.016, 1.0 / 60.0, false);
-            assert!(res.is_ok(), "Transition frame render failed {} -> {}: {:?}", i, next_i, res);
+            let res = renderer.render_frame(
+                &features,
+                (i * 10 + 5 + frame) as f32 * 0.016,
+                1.0 / 60.0,
+                false,
+            );
+            assert!(
+                res.is_ok(),
+                "Transition frame render failed {} -> {}: {:?}",
+                i,
+                next_i,
+                res
+            );
         }
     }
 }

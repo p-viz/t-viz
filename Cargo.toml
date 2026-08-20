@@ -44,3 +44,4 @@ approx_constant = "allow"
 [profile.dev.package."*"]
 opt-level = 3
 
+

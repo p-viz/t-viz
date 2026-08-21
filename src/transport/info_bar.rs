@@ -50,7 +50,6 @@ pub fn render_info_bar(
     }
 
     let info_row = if gh == 1 { 0 } else { gh - 1 };
-    let extended_row = if gh >= 2 { Some(gh - 2) } else { None };
 
     let min_text_width = 12usize;
     if gw < min_text_width {
@@ -316,6 +315,22 @@ pub fn render_info_bar(
         audio_suffix = format!(" {}  TIME-BASED", play_indicator);
     }
 
+    // Codec info on main bar's far right (after progress) — single-height bar.
+    // Extended row removed (codec previously on second row in Full mode now lives here).
+    // Appended before suffix sizing so middle truncation accounts for the extra suffix.
+    if !is_loopback && !is_mic && !is_demo {
+        if let Some(fmt) = format_info {
+            let codec = if fmt.codec_name == "Audio" {
+                guess_codec(filename)
+            } else {
+                &fmt.codec_name
+            };
+            let channels_str = format_channels(fmt.channels);
+            let codec_part = format!("  {}  |  {} Hz  |  {} ", codec, fmt.sample_rate, channels_str);
+            audio_suffix.push_str(&codec_part);
+        }
+    }
+
     let suffix_len = audio_suffix.chars().count();
     let suffix_start_col = gw.saturating_sub(suffix_len);
     let mut scroll_buf = String::with_capacity(256);
@@ -370,90 +385,6 @@ pub fn render_info_bar(
                 bg: Color::Black,
             },
         );
-    }
-
-    // Extended metadata row (Full mode only — right-aligned in audio section)
-    if info_mode == InfoBarMode::Full {
-        if let Some(er) = extended_row {
-            clear_grid_row(grid, er);
-        }
-        if is_loopback || is_mic {
-            let meta = if is_mic {
-                " Mic Input  |  PASSTHROUGH"
-            } else {
-                " Loopback  |  PASSTHROUGH"
-            };
-            let meta_len = meta.chars().count();
-            let meta_x = gw.saturating_sub(meta_len);
-            if let Some(er) = extended_row {
-                for (i, ch) in meta.chars().enumerate() {
-                    let x = meta_x + i;
-                    if x >= gw {
-                        break;
-                    }
-                    grid.set_cell(
-                        x as u32,
-                        er,
-                        CharCell {
-                            character: ch,
-                            fg: Color::White,
-                            bg: Color::Black,
-                        },
-                    );
-                }
-            }
-        } else if is_demo {
-            let meta = " Demo Mode  |  TIME-BASED";
-            let meta_len = meta.chars().count();
-            let meta_x = gw.saturating_sub(meta_len);
-            if let Some(er) = extended_row {
-                for (i, ch) in meta.chars().enumerate() {
-                    let x = meta_x + i;
-                    if x >= gw {
-                        break;
-                    }
-                    grid.set_cell(
-                        x as u32,
-                        er,
-                        CharCell {
-                            character: ch,
-                            fg: Color::White,
-                            bg: Color::Black,
-                        },
-                    );
-                }
-            }
-        } else if let Some(fmt) = format_info {
-            let codec = if fmt.codec_name == "Audio" {
-                guess_codec(filename)
-            } else {
-                &fmt.codec_name
-            };
-            let channels_str = format_channels(fmt.channels);
-            let meta = format!(
-                " {}  |  {} Hz  |  {} ",
-                codec, fmt.sample_rate, channels_str
-            );
-            if let Some(er) = extended_row {
-                let meta_len = meta.chars().count();
-                let meta_x = gw.saturating_sub(meta_len);
-                for (i, ch) in meta.chars().enumerate() {
-                    let x = meta_x + i;
-                    if x >= gw {
-                        break;
-                    }
-                    grid.set_cell(
-                        x as u32,
-                        er,
-                        CharCell {
-                            character: ch,
-                            fg: Color::White,
-                            bg: Color::Black,
-                        },
-                    );
-                }
-            }
-        }
     }
 }
 

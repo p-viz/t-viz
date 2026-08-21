@@ -4,7 +4,8 @@ GPU-accelerated audio visualization in your terminal. Play local audio files and
 
 ## Features
 
-- **Audio Playback** — Load and play MP3, FLAC, WAV, OGG, AAC, MP4, M4A, C64 SID with HVSC Songlengths and Amiga MOD files with seek support
+- **Audio Playback** — Load and play MP3, FLAC, WAV, OGG, AAC, MP4, and M4A with seek support
+- **Retro Audio Playback** — Load and play Amiga MOD, XM, S3M, IT and C64 SID including HVSC database support with seek support.
 - **Loopback Capture** — When no audio file is specified, captures and visualizes system-wide audio output (Spotify, YouTube, games, etc.)
 - **Real-Time FFT** — Perceptual frequency bands (bass/mid/treble) with beat detection
 - **GPU Effects** — 3 built-in WGSL shader effects via wgpu 29: Equaliser Bars, Spectrogram, Glitch

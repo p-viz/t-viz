@@ -777,6 +777,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "glsl-frontend"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "glsl-to-wgsl"
+version = "0.1.0"
+dependencies = [
+ "glsl-frontend",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "gpu-allocator"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -916,6 +931,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 name = "isf-frontend"
 version = "0.1.0"
 dependencies = [
+ "glsl-frontend",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -925,6 +941,7 @@ dependencies = [
 name = "isf-to-wgsl"
 version = "0.1.0"
 dependencies = [
+ "glsl-to-wgsl",
  "isf-frontend",
  "thiserror 2.0.18",
 ]
@@ -1025,6 +1042,8 @@ dependencies = [
 name = "l-viz"
 version = "0.1.0"
 dependencies = [
+ "glsl-frontend",
+ "glsl-to-wgsl",
  "hlsl-frontend",
  "hlsl-to-wgsl",
  "isf-frontend",
@@ -1034,6 +1053,8 @@ dependencies = [
  "naga",
  "nseel2",
  "nseel2-to-wgsl",
+ "shadertoy-frontend",
+ "shadertoy-to-wgsl",
  "thiserror 2.0.18",
 ]
 
@@ -1979,6 +2000,27 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shadertoy-frontend"
+version = "0.1.0"
+dependencies = [
+ "glsl-frontend",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "shadertoy-to-wgsl"
+version = "0.1.0"
+dependencies = [
+ "glsl-frontend",
+ "glsl-to-wgsl",
+ "shadertoy-frontend",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

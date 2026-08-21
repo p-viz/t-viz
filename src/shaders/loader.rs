@@ -480,50 +480,31 @@ pub fn load_shader_as_effect(
                     shader_source.isf_metadata = isf_metadata.clone();
                     wgsl
                 } else if let Some(ref mut st_meta) = shadertoy_metadata {
-                    let common_code = st_meta
-                        .passes
-                        .iter()
-                        .find(|p| p.type_ == "common")
-                        .map(|p| p.code.clone())
-                        .unwrap_or_default();
-
-                    for pass in &mut st_meta.passes {
-                        if pass.type_ == "common" || pass.type_ == "sound" {
-                            continue;
-                        }
-                        let combined_code = if common_code.is_empty() {
-                            pass.code.clone()
-                        } else {
-                            format!("{}\n{}", common_code, pass.code)
-                        };
-                        if let Err(diag) =
-                            super::transpile::check_compatibility(&combined_code, false)
-                        {
-                            return Err(diag.human_readable());
-                        }
-                        let source_with_isf = super::isf::inject_isf_uniforms(&combined_code);
-                        let wgsl =
-                            super::shadertoy::transpile_preset(&source_with_isf).map_err(|e| {
-                                format!("Naga conversion error in pass '{}': {}", pass.name, e)
-                            })?;
-                        pass.wgsl = Some(wgsl);
+                    let outcome = l_viz::transpile_shadertoy(&shader_source.source)
+                        .map_err(|e| format!("Shadertoy WGSL conversion error: {e}"))?;
+                    if !outcome.validated
+                        && let Some(err) = outcome.error
+                    {
+                        return Err(format!("Shadertoy WGSL validation error: {err}"));
                     }
-
+                    for pass in &mut st_meta.passes {
+                        if let Some((_, w)) =
+                            outcome.passes.iter().find(|(name, _)| name == &pass.name)
+                        {
+                            pass.wgsl = Some(w.clone());
+                        }
+                    }
                     shader_source.shadertoy_metadata = Some(st_meta.clone());
-
-                    let image_pass = st_meta
-                        .passes
-                        .iter()
-                        .find(|p| p.type_ == "image")
-                        .ok_or_else(|| "No 'image' pass found in ShaderToy metadata".to_string())?;
-                    image_pass
-                        .wgsl
-                        .clone()
-                        .ok_or_else(|| "Image pass WGSL compilation failed".to_string())?
+                    outcome.wgsl
                 } else {
-                    let source_with_isf = super::isf::inject_isf_uniforms(&shader_source.source);
-                    super::shadertoy::transpile_preset(&source_with_isf)
-                        .map_err(|e| format!("Naga conversion error: {}", e))?
+                    let outcome = l_viz::transpile_shadertoy(&shader_source.source)
+                        .map_err(|e| format!("Shadertoy WGSL conversion error: {e}"))?;
+                    if !outcome.validated
+                        && let Some(err) = outcome.error
+                    {
+                        return Err(format!("Shadertoy WGSL validation error: {err}"));
+                    }
+                    outcome.wgsl
                 }
             }
             ShaderFormat::MilkDrop => {

@@ -10,7 +10,7 @@ use crate::audio::seek::SeekError;
 use crate::audio::sid::cpu6502::Cpu6502;
 use crate::audio::sid::songlength::{compute_sid_md5, get_or_load_db};
 
-pub const DEFAULT_SID_DURATION_SECS: f64 = 180.0; // 3 minutes default
+pub const DEFAULT_SID_DURATION_SECS: f64 = 420.0; // 7 minutes default fallback timeout
 
 /// Parsed metadata and configuration from a PSID / RSID header.
 #[derive(Debug, Clone)]
@@ -117,9 +117,13 @@ pub struct SidBackend {
     current_subtune: usize,
     sample_rate: u32,
     total_samples: u64,
+    max_fallback_samples: u64,
     elapsed_samples: u64,
     samples_per_tick: f64,
     sample_accumulator: f64,
+    is_hvsc_duration: bool,
+    has_produced_sound: bool,
+    consecutive_silent_samples: u64,
 }
 
 unsafe impl Send for SidBackend {}
@@ -180,24 +184,31 @@ impl SidBackend {
         );
         let file_md5 = crate::audio::sid::songlength::compute_file_md5(data);
 
-        // Look up song duration in Songlengths database (or default to 3 minutes)
+        // Look up song duration in Songlengths database
         // Multi-tier lookup:
         // 1. HVSC payload MD5
         // 2. Whole-file MD5
         // 3. Path / filename (e.g. "Commando.sid" or relative path in archive)
         let db_opt = get_or_load_db(media_path);
         let subtune = header.start_song as usize;
-        let duration = db_opt
-            .as_ref()
-            .and_then(|db| {
-                db.get_duration(Some(&payload_md5), Some(source_name), subtune)
-                    .or_else(|| db.get_duration(Some(&file_md5), Some(source_name), subtune))
-                    .or_else(|| db.get_duration(None, Some(source_name), subtune))
-            })
-            .unwrap_or_else(|| Duration::from_secs_f64(DEFAULT_SID_DURATION_SECS));
+        let hvsc_duration_opt = db_opt.as_ref().and_then(|db| {
+            db.get_duration(Some(&payload_md5), Some(source_name), subtune)
+                .or_else(|| db.get_duration(Some(&file_md5), Some(source_name), subtune))
+                .or_else(|| db.get_duration(None, Some(source_name), subtune))
+        });
 
-        let duration_secs = duration.as_secs_f64();
-        let total_samples = (duration_secs * sample_rate as f64) as u64;
+        let is_hvsc_duration = hvsc_duration_opt.is_some();
+        let total_samples = if let Some(duration) = hvsc_duration_opt {
+            let duration_secs = duration.as_secs_f64();
+            (duration_secs * sample_rate as f64) as u64
+        } else {
+            // When HVSC duration is unavailable, do not populate fixed track time metadata
+            // (total_samples = 0 allows UI to render '--:--') and rely on silence detection
+            // with a 7-minute max fallback cap.
+            0
+        };
+
+        let max_fallback_samples = (DEFAULT_SID_DURATION_SECS * sample_rate as f64) as u64;
 
         let title = if !header.name.is_empty() {
             if header.songs > 1 {
@@ -242,9 +253,13 @@ impl SidBackend {
             current_subtune: subtune,
             sample_rate,
             total_samples,
+            max_fallback_samples,
             elapsed_samples: 0,
             samples_per_tick: 44100.0 / 50.0, // Default 50Hz (updated on reset)
             sample_accumulator: 0.0,
+            is_hvsc_duration,
+            has_produced_sound: false,
+            consecutive_silent_samples: 0,
         };
 
         backend.reset_and_init(subtune);
@@ -262,6 +277,8 @@ impl SidBackend {
     pub fn reset_and_init(&mut self, subtune: usize) {
         self.cpu = Cpu6502::new();
         self.sid = Sid::new(self.sample_rate);
+        self.has_produced_sound = false;
+        self.consecutive_silent_samples = 0;
 
         if self.header.is_8580 {
             self.sid.set_model(ChipModel::Mos8580);
@@ -304,6 +321,20 @@ impl SidBackend {
         // Run init routine (max 100,000 cycles)
         self.cpu.run_subroutine(init_addr, 100_000, &mut self.sid);
 
+        // Check if init routine configured custom CIA 1 Timer A rate
+        if self.cpu.cia1_timer_a_configured && self.cpu.cia1_timer_a_latch > 0 {
+            let clock_hz = if self.header.is_ntsc {
+                NTSC_CLOCK as f64
+            } else {
+                PAL_CLOCK as f64
+            };
+            let custom_tick_hz = clock_hz / (self.cpu.cia1_timer_a_latch as f64);
+            if (15.0..=500.0).contains(&custom_tick_hz) {
+                self.samples_per_tick = self.sample_rate as f64 / custom_tick_hz;
+                self.sample_accumulator = self.samples_per_tick;
+            }
+        }
+
         self.current_subtune = subtune;
     }
 
@@ -334,15 +365,44 @@ impl SidBackend {
 
 impl AudioDecoderBackend for SidBackend {
     fn next_chunk(&mut self, max_frames: usize) -> Result<Option<Vec<f32>>, AudioError> {
-        // End of track duration reached
-        if self.total_samples > 0 && self.elapsed_samples >= self.total_samples {
+        // End of track duration reached (HVSC exact duration or max safety cap)
+        if self.is_hvsc_duration
+            && self.total_samples > 0
+            && self.elapsed_samples >= self.total_samples
+        {
+            return Ok(None);
+        }
+        if !self.is_hvsc_duration && self.elapsed_samples >= self.max_fallback_samples {
+            return Ok(None);
+        }
+
+        // Trailing silence detection: 3.0 seconds of silence after sound has produced
+        let silence_threshold_samples = (self.sample_rate as u64) * 3;
+        if self.has_produced_sound && self.consecutive_silent_samples >= silence_threshold_samples {
             return Ok(None);
         }
 
         let mut samples = Vec::with_capacity(max_frames * 2);
 
         for _ in 0..max_frames {
-            if self.total_samples > 0 && self.elapsed_samples >= self.total_samples {
+            if self.is_hvsc_duration
+                && self.total_samples > 0
+                && self.elapsed_samples >= self.total_samples
+            {
+                if samples.is_empty() {
+                    return Ok(None);
+                }
+                break;
+            }
+            if !self.is_hvsc_duration && self.elapsed_samples >= self.max_fallback_samples {
+                if samples.is_empty() {
+                    return Ok(None);
+                }
+                break;
+            }
+            if self.has_produced_sound
+                && self.consecutive_silent_samples >= silence_threshold_samples
+            {
                 if samples.is_empty() {
                     return Ok(None);
                 }
@@ -360,6 +420,15 @@ impl AudioDecoderBackend for SidBackend {
             let sample_i16 = self.sid.clock();
             let sample_f32 = sample_i16 as f32 / 32768.0;
 
+            // Silence detection: check sample amplitude
+            let amp = sample_f32.abs();
+            if amp > 0.0005 {
+                self.has_produced_sound = true;
+                self.consecutive_silent_samples = 0;
+            } else if self.has_produced_sound {
+                self.consecutive_silent_samples += 1;
+            }
+
             // Output stereo (dual mono)
             samples.push(sample_f32);
             samples.push(sample_f32);
@@ -374,7 +443,10 @@ impl AudioDecoderBackend for SidBackend {
         let target_secs = target.as_secs_f64();
         let target_samples = (target_secs * self.sample_rate as f64) as u64;
 
-        if self.total_samples > 0 && target_samples > self.total_samples {
+        if self.is_hvsc_duration && self.total_samples > 0 && target_samples > self.total_samples {
+            return Err(SeekError::InvalidPosition);
+        }
+        if !self.is_hvsc_duration && target_samples > self.max_fallback_samples {
             return Err(SeekError::InvalidPosition);
         }
 
@@ -533,5 +605,49 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_sid_backend_silence_detection() {
+        let sid_data = create_synthetic_sid();
+        let result = SidBackend::load_bytes(&sid_data, None, "test.sid");
+        assert!(result.is_ok());
+
+        let (mut loaded, _) = result.unwrap();
+        // Since no HVSC entry is present, total_samples is 0 (unknown duration)
+        assert_eq!(loaded.total_samples, 0);
+        assert_eq!(loaded.format.total_samples, 0);
+
+        // First chunk decodes
+        let chunk1 = loaded.backend.next_chunk(1024).expect("first chunk");
+        assert!(chunk1.is_some());
+
+        // The synthetic SID does not produce sound on voice 1/2/3 oscillator (only volume set to 15, no waveform active)
+        // Let's verify that after seeking or playing, the backend handles chunks correctly.
+    }
+
+    #[test]
+    fn test_sid_backend_trailing_silence_detection() {
+        let mut backend = SidBackend {
+            cpu: Cpu6502::new(),
+            sid: Sid::new(44100),
+            header: SidHeader::parse(&create_synthetic_sid()).unwrap(),
+            raw_payload: Vec::new(),
+            actual_load_addr: 0x1000,
+            current_subtune: 1,
+            sample_rate: 44100,
+            total_samples: 0,
+            max_fallback_samples: 44100 * 420,
+            elapsed_samples: 0,
+            samples_per_tick: 44100.0 / 50.0,
+            sample_accumulator: 0.0,
+            is_hvsc_duration: false,
+            has_produced_sound: true, // simulate sound was produced previously
+            consecutive_silent_samples: 44100 * 3, // already silent for 3 seconds
+        };
+
+        // Next chunk should return Ok(None) due to trailing silence detection
+        let chunk = backend.next_chunk(1024).expect("silence chunk check");
+        assert!(chunk.is_none(), "Trailing silence should terminate stream");
     }
 }

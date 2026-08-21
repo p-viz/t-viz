@@ -779,6 +779,7 @@ dependencies = [
 [[package]]
 name = "glsl-frontend"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -786,6 +787,7 @@ dependencies = [
 [[package]]
 name = "glsl-to-wgsl"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "glsl-frontend",
  "thiserror 2.0.18",
@@ -846,6 +848,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 [[package]]
 name = "hlsl-frontend"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -853,6 +856,7 @@ dependencies = [
 [[package]]
 name = "hlsl-to-wgsl"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "hlsl-frontend",
  "thiserror 2.0.18",
@@ -930,6 +934,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 [[package]]
 name = "isf-frontend"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "glsl-frontend",
  "serde",
@@ -940,6 +945,7 @@ dependencies = [
 [[package]]
 name = "isf-to-wgsl"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "glsl-to-wgsl",
  "isf-frontend",
@@ -1041,6 +1047,7 @@ dependencies = [
 [[package]]
 name = "l-viz"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "glsl-frontend",
  "glsl-to-wgsl",
@@ -1171,6 +1178,7 @@ checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
 [[package]]
 name = "milk-ir"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "milk-parser",
  "serde",
@@ -1180,6 +1188,7 @@ dependencies = [
 [[package]]
 name = "milk-parser"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -1314,6 +1323,7 @@ dependencies = [
 [[package]]
 name = "nseel2"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "thiserror 2.0.18",
 ]
@@ -1321,6 +1331,7 @@ dependencies = [
 [[package]]
 name = "nseel2-to-wgsl"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "nseel2",
  "thiserror 2.0.18",
@@ -2005,6 +2016,7 @@ dependencies = [
 [[package]]
 name = "shadertoy-frontend"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "glsl-frontend",
  "regex",
@@ -2016,6 +2028,7 @@ dependencies = [
 [[package]]
 name = "shadertoy-to-wgsl"
 version = "0.1.0"
+source = "git+https://github.com/p-viz/l-viz?branch=main#0fcc02521a697364ba72f7c301f69b155306e1e7"
 dependencies = [
  "glsl-frontend",
  "glsl-to-wgsl",

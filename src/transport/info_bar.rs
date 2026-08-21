@@ -241,7 +241,7 @@ pub fn render_info_bar(
         );
     }
 
-    let audio_prefix = "Audio: ";
+    let mut audio_prefix = String::from("Audio: ");
     let mut audio_suffix;
 
     let demo_message = if is_demo && demo_message_frames > 0 {
@@ -252,16 +252,16 @@ pub fn render_info_bar(
 
     macro_rules! audio_scroll_middle {
         ($buf:expr) => {{
-            let fields: Vec<&str> = if let Some(tm) = track_meta {
+            let labeled_fields: Vec<(&str, &str)> = if let Some(tm) = track_meta {
                 let mut f = Vec::new();
                 if !tm.title.is_empty() {
-                    f.push(tm.title.as_str());
+                    f.push(("Track: ", tm.title.as_str()));
                 }
                 if !tm.album.is_empty() {
-                    f.push(tm.album.as_str());
+                    f.push(("Album: ", tm.album.as_str()));
                 }
                 if !tm.artist.is_empty() {
-                    f.push(tm.artist.as_str());
+                    f.push(("Artist: ", tm.artist.as_str()));
                 }
                 f
             } else {
@@ -273,12 +273,14 @@ pub fn render_info_bar(
                 .and_then(|s| s.to_str())
                 .unwrap_or("No metadata");
 
-            let text = if fields.is_empty() {
-                fallback
+            let (active_prefix, text) = if labeled_fields.is_empty() {
+                ("Audio: ", fallback)
             } else {
-                let field_index = ((scroll_frame / 180u64) % fields.len() as u64) as usize;
-                &fields[field_index]
+                let idx = ((scroll_frame / 180u64) % labeled_fields.len() as u64) as usize;
+                labeled_fields[idx]
             };
+            audio_prefix.clear();
+            audio_prefix.push_str(active_prefix);
             let prefix_end = audio_start_col + audio_prefix.len();
             let suffix_start = gw.saturating_sub(audio_suffix.chars().count());
             let middle_max = suffix_start.saturating_sub(prefix_end).max(1);
@@ -314,11 +316,11 @@ pub fn render_info_bar(
         audio_suffix = format!(" {}  TIME-BASED", play_indicator);
     }
 
-    let prefix_end = audio_start_col + audio_prefix.len();
     let suffix_len = audio_suffix.chars().count();
     let suffix_start_col = gw.saturating_sub(suffix_len);
     let mut scroll_buf = String::with_capacity(256);
     audio_scroll_middle!(&mut scroll_buf);
+    let prefix_end = audio_start_col + audio_prefix.len();
 
     if let Some(msg) = demo_message {
         scroll_buf.clear();

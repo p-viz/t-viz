@@ -21,10 +21,10 @@ pub enum AppState {
 }
 
 /// Info bar display modes cycled by i/I key.
+/// Single-height bar only (codec info lives on main bar, extended second row removed).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InfoBarMode {
     Minimal,
-    Full,
     Hidden,
 }
 
@@ -279,8 +279,7 @@ impl Default for UIState {
 impl UIState {
     pub fn cycle_info_mode(&mut self) {
         self.info_mode = match self.info_mode {
-            InfoBarMode::Minimal => InfoBarMode::Full,
-            InfoBarMode::Full => InfoBarMode::Hidden,
+            InfoBarMode::Minimal => InfoBarMode::Hidden,
             InfoBarMode::Hidden => InfoBarMode::Minimal,
         };
         tracing::info!("Info bar mode: {:?}", self.info_mode);
@@ -358,7 +357,7 @@ impl EngineState {
         self.ui.info_scroll = self.ui.info_scroll.wrapping_add(1);
     }
 
-    /// Cycle info bar mode: Minimal → Full → Hidden → Minimal
+    /// Cycle info bar mode: Minimal ↔ Hidden (single-height, extended row removed)
     pub fn cycle_info_mode(&mut self) {
         self.ui.cycle_info_mode();
     }
@@ -604,12 +603,12 @@ mod tests {
         assert_eq!(state.ui.info_mode, InfoBarMode::Minimal);
 
         state.cycle_info_mode();
-        assert_eq!(state.ui.info_mode, InfoBarMode::Full);
-
-        state.cycle_info_mode();
         assert_eq!(state.ui.info_mode, InfoBarMode::Hidden);
 
         state.cycle_info_mode();
         assert_eq!(state.ui.info_mode, InfoBarMode::Minimal);
+
+        state.cycle_info_mode();
+        assert_eq!(state.ui.info_mode, InfoBarMode::Hidden);
     }
 }

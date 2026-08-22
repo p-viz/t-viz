@@ -318,17 +318,22 @@ pub fn render_info_bar(
     // Codec info on main bar's far right (after progress) — single-height bar.
     // Extended row removed (codec previously on second row in Full mode now lives here).
     // Appended before suffix sizing so middle truncation accounts for the extra suffix.
-    if !is_loopback && !is_mic && !is_demo {
-        if let Some(fmt) = format_info {
-            let codec = if fmt.codec_name == "Audio" {
-                guess_codec(filename)
-            } else {
-                &fmt.codec_name
-            };
-            let channels_str = format_channels(fmt.channels);
-            let codec_part = format!("  {}  |  {} Hz  |  {} ", codec, fmt.sample_rate, channels_str);
-            audio_suffix.push_str(&codec_part);
-        }
+    if !is_loopback
+        && !is_mic
+        && !is_demo
+        && let Some(fmt) = format_info
+    {
+        let codec = if fmt.codec_name == "Audio" {
+            guess_codec(filename)
+        } else {
+            &fmt.codec_name
+        };
+        let channels_str = format_channels(fmt.channels);
+        let codec_part = format!(
+            "  {}  |  {} Hz  |  {} ",
+            codec, fmt.sample_rate, channels_str
+        );
+        audio_suffix.push_str(&codec_part);
     }
 
     let suffix_len = audio_suffix.chars().count();

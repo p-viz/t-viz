@@ -99,7 +99,7 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
         return Ok(ShaderSource {
             path: zip_path.to_path_buf(),
             name,
-            source: final_source,
+            source: content,
             format: ShaderFormat::GlslShaderToy,
             isf_metadata: None,
             shadertoy_metadata,
@@ -243,15 +243,7 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
                 )
             })?;
 
-        let common_pass = json_data.renderpass.iter().find(|p| p.type_ == "common");
-
-        let common_code = common_pass.map(|p| p.code.as_str()).unwrap_or("");
-
-        final_source = if common_code.is_empty() {
-            image_pass.code.clone()
-        } else {
-            format!("{}\n{}", common_code, image_pass.code)
-        };
+        final_source = raw_content.clone();
 
         let mut audio_channel = 0;
         let mut found_audio = false;

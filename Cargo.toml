@@ -41,3 +41,5 @@ l-viz = { git = "https://github.com/p-viz/l-viz", branch = "main" }
 [profile.dev.package."*"]
 opt-level = 3
 
+[patch."https://github.com/p-viz/l-viz"]
+l-viz = { path = "../l-viz/crates/l-viz" }

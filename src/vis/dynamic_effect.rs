@@ -296,13 +296,14 @@ pub fn recreate_shadertoy_bind_groups(
                         audio_view
                     } else if input.type_ == "buffer" {
                         let fp = input.filepath.as_deref().unwrap_or("");
-                        let dest_name = if fp.contains("buffer00") {
+                        let id = input.id.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+                        let dest_name = if fp.contains("buffer00") || id == "4dXGR8" {
                             Some("Buffer A")
-                        } else if fp.contains("buffer01") {
+                        } else if fp.contains("buffer01") || id == "XsXGR8" {
                             Some("Buffer B")
-                        } else if fp.contains("buffer02") {
+                        } else if fp.contains("buffer02") || id == "4sXGR8" {
                             Some("Buffer C")
-                        } else if fp.contains("buffer03") {
+                        } else if fp.contains("buffer03") || id == "XdfGR8" {
                             Some("Buffer D")
                         } else {
                             None
@@ -330,6 +331,8 @@ pub fn recreate_shadertoy_bind_groups(
                                 } else {
                                     if sw { v1 } else { v0 }
                                 }
+                            } else if let Some(v) = rg.texture_views.get(dest_name) {
+                                v
                             } else {
                                 dummy_ref
                             }

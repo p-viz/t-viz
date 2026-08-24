@@ -1,0 +1,17 @@
+{
+  "ver": "0.1",
+  "renderpass": [
+    {
+      "name": "Image",
+      "type": "image",
+      "code": "void mainImage(out vec4 fragColor, in vec2 fragCoord){ vec2 uv = fragCoord / iResolution.xy; vec3 dir = normalize(vec3(uv - 0.5, 0.8)); vec3 cube = texture(iChannel1, dir).xyz; vec3 tex = texture(iChannel2, uv).xyz; vec3 vol = texture(iChannel3, vec3(uv, fract(iTime))).xyz; float fft = texture(iChannel0, vec2(0.25, uv.y)).x; fragColor = vec4(abs(cube) * tex + vol * 0.5 + vec3(fft * 0.5), 1.0); }",
+      "inputs": [
+        { "channel": 0, "type": "musicstream", "id": 123456, "filepath": "https://soundcloud.com/example/some-track" },
+        { "channel": 1, "type": "cubemap", "id": "XdX3zn", "filepath": "/media/a/488bd40303a2e2b9a71987e48c66ef41f5e937174bf316d3ed0e86410784b919.jpg" },
+        { "channel": 2, "type": "texture", "id": "XsfGRn", "filepath": "/media/a/f735bee5b64ef98879dc618b016ecf7939a5756040c2cde21ccb15e69a6e1cfb.png" },
+        { "channel": 3, "type": "volume", "id": "0", "filepath": "/media/a/aea6b99da1d53055107966b59ac5444fc8bc7b3ce2d0bbb6a4a3cbae1d97f3aa.bin" }
+      ],
+      "outputs": [{ "channel": 0, "id": "4dfGRr" }]
+    }
+  ]
+}

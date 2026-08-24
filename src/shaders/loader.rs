@@ -332,6 +332,7 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
                         type_,
                         id: None,
                         filepath: None,
+                        sampler: None,
                     });
                 }
                 passes.push(super::shadertoy::ShaderToyPass {

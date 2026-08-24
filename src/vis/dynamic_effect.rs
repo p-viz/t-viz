@@ -234,6 +234,80 @@ pub fn create_base_layout_entries(
     entries
 }
 
+/// Build bind group layout entries for ShaderToy effects: the base contract
+/// bindings (uniform 0, FFT storage 1, feedback 3, sampler 24) plus ten
+/// iChannel texture/sampler pairs whose view dimensions follow each
+/// channel's JSON input kind (`texture` → D2, `cubemap` → Cube,
+/// `volume` → D3).
+pub fn create_shadertoy_layout_entries(
+    channel_dims: &[wgpu::TextureViewDimension; 10],
+) -> Vec<wgpu::BindGroupLayoutEntry> {
+    use crate::renderer::bindings::{
+        BINDING_FEEDBACK, BINDING_SAMPLER, BINDING_STORAGE, BINDING_UNIFORM, ichannel_sampler,
+        ichannel_texture,
+    };
+
+    let mut entries = vec![
+        wgpu::BindGroupLayoutEntry {
+            binding: BINDING_UNIFORM,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: BINDING_STORAGE,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: BINDING_FEEDBACK,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: BINDING_SAMPLER,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+    ];
+
+    for (n, dim) in channel_dims.iter().enumerate() {
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: ichannel_texture(n as u32),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: *dim,
+                multisampled: false,
+            },
+            count: None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: ichannel_sampler(n as u32),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        });
+    }
+
+    entries
+}
+
 /// Recreate bind groups for ShaderToy render graph nodes.
 pub fn recreate_shadertoy_bind_groups(
     effect: &mut ShaderToyEffect,
@@ -339,6 +413,15 @@ pub fn recreate_shadertoy_bind_groups(
                         } else {
                             dummy_ref
                         }
+                    } else if matches!(input.type_.as_str(), "texture" | "cubemap" | "volume") {
+                        // Built-in Shadertoy media: bind the embedded pack
+                        // texture allocated in init() (dummy until uploaded).
+                        input
+                            .filepath
+                            .as_deref()
+                            .and_then(crate::vis::shadertoy_textures::resolve_asset)
+                            .and_then(|asset| effect.pack_view(&asset.hash))
+                            .unwrap_or(dummy_ref)
                     } else {
                         dummy_ref
                     };

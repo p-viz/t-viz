@@ -32,7 +32,9 @@ pub use milkdrop::{
     MilkDropPreset, TEXPACK_NAMES, detect_texpack_texture, detect_texpack_texture_in_sources,
     is_milk_content, parse_milk_file,
 };
-pub use shadertoy::{ShaderToyMetadata, inject_shadertoy_preamble, transpile_preset};
+pub use shadertoy::{
+    ShaderToyInput, ShaderToyMetadata, ShaderToyPass, inject_shadertoy_preamble, transpile_preset,
+};
 pub use transpile::{
     Diagnostic, check_compatibility, detect_ichannel_references, glsl_to_wgsl, normalize_version,
 };

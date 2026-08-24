@@ -252,7 +252,6 @@ fn test_render_karmadeezy_and_boringuna() {
     }
 }
 
-
 #[test]
 fn test_debug_single_shader() {
     use t_viz::vis::effect_trait::VisualEffect;
@@ -388,7 +387,13 @@ fn test_debug_single_shader() {
                 );
             }
 
-            if frame == 0 || frame == 1 || frame == 10 || frame == 60 || frame == 120 || frame == 179 {
+            if frame == 0
+                || frame == 1
+                || frame == 10
+                || frame == 60
+                || frame == 120
+                || frame == 179
+            {
                 encoder.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
                         texture: &target_tex,
@@ -806,7 +811,9 @@ fn test_all_shadertoy_presets_render_and_classify() {
     });
 
     if !has_gpu {
-        eprintln!("SKIPPED test_all_shadertoy_presets_render_and_classify: no GPU adapter available");
+        eprintln!(
+            "SKIPPED test_all_shadertoy_presets_render_and_classify: no GPU adapter available"
+        );
         return;
     }
     let device = device.unwrap();
@@ -867,7 +874,10 @@ fn test_all_shadertoy_presets_render_and_classify() {
     files.sort();
 
     println!("============================================================");
-    println!("RUNNING 5-SECOND OFFSCREEN RENDERING ON {} PRESETS", files.len());
+    println!(
+        "RUNNING 5-SECOND OFFSCREEN RENDERING ON {} PRESETS",
+        files.len()
+    );
     println!("============================================================");
 
     let sample_frames = [0, 60, 120, 180, 240, 299]; // 0s, 1s, 2s, 3s, 4s, 5s
@@ -1147,7 +1157,10 @@ fn test_all_shadertoy_presets_render_and_classify() {
     }
 
     println!("\n============================================================");
-    println!("SHADERTOY RENDERING & SYMPTOMS SUMMARY (Total: {})", files.len());
+    println!(
+        "SHADERTOY RENDERING & SYMPTOMS SUMMARY (Total: {})",
+        files.len()
+    );
     println!("Completed in {:.2?}", elapsed);
     println!("============================================================");
     println!("🔴 Solid Black:              {}", solid_black.len());
@@ -1186,7 +1199,10 @@ fn test_all_shadertoy_presets_render_and_classify() {
 
     if !initially_black.is_empty() {
         println!("\n============================================================");
-        println!("🟢 INITIALLY BLACK THEN ANIMATED ({})", initially_black.len());
+        println!(
+            "🟢 INITIALLY BLACK THEN ANIMATED ({})",
+            initially_black.len()
+        );
         println!("============================================================");
         for (name, dur, diff) in &initially_black {
             println!("  - {} (black for ~{:.1}s, diff: {})", name, dur, diff);
@@ -1198,12 +1214,30 @@ fn test_all_shadertoy_presets_render_and_classify() {
     md.push_str("# ShaderToy 5-Second Offscreen Render Analysis Report\n\n");
     md.push_str(&format!("- **Total Shaders Evaluated:** {}\n", files.len()));
     md.push_str(&format!("- **Test Duration:** {:.2?}\n", elapsed));
-    md.push_str(&format!("- **Solid Black Shaders:** {}\n", solid_black.len()));
-    md.push_str(&format!("- **Static Shaders (No Animation):** {}\n", static_images.len()));
-    md.push_str(&format!("- **Flat Single Color Shaders:** {}\n", solid_flat.len()));
-    md.push_str(&format!("- **Initially Black then Animated:** {}\n", initially_black.len()));
-    md.push_str(&format!("- **Animated / Fully Passing:** {}\n", animated_pass.len()));
-    md.push_str(&format!("- **Load/Init Errors:** {}\n\n", load_errors.len() + init_errors.len()));
+    md.push_str(&format!(
+        "- **Solid Black Shaders:** {}\n",
+        solid_black.len()
+    ));
+    md.push_str(&format!(
+        "- **Static Shaders (No Animation):** {}\n",
+        static_images.len()
+    ));
+    md.push_str(&format!(
+        "- **Flat Single Color Shaders:** {}\n",
+        solid_flat.len()
+    ));
+    md.push_str(&format!(
+        "- **Initially Black then Animated:** {}\n",
+        initially_black.len()
+    ));
+    md.push_str(&format!(
+        "- **Animated / Fully Passing:** {}\n",
+        animated_pass.len()
+    ));
+    md.push_str(&format!(
+        "- **Load/Init Errors:** {}\n\n",
+        load_errors.len() + init_errors.len()
+    ));
 
     md.push_str("## 🔴 Solid Black Shaders\n\n");
     if solid_black.is_empty() {
@@ -1215,7 +1249,11 @@ fn test_all_shadertoy_presets_render_and_classify() {
                 "| {} | `{}` | {} |\n",
                 i + 1,
                 name,
-                if *always { "Solid black throughout 5s" } else { "Became black" }
+                if *always {
+                    "Solid black throughout 5s"
+                } else {
+                    "Became black"
+                }
             ));
         }
         md.push_str("\n");
@@ -1252,7 +1290,13 @@ fn test_all_shadertoy_presets_render_and_classify() {
         md.push_str("## 🟢 Shaders Black Initially but Successfully Render & Animate\n\n");
         md.push_str("| # | Shader Name | Initial Black Duration | Pixel Delta (3s vs 5s) |\n|---|---|---|---|\n");
         for (i, (name, dur, diff)) in initially_black.iter().enumerate() {
-            md.push_str(&format!("| {} | `{}` | ~{:.1}s | {} |\n", i + 1, name, dur, diff));
+            md.push_str(&format!(
+                "| {} | `{}` | ~{:.1}s | {} |\n",
+                i + 1,
+                name,
+                dur,
+                diff
+            ));
         }
         md.push_str("\n");
     }
@@ -1261,4 +1305,3 @@ fn test_all_shadertoy_presets_render_and_classify() {
     std::fs::write(report_path, &md).expect("write report file");
     println!("\nWrote detailed markdown report to: {}", report_path);
 }
-

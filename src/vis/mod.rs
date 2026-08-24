@@ -10,6 +10,7 @@ pub mod isf_uniform;
 pub mod milkdrop_effect;
 pub mod milkdrop_pipelines;
 pub mod shadertoy_effect;
+pub mod shadertoy_textures;
 pub mod spectrogram;
 pub mod texture_registry;
 pub mod wgsl_effect;

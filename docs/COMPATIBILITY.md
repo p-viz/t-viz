@@ -195,4 +195,29 @@ The visualizer supports ShaderToy's native JSON format exported from the ShaderT
 3. **Pass Ordering:** The renderer automatically determines correct execution order from input/output dependencies in the JSON.
 4. **Audio Binding:** Inputs of type `music`, `musicstream`, or `mic` are dynamically detected and mapped to the audio texture channel.
 
+**Built-in Media Pack (textures / cubemaps / volumes):**
+
+Shadertoy's shared media (`"filepath": "/media/a/<hash>.<ext>"`) is embedded
+in the binary from `assets/shadertoy/{textures,cubemaps,volumes}` and bound
+automatically — no network access:
+
+- **`texture` inputs** load as 2D textures (Rgba8Unorm, matching Shadertoy's
+  `"srgb": "false"` byte semantics). The sampler block's `vflip` flag is
+  honored at upload time.
+- **`cubemap` inputs** load all six faces (base file = +X face, `_1.._5` the
+  remaining WebGL faces) into one cube texture; the WGSL declares
+  `texture_cube<f32>` for that channel so vec3-direction `texture` /
+  `textureLod` calls work natively.
+- **`volume` inputs** parse the `BIN\0` container (dims + bytes-per-texel)
+  and bind as `texture_3d<f32>` (R8 or RGBA8).
+- **`musicstream` inputs** (SoundCloud shaders) are fed with t-viz's live
+  audio FFT exactly like `mic`/`music` inputs.
+- Channels referencing hashes outside the embedded pack fall back to the
+  dummy texture with a logged warning. Conflicting per-pass declarations for
+  one channel degrade to a plain 2D binding.
+
+The pack is pre-downscaled offline (≤256px longest side) via
+`cargo run --example downscale_shadertoy_assets` — re-run it whenever new
+built-in media is added before rebuilding.
+
 **Preset Name Tagging:** To prevent cache collisions, loaded `.json` presets have `(JSON)` appended to their display name (e.g., `boringuna (JSON)`).

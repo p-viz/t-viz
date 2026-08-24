@@ -6,7 +6,7 @@ use crate::renderer::{
     FullscreenQuadDraw, NodeInput, PassLoadOp, RenderConfig, RenderGraph, RenderGraphNode,
     ShaderUniforms,
 };
-use crate::shaders::ShaderToyMetadata;
+use crate::shaders::{ShaderToyMetadata, ShaderToyPass};
 use bytemuck::Zeroable;
 use bytemuck::cast_slice;
 use std::borrow::Cow;
@@ -15,7 +15,7 @@ use wgpu::util::DeviceExt;
 /// Host binding class of an iChannel, derived from the union of every
 /// render pass's JSON inputs for that channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum ChannelClass {
+pub(crate) enum ChannelClass {
     /// Live audio FFT texture (music / musicstream / mic).
     #[default]
     Unbound,
@@ -45,49 +45,42 @@ impl ChannelClass {
             _ => wgpu::TextureViewDimension::D2,
         }
     }
-
-    /// Merge two declarations of the same channel across passes. Media
-    /// classes win over unbound. Conflicting declarations (e.g. one pass
-    /// reads a channel as a buffer while another declares it a cubemap)
-    /// fall back to plain 2D: the shared bind group layout must satisfy
-    /// every pass, and D2 keeps such presets rendering as they did before
-    /// typed channels existed.
-    fn merge(self, other: ChannelClass) -> ChannelClass {
-        use ChannelClass::*;
-        match (self, other) {
-            (a, b) if a == b => a,
-            (Unbound, b) => b,
-            (a, Unbound) => a,
-            _ => Texture2D,
-        }
-    }
 }
 
-/// Union-classify every channel referenced by any render pass.
-fn classify_channels(metadata: &ShaderToyMetadata) -> [ChannelClass; 10] {
+/// Classify each channel as seen by ONE render pass. Every pass gets its own
+/// bind group layout derived from its own JSON inputs: cross-pass conflicts
+/// (e.g. ch0 is a cubemap for Image but buffer feedback for Buffer A) are
+/// resolved by giving each pass pipeline a layout matching what its WGSL
+/// declares (`texture_cube<f32>` vs `texture_2d<f32>`), instead of degrading
+/// both to D2 and failing shader-vs-layout validation.
+pub(crate) fn classify_pass_channels(pass: &ShaderToyPass) -> [ChannelClass; 10] {
     let mut classes = [ChannelClass::Unbound; 10];
-    for pass in &metadata.passes {
-        if pass.type_ == "common" || pass.type_ == "sound" {
+    if pass.type_ == "common" || pass.type_ == "sound" {
+        return classes;
+    }
+    for input in &pass.inputs {
+        if input.channel >= 10 {
             continue;
         }
-        for input in &pass.inputs {
-            if input.channel >= 10 {
-                continue;
-            }
-            classes[input.channel] =
-                classes[input.channel].merge(ChannelClass::from_input_type(&input.type_));
-        }
+        classes[input.channel] = ChannelClass::from_input_type(&input.type_);
     }
     classes
 }
 
 pub struct ShaderToyEffect {
     name: String,
-    bind_group_layout: Option<wgpu::BindGroupLayout>,
+    /// Per-pass bind group layouts (one per rendered pass, keyed by pass
+    /// name). Passes whose WGSL declares different channel dimensions for
+    /// the same binding (cubemap vs 2D feedback) each get a matching layout.
+    pass_bind_group_layouts: Vec<(String, wgpu::BindGroupLayout)>,
     uniform_buffer: Option<wgpu::Buffer>,
     storage_buffer: Option<wgpu::Buffer>,
     uniforms: ShaderUniforms,
     dummy_texture: Option<wgpu::Texture>,
+    /// 6-layer dummy for Cube-dimensioned iChannel slots.
+    dummy_cube_texture: Option<wgpu::Texture>,
+    /// 3D dummy for D3-dimensioned iChannel slots.
+    dummy_volume_texture: Option<wgpu::Texture>,
     sampler: Option<wgpu::Sampler>,
     pub(crate) shadertoy_metadata: ShaderToyMetadata,
     render_graph: RenderGraph,
@@ -96,27 +89,25 @@ pub struct ShaderToyEffect {
     texture_registry: ShadertoyTextureRegistry,
     /// `(channel, hash)` pairs awaiting pixel upload on first queued update.
     pending_assets: Vec<(usize, String)>,
-    /// Per-channel host binding class (union across passes).
-    channel_classes: [ChannelClass; 10],
 }
 
 impl ShaderToyEffect {
     pub fn new(name: impl Into<String>, shadertoy_metadata: ShaderToyMetadata) -> Self {
-        let channel_classes = classify_channels(&shadertoy_metadata);
         Self {
             name: name.into(),
-            bind_group_layout: None,
+            pass_bind_group_layouts: Vec::new(),
             uniform_buffer: None,
             storage_buffer: None,
             uniforms: ShaderUniforms::zeroed(),
             dummy_texture: None,
+            dummy_cube_texture: None,
+            dummy_volume_texture: None,
             sampler: None,
             shadertoy_metadata,
             render_graph: RenderGraph::new(),
             bind_groups_dirty: true,
             texture_registry: ShadertoyTextureRegistry::new(),
             pending_assets: Vec::new(),
-            channel_classes,
         }
     }
 
@@ -125,8 +116,12 @@ impl ShaderToyEffect {
         self.texture_registry.view(hash)
     }
 
-    pub fn bind_group_layout(&self) -> Option<&wgpu::BindGroupLayout> {
-        self.bind_group_layout.as_ref()
+    /// The bind group layout created for one specific pass.
+    pub(crate) fn pass_bind_group_layout(&self, pass_name: &str) -> Option<&wgpu::BindGroupLayout> {
+        self.pass_bind_group_layouts
+            .iter()
+            .find(|(name, _)| name == pass_name)
+            .map(|(_, bgl)| bgl)
     }
 
     pub fn uniform_buffer(&self) -> Option<&wgpu::Buffer> {
@@ -139,6 +134,14 @@ impl ShaderToyEffect {
 
     pub fn dummy_texture(&self) -> &Option<wgpu::Texture> {
         &self.dummy_texture
+    }
+
+    pub(crate) fn dummy_cube_texture(&self) -> &Option<wgpu::Texture> {
+        &self.dummy_cube_texture
+    }
+
+    pub(crate) fn dummy_volume_texture(&self) -> &Option<wgpu::Texture> {
+        &self.dummy_volume_texture
     }
 
     pub fn sampler(&self) -> Option<&wgpu::Sampler> {
@@ -160,16 +163,6 @@ impl VisualEffect for ShaderToyEffect {
     }
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
-        let channel_dims: [wgpu::TextureViewDimension; 10] =
-            std::array::from_fn(|n| self.channel_classes[n].view_dimension());
-        let layout_entries =
-            crate::vis::dynamic_effect::create_shadertoy_layout_entries(&channel_dims);
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some(&format!("{} BGL", self.name)),
-            entries: &layout_entries,
-        });
-        self.bind_group_layout = Some(bgl);
-
         self.uniform_buffer = Some(
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} Uniforms", self.name)),
@@ -189,6 +182,36 @@ impl VisualEffect for ShaderToyEffect {
         self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(
             device,
         ));
+        // Dimension-matched dummies so every iChannel slot in a pass layout
+        // can be bound even when the channel is unbound/unresolvable.
+        self.dummy_cube_texture = Some(device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Dummy iChannel Cubemap Texture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 6,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        }));
+        self.dummy_volume_texture = Some(device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Dummy iChannel Volume Texture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        }));
         let sampler = pipeline::create_linear_sampler(device);
         self.sampler = Some(sampler);
 
@@ -229,17 +252,8 @@ impl VisualEffect for ShaderToyEffect {
             }
         }
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(&format!("{} Pipeline Layout", self.name)),
-            bind_group_layouts: &[Some(
-                self.bind_group_layout
-                    .as_ref()
-                    .expect("bind_group_layout set in init()"),
-            )],
-            immediate_size: 0,
-        });
-
         let mut graph = RenderGraph::new();
+        self.pass_bind_group_layouts.clear();
         for pass in &self.shadertoy_metadata.passes {
             if pass.type_ == "common" || pass.type_ == "sound" {
                 continue;
@@ -300,6 +314,31 @@ impl VisualEffect for ShaderToyEffect {
                 source: wgpu::ShaderSource::Wgsl(Cow::Owned(
                     pass.wgsl.as_ref().expect("pass WGSL source loaded").clone(),
                 )),
+            });
+
+            // Per-pass layout from THIS pass's channel kinds so a pass whose
+            // WGSL declares `texture_cube<f32>`/`texture_3d<f32>` at binding
+            // 4+2n validates even when sibling passes bind the same channel
+            // as plain 2D feedback.
+            let classes = classify_pass_channels(pass);
+            let channel_dims: [wgpu::TextureViewDimension; 10] =
+                std::array::from_fn(|n| classes[n].view_dimension());
+            let layout_entries =
+                crate::vis::dynamic_effect::create_shadertoy_layout_entries(&channel_dims);
+            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(&format!("{} BGL: {}", self.name, pass.name)),
+                entries: &layout_entries,
+            });
+            self.pass_bind_group_layouts.push((pass.name.clone(), bgl));
+            let pass_bgl = self
+                .pass_bind_group_layouts
+                .last()
+                .map(|(_, bgl)| bgl)
+                .expect("bgl just pushed");
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(&format!("{} Pipeline Layout: {}", self.name, pass.name)),
+                bind_group_layouts: &[Some(pass_bgl)],
+                immediate_size: 0,
             });
 
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -462,58 +501,50 @@ mod tests {
     }
 
     #[test]
-    fn classifies_channels_across_passes() {
-        let metadata = ShaderToyMetadata {
-            audio_channel: 2,
-            passes: vec![
-                pass(
-                    "Buffer A",
-                    "buffer",
-                    vec![input(
-                        0,
-                        "cubemap",
-                        Some(
-                            "/media/a/488bd40303a2e2b9a71987e48c66ef41f5e937174bf316d3ed0e86410784b919.jpg",
-                        ),
-                        "false",
-                    )],
+    fn classifies_channels_per_pass() {
+        // Cross-pass conflicts keep each pass's own classes: Buffer A reads
+        // ch0 as a cubemap while Image reads it as buffer feedback.
+        let buffer_a = pass(
+            "Buffer A",
+            "buffer",
+            vec![input(
+                0,
+                "cubemap",
+                Some(
+                    "/media/a/488bd40303a2e2b9a71987e48c66ef41f5e937174bf316d3ed0e86410784b919.jpg",
                 ),
-                pass(
-                    "Image",
-                    "image",
-                    vec![
-                        input(
-                            0,
-                            "cubemap",
-                            Some(
-                                "/media/a/488bd40303a2e2b9a71987e48c66ef41f5e937174bf316d3ed0e86410784b919.jpg",
-                            ),
-                            "false",
-                        ),
-                        input(1, "musicstream", Some("https://soundcloud.com/x/y"), "true"),
-                        input(
-                            2,
-                            "volume",
-                            Some(
-                                "/media/a/aea6b99da1d53055107966b59ac5444fc8bc7b3ce2d0bbb6a4a3cbae1d97f3aa.bin",
-                            ),
-                            "false",
-                        ),
-                        input(
-                            3,
-                            "texture",
-                            Some(
-                                "/media/a/f735bee5b64ef98879dc618b016ecf7939a5756040c2cde21ccb15e69a6e1cfb.png",
-                            ),
-                            "true",
-                        ),
-                        input(4, "buffer", Some("/media/previz/buffer00.png"), "true"),
-                    ],
+                "false",
+            )],
+        );
+        let image = pass(
+            "Image",
+            "image",
+            vec![
+                input(0, "buffer", Some("/media/previz/buffer00.png"), "true"),
+                input(1, "musicstream", Some("https://soundcloud.com/x/y"), "true"),
+                input(
+                    2,
+                    "volume",
+                    Some(
+                        "/media/a/aea6b99da1d53055107966b59ac5444fc8bc7b3ce2d0bbb6a4a3cbae1d97f3aa.bin",
+                    ),
+                    "false",
                 ),
+                input(
+                    3,
+                    "texture",
+                    Some(
+                        "/media/a/f735bee5b64ef98879dc618b016ecf7939a5756040c2cde21ccb15e69a6e1cfb.png",
+                    ),
+                    "true",
+                ),
+                input(4, "buffer", Some("/media/previz/buffer00.png"), "true"),
             ],
-        };
-        let classes = classify_channels(&metadata);
-        assert_eq!(classes[0], ChannelClass::Cubemap);
+        );
+        let a_classes = classify_pass_channels(&buffer_a);
+        assert_eq!(a_classes[0], ChannelClass::Cubemap, "Buffer A ch0 is cube");
+        let classes = classify_pass_channels(&image);
+        assert_eq!(classes[0], ChannelClass::Buffer, "Image ch0 is feedback");
         assert_eq!(
             classes[1],
             ChannelClass::Audio,
@@ -526,19 +557,32 @@ mod tests {
     }
 
     #[test]
-    fn merge_prefers_media_but_falls_back_on_conflict() {
-        use ChannelClass::*;
-        assert_eq!(Unbound.merge(Texture2D), Texture2D);
-        assert_eq!(Texture2D.merge(Unbound), Texture2D);
-        // Consistent declarations keep their class.
-        assert_eq!(Cubemap.merge(Cubemap), Cubemap);
-        assert_eq!(Volume.merge(Volume), Volume);
-        assert_eq!(Texture2D.merge(Texture2D), Texture2D);
-        // Conflicting declarations degrade to the D2 common denominator.
-        assert_eq!(Texture2D.merge(Cubemap), Texture2D, "conflict -> 2D");
-        assert_eq!(Audio.merge(Cubemap), Texture2D, "conflict -> 2D");
-        assert_eq!(Buffer.merge(Volume), Texture2D, "conflict -> 2D");
-        assert_eq!(Audio.merge(Buffer), Texture2D, "conflict -> 2D");
+    fn common_and_sound_passes_have_no_classes() {
+        let metadata = ShaderToyMetadata {
+            audio_channel: 0,
+            passes: vec![
+                pass(
+                    "Common",
+                    "common",
+                    vec![input(
+                        7,
+                        "cubemap",
+                        Some(
+                            "/media/a/488bd40303a2e2b9a71987e48c66ef41f5e937174bf316d3ed0e86410784b919.jpg",
+                        ),
+                        "false",
+                    )],
+                ),
+                pass("Sound", "sound", vec![input(0, "music", None, "false")]),
+            ],
+        };
+        for p in &metadata.passes {
+            assert!(
+                classify_pass_channels(p)
+                    .iter()
+                    .all(|c| *c == ChannelClass::Unbound)
+            );
+        }
     }
 
     #[test]
@@ -555,30 +599,6 @@ mod tests {
             ChannelClass::Texture2D.view_dimension(),
             wgpu::TextureViewDimension::D2
         );
-    }
-
-    #[test]
-    fn common_and_sound_passes_do_not_contribute_classes() {
-        let metadata = ShaderToyMetadata {
-            audio_channel: 0,
-            passes: vec![
-                pass(
-                    "Common",
-                    "common",
-                    vec![input(
-                        7,
-                        "cubemap",
-                        Some(
-                            "/media/a/488bd40303a2e2b9a71987e48c66ef41f5e937174bf316d3ed0e86410784b919.jpg",
-                        ),
-                        "false",
-                    )],
-                ),
-                pass("Image", "image", vec![]),
-            ],
-        };
-        let classes = classify_channels(&metadata);
-        assert!(classes.iter().all(|c| *c == ChannelClass::Unbound));
     }
 
     #[test]

@@ -2,7 +2,7 @@ use super::GeometryPipelines;
 use super::VisualEffect;
 use super::isf_effect::IsfEffect;
 use super::milkdrop_effect::MilkDropEffect;
-use super::shadertoy_effect::ShaderToyEffect;
+use super::shadertoy_effect::{ChannelClass, ShaderToyEffect};
 use super::wgsl_effect::WgslEffect;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::{NodeInput, RenderConfig, RenderGraph, RenderGraphDraw};
@@ -308,23 +308,38 @@ pub fn create_shadertoy_layout_entries(
     entries
 }
 
-/// Recreate bind groups for ShaderToy render graph nodes.
+/// Recreate bind groups for ShaderToy render graph nodes. Each node binds
+/// against its own pass layout (pass WGSL may declare cube/3D dimensions for
+/// a channel a sibling pass reads as plain 2D), and unbound slots get a
+/// dimension-matched dummy view.
 pub fn recreate_shadertoy_bind_groups(
     effect: &mut ShaderToyEffect,
     device: &wgpu::Device,
     audio_view: &wgpu::TextureView,
 ) {
-    let dummy_view = effect
+    let dummy_d2 = effect
         .dummy_texture()
         .as_ref()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-    let dummy_ref = dummy_view
+    let dummy_d2 = dummy_d2
         .as_ref()
         .expect("dummy texture view derived from init");
+    let dummy_cube = effect
+        .dummy_cube_texture()
+        .as_ref()
+        .map(|t| {
+            t.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::Cube),
+                ..Default::default()
+            })
+        })
+        .expect("dummy cubemap texture created in init()");
+    let dummy_volume = effect
+        .dummy_volume_texture()
+        .as_ref()
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
+        .expect("dummy volume texture created in init()");
     let sampler = effect.sampler().expect("sampler set in init()");
-    let bgl = effect
-        .bind_group_layout()
-        .expect("bind_group_layout set in init()");
     let uniform_buffer = effect
         .uniform_buffer()
         .expect("uniform_buffer set in init()");
@@ -341,6 +356,21 @@ pub fn recreate_shadertoy_bind_groups(
 
         for (i, node) in rg.nodes.iter().enumerate() {
             if let Some(pass) = pass_metadata.iter().find(|p| p.name == node.name) {
+                // This pass's own layout + channel classes decide which view
+                // dimension each slot expects.
+                let bgl = effect
+                    .pass_bind_group_layout(&pass.name)
+                    .unwrap_or_else(|| {
+                        panic!("per-pass bind group layout missing for {}", pass.name)
+                    });
+                let classes = crate::vis::shadertoy_effect::classify_pass_channels(pass);
+                let dummy_for = |n: usize| -> &wgpu::TextureView {
+                    match classes[n] {
+                        ChannelClass::Cubemap => &dummy_cube,
+                        ChannelClass::Volume => &dummy_volume,
+                        _ => &dummy_d2,
+                    }
+                };
                 let mut entries = vec![
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -352,7 +382,7 @@ pub fn recreate_shadertoy_bind_groups(
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: wgpu::BindingResource::TextureView(dummy_ref),
+                        resource: wgpu::BindingResource::TextureView(dummy_d2),
                     },
                     wgpu::BindGroupEntry {
                         binding: 24,
@@ -408,28 +438,33 @@ pub fn recreate_shadertoy_bind_groups(
                             } else if let Some(v) = rg.texture_views.get(dest_name) {
                                 v
                             } else {
-                                dummy_ref
+                                dummy_for(input.channel)
                             }
                         } else {
-                            dummy_ref
+                            dummy_for(input.channel)
                         }
                     } else if matches!(input.type_.as_str(), "texture" | "cubemap" | "volume") {
                         // Built-in Shadertoy media: bind the embedded pack
                         // texture allocated in init() (dummy until uploaded).
+                        // If the asset is missing, fall back to a
+                        // dimension-matched dummy for this channel slot.
                         input
                             .filepath
                             .as_deref()
                             .and_then(crate::vis::shadertoy_textures::resolve_asset)
                             .and_then(|asset| effect.pack_view(&asset.hash))
-                            .unwrap_or(dummy_ref)
+                            .unwrap_or_else(|| dummy_for(input.channel))
                     } else {
-                        dummy_ref
+                        dummy_for(input.channel)
                     };
                     channel_views.insert(input.channel as u32, view);
                 }
 
                 for n in 0..10 {
-                    let view = channel_views.get(&n).copied().unwrap_or(dummy_ref);
+                    let view = channel_views
+                        .get(&n)
+                        .copied()
+                        .unwrap_or_else(|| dummy_for(n as usize));
                     entries.push(wgpu::BindGroupEntry {
                         binding: (4 + n * 2),
                         resource: wgpu::BindingResource::TextureView(view),

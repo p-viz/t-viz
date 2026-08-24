@@ -93,6 +93,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 | `--glitch-cuts` | toggle | off | Beat-triggered glitch effect + preset switch |
 | `--mic` | toggle | off | Microphone input capture |
 - `RUST_LOG` — controls tracing log level (e.g., `RUST_LOG=info`)
+- `T_VIZ_GPU_PER_FRAME` — when `1`, MilkDrop per-frame equations are also evaluated on the GPU (compute dispatch over the Q storage, binding 25); the CPU engine stays authoritative. See l-viz RENDER-CONTRACT.md 2.1
 - `COLORTERM` / `TERM` — auto-detect terminal capabilities (true color, unicode, braille)
 - No `tsconfig.json`, no JS/TS build chain
 - No linter/formatter config files detected (no `.rustfmt.toml`, no `clippy.toml`, no `.eslintrc`, no `biome.json`)

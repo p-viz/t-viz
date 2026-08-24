@@ -71,6 +71,15 @@ pub struct MilkDropEffect {
     /// Shared texture registry — caches loaded texpack textures across presets
     /// so we don't re-decode/re-upload the same JPG when cycling.
     texture_registry: crate::vis::texture_registry::TextureRegistry,
+    /// P1 per-frame compute module (RENDER-CONTRACT 2.1). `Some` when the
+    /// preset has per-frame equations and codegen succeeded. Dispatch is
+    /// gated by `T_VIZ_GPU_PER_FRAME`; the CPU engine remains authoritative
+    /// for geometry/waves/shapes either way.
+    per_frame_compute_wgsl: Option<String>,
+    per_frame_compute_pipeline: Option<wgpu::ComputePipeline>,
+    per_frame_bind_group: Option<wgpu::BindGroup>,
+    /// Device handle (cheap Arc clone) so update() can encode the P1 compute pass.
+    device: Option<wgpu::Device>,
 }
 
 impl MilkDropEffect {
@@ -127,7 +136,33 @@ impl MilkDropEffect {
             texpack_texture_name: None,
             texpack_texture_view: None,
             texture_registry: crate::vis::texture_registry::TextureRegistry::new(),
+            per_frame_compute_wgsl: None,
+            per_frame_compute_pipeline: None,
+            per_frame_bind_group: None,
+            device: None,
         }
+    }
+
+    /// Attach the P1 per-frame compute module (generated at load time).
+    /// Call before `init()`.
+    pub fn set_per_frame_compute_wgsl(&mut self, wgsl: Option<String>) {
+        self.per_frame_compute_wgsl = wgsl;
+    }
+
+    /// Whether the experimental GPU per-frame path is enabled
+    /// (`T_VIZ_GPU_PER_FRAME=1` / true / on). Re-read per preset so tests can
+    /// toggle it within one process.
+    fn gpu_per_frame_enabled() -> bool {
+        std::env::var("T_VIZ_GPU_PER_FRAME").is_ok_and(|v| {
+            v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on")
+        })
+    }
+
+    /// Whether the P1 per-frame compute pipeline was created for this
+    /// effect (requires per-frame equations + `T_VIZ_GPU_PER_FRAME` enabled
+    /// at init time). Introspection for tests and hosts.
+    pub fn per_frame_compute_active(&self) -> bool {
+        self.per_frame_compute_pipeline.is_some()
     }
 
     pub fn bind_group_layout(&self) -> Option<&wgpu::BindGroupLayout> {
@@ -538,6 +573,7 @@ impl VisualEffect for MilkDropEffect {
     }
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
+        self.device = Some(device.clone());
         let layout_entries =
             crate::vis::dynamic_effect::create_base_layout_entries(true, false, true);
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -582,6 +618,84 @@ impl VisualEffect for MilkDropEffect {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             },
         ));
+
+        // P1 per-frame compute path (flag-gated). The module reads the shared
+        // uniform block @0 and rewrites the Q storage @25; the CPU engine
+        // still runs and its values are what this pass starts from.
+        if Self::gpu_per_frame_enabled() {
+            if let (Some(wgsl), Some(ubo), Some(q_buf)) = (
+                self.per_frame_compute_wgsl.clone(),
+                self.uniform_buffer.as_ref(),
+                self.milkdrop_uniform_buffer.as_ref(),
+            ) {
+                let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(&format!("{} Per-Frame Compute BGL", self.name)),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 25,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(&format!("{} Per-Frame Compute", self.name)),
+                    source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(wgsl)),
+                });
+                let pipeline_layout =
+                    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some(&format!("{} Per-Frame Compute Layout", self.name)),
+                        bind_group_layouts: &[Some(&bgl)],
+                        immediate_size: 0,
+                    });
+                // The WGSL was naga-validated by the facade composer, so
+                // creation is expected to succeed; a device error here would
+                // be caught by the loader's catch_unwind around init().
+                let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(&format!("{} Per-Frame Compute Pipeline", self.name)),
+                    layout: Some(&pipeline_layout),
+                    module: &module,
+                    entry_point: Some("cs_main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
+                // The compute BGL differs from the fragment BGL only in
+                // visibility, so a dedicated small bind group is built
+                // against the SAME underlying buffers.
+                self.per_frame_bind_group =
+                    Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some(&format!("{} Per-Frame Compute BG", self.name)),
+                        layout: &bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: ubo.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 25,
+                                resource: q_buf.as_entire_binding(),
+                            },
+                        ],
+                    }));
+                self.per_frame_compute_pipeline = Some(pipeline);
+                tracing::info!("preset '{}': GPU per-frame compute active", self.name);
+            }
+        }
 
         let dummy_mesh = vec![
             WarpVertex {
@@ -1246,6 +1360,30 @@ impl VisualEffect for MilkDropEffect {
             0,
             bytemuck::cast_slice(&features.bins),
         );
+
+        // P1 GPU per-frame pass: runs after the CPU engine's writes on the
+        // queue timeline, so the Q storage ends up holding the compute
+        // result for every consumer this frame (flag-gated; CPU engine stays
+        // authoritative for geometry/waves/shapes).
+        if let (Some(device), Some(pipeline), Some(bind_group)) = (
+            self.device.as_ref(),
+            self.per_frame_compute_pipeline.as_ref(),
+            self.per_frame_bind_group.as_ref(),
+        ) {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some(&format!("{} Per-Frame Compute", self.name)),
+            });
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some(&format!("{} Per-Frame Compute Pass", self.name)),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, Some(bind_group), &[]);
+                pass.dispatch_workgroups(1, 1, 1);
+            }
+            queue.submit(std::iter::once(encoder.finish()));
+        }
     }
 
     fn render(

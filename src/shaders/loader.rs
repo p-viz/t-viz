@@ -108,6 +108,7 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
             cached_warp_wgsl: None,
             cached_comp_wgsl: None,
             cached_per_pixel_wgsl: None,
+            cached_per_frame_wgsl: None,
         });
     }
 
@@ -155,6 +156,7 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
         cached_warp_wgsl: None,
         cached_comp_wgsl: None,
         cached_per_pixel_wgsl: None,
+        cached_per_frame_wgsl: None,
     })
 }
 
@@ -400,6 +402,7 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         cached_warp_wgsl: None,
         cached_comp_wgsl: None,
         cached_per_pixel_wgsl: None,
+        cached_per_frame_wgsl: None,
     })
 }
 
@@ -417,6 +420,7 @@ pub fn load_shader_as_effect(
     let mut warp_wgsl = None;
     let mut comp_wgsl = None;
     let mut per_pixel_wgsl = None;
+    let mut per_frame_compute_wgsl = None;
     let mut isf_metadata = shader_source.isf_metadata.clone();
     let mut shadertoy_metadata = shader_source.shadertoy_metadata.clone();
     if isf_metadata.is_some() {
@@ -509,6 +513,31 @@ pub fn load_shader_as_effect(
                     params.insert(k.clone(), *v);
                 }
 
+                // P1: per-frame equations as a contract compute module
+                // (RENDER-CONTRACT 2.1). Dispatch is flag-gated at runtime
+                // (T_VIZ_GPU_PER_FRAME=1); the CPU engine remains the
+                // geometry/wave/shape authority either way. Generated before
+                // `params` moves into the MathEngine.
+                if !preset.per_frame_eqs.is_empty() {
+                    match l_viz::render_milkdrop_per_frame_wgsl(
+                        &preset.per_frame_eqs.join("\n"),
+                        &params,
+                    ) {
+                        Ok(w) if !w.is_empty() => {
+                            shader_source.cached_per_frame_wgsl = Some(w.clone());
+                            per_frame_compute_wgsl = Some(w);
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            tracing::warn!(
+                                "per-frame compute WGSL emission failed for '{}': {}",
+                                shader_source.name,
+                                e
+                            );
+                        }
+                    }
+                }
+
                 let engine = super::MathEngine::new(
                     &preset.per_frame_init_eqs,
                     &preset.per_frame_eqs,
@@ -570,10 +599,11 @@ pub fn load_shader_as_effect(
         per_pixel_wgsl,
         has_custom_warp,
     );
-    if let crate::vis::dynamic_effect::DynamicEffect::MilkDrop(e) = &mut effect
-        && let Some(name) = texpack_texture
-    {
-        e.set_texpack_texture_name(Some(name));
+    if let crate::vis::dynamic_effect::DynamicEffect::MilkDrop(e) = &mut effect {
+        e.set_per_frame_compute_wgsl(per_frame_compute_wgsl);
+        if let Some(name) = texpack_texture {
+            e.set_texpack_texture_name(Some(name));
+        }
     }
     let init_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         use crate::vis::effect_trait::VisualEffect;
@@ -761,6 +791,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             cached_warp_wgsl: None,
             cached_comp_wgsl: None,
             cached_per_pixel_wgsl: None,
+            cached_per_frame_wgsl: None,
         };
 
         let effect_res = load_shader_as_effect(&mut source, dev, &render_config);

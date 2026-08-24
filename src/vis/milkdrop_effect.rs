@@ -5,7 +5,7 @@ use crate::renderer::{
     CompositeGridDraw, FullscreenQuadDraw, NodeInput, PassLoadOp, RenderConfig, RenderGraph,
     RenderGraphNode, ShaderUniforms,
 };
-use crate::shaders::math_engine::{DynamicDrawCall, GeometryVertex, MathEngine, WarpVertex};
+use crate::shaders::{DynamicDrawCall, EngineAudio, GeometryVertex, MathEngine, WarpVertex};
 use crate::vis::dynamic_effect::{
     MilkDropBorderDraw, MilkDropDecayDraw, MilkDropGeometryDraw, MilkDropVideoEchoDraw,
     MilkDropWarpDraw, NoiseTextures,
@@ -1015,7 +1015,7 @@ impl VisualEffect for MilkDropEffect {
         }
 
         self.math_engine
-            .run_per_frame(features, time, dt, resolution);
+            .run_per_frame(&EngineAudio::from(features), time, dt, resolution);
 
         self.decay_factor = self
             .math_engine
@@ -1200,8 +1200,9 @@ impl VisualEffect for MilkDropEffect {
 
         let mut geom_verts = Vec::new();
         self.geom_draw_calls.clear();
+        let engine_audio = EngineAudio::from(features);
         self.math_engine.evaluate_custom_geometry(
-            features,
+            &engine_audio,
             &mut geom_verts,
             &mut self.geom_draw_calls,
         );

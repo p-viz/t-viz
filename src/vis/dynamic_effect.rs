@@ -6,10 +6,10 @@ use super::shadertoy_effect::{ChannelClass, ShaderToyEffect};
 use super::wgsl_effect::WgslEffect;
 use crate::fft::features::AudioFeatures;
 use crate::renderer::{NodeInput, RenderConfig, RenderGraph, RenderGraphDraw};
+use crate::shaders::DynamicDrawCall;
+use crate::shaders::MathEngine;
 use crate::shaders::ShaderToyMetadata;
 use crate::shaders::isf::IsfMetadata;
-use crate::shaders::math_engine::DynamicDrawCall;
-use crate::shaders::math_engine::MathEngine;
 use std::sync::{Arc, Mutex};
 
 /// Holds MilkDrop noise texture resources.

@@ -1,24 +1,41 @@
-pub mod builtin_waves;
-pub mod custom_shapes;
-pub mod custom_waves;
 pub mod error_log;
 pub mod hot_reload;
 pub mod isf;
 pub mod loader;
-pub mod math_context;
-pub mod math_engine;
-pub mod math_expr;
 pub mod milkdrop;
-pub mod motion_vectors;
 pub mod shadertoy;
 pub mod transpile;
-pub mod vertex_context;
-pub mod vertex_types;
-pub mod warp_mesh;
 pub mod zip_loader;
 
+use crate::fft::features::AudioFeatures;
 pub use isf::{IsfField, IsfMetadata, IsfParam, transpile_isf};
-pub use vertex_context::VertexContext;
+
+pub use l_viz::milkdrop_engine::{
+    DynamicDrawCall, EngineAudio, GeometryVertex, MathEngine, VertexContext, WarpVertex,
+};
+
+/// Convert the app's FFT feature snapshot into the host-agnostic audio DTO
+/// the migrated [`MathEngine`](l_viz::milkdrop_engine::MathEngine) consumes.
+impl From<&AudioFeatures> for EngineAudio {
+    fn from(f: &AudioFeatures) -> Self {
+        Self {
+            bass: f.bass,
+            mid: f.mid,
+            treble: f.treble,
+            bass_rel: f.bass_rel,
+            mid_rel: f.mid_rel,
+            treble_rel: f.treble_rel,
+            bass_att: f.bass_att,
+            mid_att: f.mid_att,
+            treble_att: f.treble_att,
+            milkdrop_bins_l: f.milkdrop_bins_l,
+            milkdrop_bins_r: f.milkdrop_bins_r,
+            waveform: f.waveform,
+            waveform_l: f.waveform_l,
+            waveform_r: f.waveform_r,
+        }
+    }
+}
 
 use std::path::PathBuf;
 

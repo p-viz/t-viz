@@ -440,7 +440,7 @@ pub fn load_shader_as_effect(
                 params.insert(k.clone(), *v);
             }
 
-            let engine = super::math_engine::MathEngine::new(
+            let engine = super::MathEngine::new(
                 &preset.per_frame_init_eqs,
                 &preset.per_frame_eqs,
                 &preset.per_vertex_eqs,
@@ -509,7 +509,7 @@ pub fn load_shader_as_effect(
                     params.insert(k.clone(), *v);
                 }
 
-                let engine = super::math_engine::MathEngine::new(
+                let engine = super::MathEngine::new(
                     &preset.per_frame_init_eqs,
                     &preset.per_frame_eqs,
                     &preset.per_vertex_eqs,

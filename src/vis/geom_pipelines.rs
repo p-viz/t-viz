@@ -1,4 +1,4 @@
-use crate::shaders::math_engine::GeometryVertex;
+use crate::shaders::GeometryVertex;
 use std::borrow::Cow;
 use wgpu;
 

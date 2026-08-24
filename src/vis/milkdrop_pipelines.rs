@@ -1,4 +1,4 @@
-use crate::shaders::math_engine::WarpVertex;
+use crate::shaders::WarpVertex;
 use std::borrow::Cow;
 use wgpu;
 

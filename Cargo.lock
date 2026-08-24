@@ -1050,6 +1050,7 @@ dependencies = [
  "isf-to-wgsl",
  "milk-ir",
  "milk-parser",
+ "milkdrop-engine",
  "naga",
  "nseel2",
  "nseel2-to-wgsl",
@@ -1182,6 +1183,17 @@ name = "milk-parser"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "milkdrop-engine"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "evalexpr",
+ "rand",
+ "regex",
+ "tracing",
 ]
 
 [[package]]

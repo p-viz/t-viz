@@ -628,6 +628,19 @@ impl VisualEffect for MilkDropEffect {
                 self.uniform_buffer.as_ref(),
                 self.milkdrop_uniform_buffer.as_ref(),
             ) {
+                // Megabuffer storage (contract extension): 16384 slots each.
+                let mb_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("{} Megabuf", self.name)),
+                    size: 16384 * 4,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let gm_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("{} Gmegabuf", self.name)),
+                    size: 16384 * 4,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
                 let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some(&format!("{} Per-Frame Compute BGL", self.name)),
                     entries: &[
@@ -643,6 +656,26 @@ impl VisualEffect for MilkDropEffect {
                         },
                         wgpu::BindGroupLayoutEntry {
                             binding: 25,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 27,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 28,
                             visibility: wgpu::ShaderStages::COMPUTE,
                             ty: wgpu::BindingType::Buffer {
                                 ty: wgpu::BufferBindingType::Storage { read_only: false },
@@ -689,6 +722,14 @@ impl VisualEffect for MilkDropEffect {
                             wgpu::BindGroupEntry {
                                 binding: 25,
                                 resource: q_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 27,
+                                resource: mb_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 28,
+                                resource: gm_buf.as_entire_binding(),
                             },
                         ],
                     }));

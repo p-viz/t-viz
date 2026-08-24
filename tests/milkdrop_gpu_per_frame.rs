@@ -25,7 +25,7 @@ fn fixture() -> (String, String, Vec<(String, f32)>) {
 q1 = q1 + bass * 0.1 + 0.02;
 zoom = zoom + 0.001 * sin(time * 3);
 rot = rot * 0.99 + 0.0005;
-warp = if(above(q2, 1.0), warp * 0.98, 0.5);
+megabuf[7] = megabuf[7] + 0.5;\nwarp = if(above(q2, 1.0), warp * 0.98 + megabuf(7) * 0.001, 0.5);
 cx = 0.5 + 0.1 * sin(time);
 dy = q1 * -0.002;";
     let params = vec![
@@ -134,6 +134,26 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
                 },
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 27,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 28,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
         ],
     });
 
@@ -183,6 +203,21 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
 
+    // Megabuffer storage, zero-initialized on both sides (CPU engine starts
+    // with an empty map; GPU buffers start zeroed).
+    let mb_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("golden megabuf"),
+        size: 16384 * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let gm_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("golden gmegabuf"),
+        size: 16384 * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("golden bind group"),
         layout: &bgl,
@@ -194,6 +229,14 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
             wgpu::BindGroupEntry {
                 binding: 25,
                 resource: q_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 27,
+                resource: mb_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 28,
+                resource: gm_buf.as_entire_binding(),
             },
         ],
     });

@@ -1,13 +1,17 @@
-//! P3 geometry golden-diff: the shape + custom-wave portions of the vertex
-//! stream written by the GPU geometry compute pass must match the CPU
-//! engine's `evaluate_custom_geometry` output — positions, colors, ordering,
-//! and per-instance draw boundaries.
+//! P3 geometry golden-diff: the entire custom-geometry vertex stream
+//! (shapes, custom waves, builtin wave, motion vectors) written by the GPU
+//! geometry compute pass must match the CPU engine's
+//! `evaluate_custom_geometry` output — positions, colors, ordering, and
+//! draw boundaries.
 //!
 //! Fixture exercises: two shapes, multiple instances, cross-frame state
-//! (`pulse = pulse + 0.05` accumulation), border + thick outline; plus one
+//! (`pulse = pulse + 0.05` accumulation), border + thick outline; one
 //! custom wave with cross-frame state (`sw`), baked scaling/smoothing,
 //! waveform sampling from the uploaded `wave_data` buffer, and a per-point
-//! program mixing `value1/value2/sample` with persistent state.
+//! program mixing `value1/value2/sample` with persistent state; the
+//! builtin wave (mode 0 circle over the uploaded stereo waveform); and
+//! motion vectors driven by the per-frame-updated warp params in the Q
+//! storage.
 
 use t_viz::renderer::RenderConfig;
 use t_viz::shaders::load_shader_as_effect;
@@ -82,6 +86,9 @@ wavecode_0_smoothing=0.5
 wave_0_per_frame1=sw = sw + 0.05;
 wave_0_per_point1=x = value1;
 wave_0_per_point2=y = value2 + sw;
+mv_a=0.5
+mv_x=3
+mv_y=2
 shapecode_1_enabled=0
 wavecode_1_enabled=0
 ";
@@ -217,6 +224,39 @@ wavecode_1_enabled=0
         plan.push(dc.vertex_count);
         plan[0] += 1;
     }
+    // Builtin wave (slot 8) + motion vectors (slot 9): one entry per
+    // distinct range, deduplicating thick-outline duplicate calls.
+    let mut cursor = cpu_calls
+        .iter()
+        .zip(&cpu_sources)
+        .filter(|(_, s)| {
+            matches!(
+                s,
+                l_viz::GeomDrawSource::Shape(_) | l_viz::GeomDrawSource::Wave(_)
+            )
+        })
+        .map(|(c, _)| c.vertex_offset + c.vertex_count)
+        .max()
+        .unwrap_or(0);
+    let mut last: Option<(u32, u32)> = None;
+    for (dc, source) in cpu_calls.iter().zip(&cpu_sources) {
+        let slot = match source {
+            l_viz::GeomDrawSource::BuiltinWave => 8u32,
+            l_viz::GeomDrawSource::MotionVectors => 9u32,
+            _ => continue,
+        };
+        let key = (dc.vertex_offset, dc.vertex_count);
+        if last != Some(key) {
+            plan.push(slot);
+            plan.push(0);
+            plan.push(dc.vertex_offset);
+            plan.push(dc.vertex_count);
+            plan[0] += 1;
+            cursor = cursor.max(dc.vertex_offset + dc.vertex_count);
+            last = Some(key);
+        }
+    }
+    let _ = cursor;
 
     // ── GPU replay: per-frame Q dispatch + geometry dispatch, N frames ──
     let (gdev, gqueue) = device().expect("second GPU adapter");
@@ -387,13 +427,36 @@ wavecode_1_enabled=0
         ],
     });
 
-    // Aspect must match the engine's computation at 800x600; fwavescale at
-    // consts[2] must match the engine context default (1.0).
-    gqueue.write_buffer(
-        &consts_buf,
-        0,
-        bytemuck::cast_slice(&[0.75f32, 1.0f32, 1.0f32]),
-    );
+    // The consts block mirrors `MilkDropEffect::write_geometry_consts` with
+    // this fixture's defaults (audio rel bands are zero; aspect 800x600).
+    let mut consts = [0.0f32; 64];
+    consts[0] = 0.75;
+    consts[1] = 1.0;
+    consts[2] = 1.0;
+    consts[3] = W as f32;
+    consts[4] = H as f32;
+    consts[16] = 0.0; // nwavemode
+    consts[17] = 1.0; // wave_r
+    consts[18] = 1.0; // wave_g
+    consts[19] = 1.0; // wave_b
+    consts[20] = 0.5; // wave_x
+    consts[21] = 0.5; // wave_y
+    consts[22] = 0.8; // wave_a (fwavealpha default)
+    consts[23] = 0.0; // mystery
+    consts[24] = 1.0; // bmaximizewavecolor
+    consts[25] = 1.0; // brighten resolved
+    consts[30] = 0.75; // fwavesmoothing (clamped)
+    consts[31] = 0.75; // modwavealphastart
+    consts[32] = 0.95; // modwavealphaend
+    consts[39] = 0.0; // fshader
+    consts[40] = 3.0; // mv_x
+    consts[41] = 2.0; // mv_y
+    consts[42] = 0.9; // mv_l
+    consts[43] = 1.0; // mv_r
+    consts[44] = 1.0; // mv_g
+    consts[45] = 1.0; // mv_b
+    consts[46] = 0.5; // mv_a
+    gqueue.write_buffer(&consts_buf, 0, bytemuck::cast_slice(&consts));
     gqueue.write_buffer(&plan_buf, 0, bytemuck::cast_slice(&plan));
     // Wave audio upload — same ramp the CPU engine reads.
     let mut wave_data = [0.0f32; 2048];
@@ -443,15 +506,18 @@ wavecode_1_enabled=0
     staging.unmap();
     let gpu_flat: Vec<f32> = bytemuck::cast_slice(&bytes).to_vec();
 
-    // Compare the SHAPE + CUSTOM-WAVE region; trailing builtin-wave /
-    // motion-vector verts stay CPU-only this slice.
+    // Compare the ENTIRE GPU-computed stream: shapes, custom waves,
+    // builtin wave, and motion vectors.
     let max_vert = cpu_calls
         .iter()
         .zip(&cpu_sources)
         .filter(|(_, s)| {
             matches!(
                 s,
-                l_viz::GeomDrawSource::Shape(_) | l_viz::GeomDrawSource::Wave(_)
+                l_viz::GeomDrawSource::Shape(_)
+                    | l_viz::GeomDrawSource::Wave(_)
+                    | l_viz::GeomDrawSource::BuiltinWave
+                    | l_viz::GeomDrawSource::MotionVectors
             )
         })
         .map(|(c, _)| c.vertex_offset + c.vertex_count)

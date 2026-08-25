@@ -110,6 +110,8 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
             cached_per_pixel_wgsl: None,
             cached_geometry_wgsl: None,
             cached_geometry_state_slots: 0,
+            cached_geometry_structure_static: true,
+            cached_geometry_custom_covered: true,
             cached_per_frame_wgsl: None,
         });
     }
@@ -161,6 +163,8 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
         cached_per_frame_wgsl: None,
         cached_geometry_wgsl: None,
         cached_geometry_state_slots: 0,
+        cached_geometry_structure_static: true,
+        cached_geometry_custom_covered: true,
     })
 }
 
@@ -409,6 +413,8 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         cached_per_frame_wgsl: None,
         cached_geometry_wgsl: None,
         cached_geometry_state_slots: 0,
+        cached_geometry_structure_static: true,
+        cached_geometry_custom_covered: true,
     })
 }
 
@@ -554,6 +560,9 @@ pub fn load_shader_as_effect(
                         Ok(info) if !info.wgsl.is_empty() => {
                             shader_source.cached_geometry_wgsl = Some(info.wgsl.clone());
                             shader_source.cached_geometry_state_slots = info.state_slots;
+                            shader_source.cached_geometry_structure_static = info.structure_static;
+                            shader_source.cached_geometry_custom_covered =
+                                info.custom_generators_covered;
                             geometry_wgsl = Some((info.wgsl, info.state_slots));
                         }
                         Ok(_) => {}
@@ -649,7 +658,12 @@ pub fn load_shader_as_effect(
     if let crate::vis::dynamic_effect::DynamicEffect::MilkDrop(e) = &mut effect {
         e.set_per_frame_compute_wgsl(per_frame_compute_wgsl);
         if let Some((wgsl, slots)) = geometry_wgsl {
-            e.set_geometry_compute_wgsl(wgsl, slots);
+            e.set_geometry_compute_wgsl(
+                wgsl,
+                slots,
+                shader_source.cached_geometry_structure_static,
+                shader_source.cached_geometry_custom_covered,
+            );
         }
         if let Some(name) = texpack_texture {
             e.set_texpack_texture_name(Some(name));
@@ -843,6 +857,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             cached_per_pixel_wgsl: None,
             cached_geometry_wgsl: None,
             cached_geometry_state_slots: 0,
+            cached_geometry_structure_static: true,
+            cached_geometry_custom_covered: true,
             cached_per_frame_wgsl: None,
         };
 

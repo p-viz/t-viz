@@ -19,6 +19,15 @@ per_frame_3=warp = if(above(q2, 1.0), warp * 0.98, 0.5);
 per_pixel_1=zoom = zoom + 0.01*sin(rad*8);
 warp_1=`shader_body { ret = tex2D(sampler_main, uv).xyz; }
 comp_1=`shader_body { ret = tex2D(sampler_main, uv).xyz; }
+shapecode_0_enabled=1
+shapecode_0_sides=4
+shape_0_per_frame1=rad = rad + pulse*0.1;
+wavecode_0_enabled=1
+wavecode_0_samples=8
+wave_0_per_point1=x = value1;
+mv_a=0.5
+mv_x=2
+mv_y=2
 ";
 
 fn render_config() -> RenderConfig {
@@ -80,6 +89,14 @@ fn p1_compute_pipeline_active_when_flag_on() {
     assert!(
         milk.per_frame_compute_active(),
         "flag on: per-frame compute pipeline must be created"
+    );
+    assert!(
+        milk.geometry_compute_active(),
+        "flag on: geometry compute pipeline must be created (shape + wave + mv fixture)"
+    );
+    assert!(
+        milk.geometry_gpu_authoritative(),
+        "flag on: static-structure fixture must take the fallback-only flip"
     );
 
     // Smoke: flagged update() frames encode + submit the compute dispatch;

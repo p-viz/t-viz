@@ -108,6 +108,8 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
             cached_warp_wgsl: None,
             cached_comp_wgsl: None,
             cached_per_pixel_wgsl: None,
+            cached_geometry_wgsl: None,
+            cached_geometry_state_slots: 0,
             cached_per_frame_wgsl: None,
         });
     }
@@ -157,6 +159,8 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
         cached_comp_wgsl: None,
         cached_per_pixel_wgsl: None,
         cached_per_frame_wgsl: None,
+        cached_geometry_wgsl: None,
+        cached_geometry_state_slots: 0,
     })
 }
 
@@ -403,6 +407,8 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         cached_comp_wgsl: None,
         cached_per_pixel_wgsl: None,
         cached_per_frame_wgsl: None,
+        cached_geometry_wgsl: None,
+        cached_geometry_state_slots: 0,
     })
 }
 
@@ -421,6 +427,7 @@ pub fn load_shader_as_effect(
     let mut comp_wgsl = None;
     let mut per_pixel_wgsl = None;
     let mut per_frame_compute_wgsl = None;
+    let mut geometry_wgsl: Option<(String, u32)> = None;
     let mut isf_metadata = shader_source.isf_metadata.clone();
     let mut shadertoy_metadata = shader_source.shadertoy_metadata.clone();
     if isf_metadata.is_some() {
@@ -518,6 +525,29 @@ pub fn load_shader_as_effect(
                 // (T_VIZ_GPU_PER_FRAME=1); the CPU engine remains the
                 // geometry/wave/shape authority either way. Generated before
                 // `params` moves into the MathEngine.
+                // P3: geometry compute module for custom shapes (same flag).
+                {
+                    let mut shape_programs: [Option<String>; 4] = [None, None, None, None];
+                    for (i, eqs) in preset.custom_shape_per_frame_eqs.iter().enumerate() {
+                        if !eqs.is_empty() {
+                            shape_programs[i] = Some(eqs.join("\n"));
+                        }
+                    }
+                    match l_viz::render_milkdrop_geometry_wgsl(&shape_programs, &params) {
+                        Ok(info) if !info.wgsl.is_empty() => {
+                            shader_source.cached_geometry_wgsl = Some(info.wgsl.clone());
+                            shader_source.cached_geometry_state_slots = info.state_slots;
+                            geometry_wgsl = Some((info.wgsl, info.state_slots));
+                        }
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!(
+                            "geometry compute WGSL emission failed for '{}': {}",
+                            shader_source.name,
+                            e
+                        ),
+                    }
+                }
+
                 if !preset.per_frame_eqs.is_empty() {
                     match l_viz::render_milkdrop_per_frame_wgsl(
                         &preset.per_frame_eqs.join("\n"),
@@ -601,6 +631,9 @@ pub fn load_shader_as_effect(
     );
     if let crate::vis::dynamic_effect::DynamicEffect::MilkDrop(e) = &mut effect {
         e.set_per_frame_compute_wgsl(per_frame_compute_wgsl);
+        if let Some((wgsl, slots)) = geometry_wgsl {
+            e.set_geometry_compute_wgsl(wgsl, slots);
+        }
         if let Some(name) = texpack_texture {
             e.set_texpack_texture_name(Some(name));
         }
@@ -791,6 +824,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             cached_warp_wgsl: None,
             cached_comp_wgsl: None,
             cached_per_pixel_wgsl: None,
+            cached_geometry_wgsl: None,
+            cached_geometry_state_slots: 0,
             cached_per_frame_wgsl: None,
         };
 

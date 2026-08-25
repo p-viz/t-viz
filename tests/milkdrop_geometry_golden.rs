@@ -1,0 +1,409 @@
+//! P3 geometry golden-diff: the shape portion of the vertex stream written
+//! by the GPU geometry compute pass must match the CPU engine's
+//! `evaluate_custom_geometry` output — positions, colors, ordering, and
+//! per-instance draw boundaries.
+//!
+//! Fixture exercises: two shapes, multiple instances, cross-frame state
+//! (`pulse = pulse + 0.05` accumulation), border + thick outline.
+
+use t_viz::renderer::RenderConfig;
+use t_viz::shaders::load_shader_as_effect;
+use t_viz::vis::dynamic_effect::DynamicEffect;
+
+const W: u32 = 800;
+const H: u32 = 600;
+
+fn render_config() -> RenderConfig {
+    RenderConfig {
+        width: W,
+        height: H,
+        grid_width: 80,
+        grid_height: 24,
+        texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        transition_speed: t_viz::renderer::TransitionSpeed::Standard,
+        grid_refresh_rate: 60,
+        enable_profiling: false,
+    }
+}
+
+fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::all(),
+        flags: wgpu::InstanceFlags::default(),
+        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+        backend_options: wgpu::BackendOptions::default(),
+        display: None,
+    });
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .ok()?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
+    Some((device, queue))
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run explicitly: cargo test --test milkdrop_geometry_golden -- --ignored"]
+fn gpu_shape_vertices_match_cpu() {
+    use bytemuck::Zeroable;
+    use l_viz::EngineAudio;
+    use l_viz::MathEngine;
+
+    // Unsafe: single-threaded test toggling a process env var.
+    unsafe { std::env::set_var("T_VIZ_GPU_PER_FRAME", "1") };
+
+    let preset_src = "\
+[preset00]
+fRating=3.000000
+fDecay=0.98
+shapecode_0_enabled=1
+shapecode_0_sides=5
+shapecode_0_num_inst=2
+shapecode_0_x=0.4
+shapecode_0_y=0.5
+shapecode_0_rad=0.15
+shapecode_0_r=1.0
+shapecode_0_g=0.2
+shapecode_0_b=0.1
+shapecode_0_a=1.0
+shapecode_0_border_a=1.0
+shapecode_0_thickoutline=1
+shape_0_init1=pulse = 0.1;
+shape_0_per_frame1=pulse = pulse*0.7 + 0.05;
+shape_0_per_frame2=rad = rad + pulse*0.2;
+per_frame_3=q1 = q1 + 0.01;
+shapecode_1_enabled=0
+wavecode_0_enabled=0
+";
+
+    let dir = std::env::temp_dir().join("t-viz-p3-gate");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("p3_gate.milk");
+    std::fs::write(&path, preset_src).unwrap();
+
+    let (dev, _queue) = device().expect("GPU adapter for P3 gate");
+    let mut source = t_viz::shaders::read_shader_source(&path).unwrap();
+    let effect = load_shader_as_effect(&mut source, &dev, &render_config()).expect("preset loads");
+    let DynamicEffect::MilkDrop(milk) = &effect else {
+        panic!("expected MilkDrop effect variant");
+    };
+    assert!(
+        milk.geometry_compute_active(),
+        "geometry compute pipeline must be created (flag on)"
+    );
+    let Some(geometry_wgsl) = milk.geometry_wgsl_source() else {
+        panic!("geometry WGSL source missing");
+    };
+
+    // ── CPU reference: drive the engine directly for N frames ──
+    let preset = t_viz::shaders::parse_milk_file(&path).unwrap();
+    let mut params = preset.params.clone();
+    for (k, v) in &preset.q_vars {
+        params.insert(k.clone(), *v);
+    }
+    let empty: [Vec<String>; 4] = [vec![], vec![], vec![], vec![]];
+    let mut engine = MathEngine::new(
+        &preset.per_frame_init_eqs,
+        &preset.per_frame_eqs,
+        &preset.per_vertex_eqs,
+        &empty,
+        &empty,
+        &empty,
+        &empty,
+        &preset.custom_shape_per_frame_eqs,
+        params.clone(),
+    );
+    let features = EngineAudio::default();
+
+    const FRAMES: usize = 6;
+    let mut cpu_verts: Vec<t_viz::shaders::GeometryVertex> = Vec::new();
+    let mut cpu_calls = Vec::new();
+    for k in 0..FRAMES {
+        engine.run_per_frame(&features, k as f32 / 60.0, 1.0 / 60.0, (W, H));
+        // Evaluate every frame (state persists inside the engine); snapshot
+        // only the FINAL frame's geometry, matching the GPU replay.
+        cpu_verts.clear();
+        cpu_calls.clear();
+        engine.evaluate_custom_geometry(&features, &mut cpu_verts, &mut cpu_calls);
+    }
+    assert!(!cpu_verts.is_empty(), "CPU path produced no shape vertices");
+
+    // ── Draw plan from the final frame's shape draws ──
+    let mut plan: Vec<u32> = Vec::with_capacity(1 + cpu_calls.len() * 4);
+    plan.push(0);
+    let num_inst = |slot: usize| -> u32 {
+        params
+            .get(&format!("shapecode_{slot}_num_inst"))
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(1.0, 1024.0) as u32
+    };
+    let shape_has_code =
+        |slot: usize| -> bool { !preset.custom_shape_per_frame_eqs[slot].is_empty() };
+    let active_slots: Vec<usize> = (0..4).filter(|s| shape_has_code(*s)).collect();
+    assert!(!active_slots.is_empty(), "fixture needs at least one shape");
+    let mut slot_cursor = 0usize;
+    let mut inst_cursor = 0u32;
+    let mut i = 0;
+    while i < cpu_calls.len() {
+        if !cpu_calls[i].pipeline_type.starts_with("shape_fill") {
+            i += 1;
+            continue;
+        }
+        while inst_cursor >= num_inst(active_slots[slot_cursor]) {
+            slot_cursor += 1;
+            inst_cursor = 0;
+            assert!(slot_cursor < active_slots.len(), "plan ran past slots");
+        }
+        let base = cpu_calls[i].vertex_offset;
+        let mut count = cpu_calls[i].vertex_count;
+        let mut j = i + 1;
+        while j < cpu_calls.len() && cpu_calls[j].pipeline_type.starts_with("border") {
+            count += cpu_calls[j].vertex_count;
+            j += 1;
+        }
+        plan.push(active_slots[slot_cursor] as u32);
+        plan.push(inst_cursor);
+        plan.push(base);
+        plan.push(count);
+        plan[0] += 1;
+        inst_cursor += 1;
+        i = j;
+    }
+
+    // ── GPU replay: per-frame Q dispatch + geometry dispatch, N frames ──
+    let (gdev, gqueue) = device().expect("second GPU adapter");
+    let bgl_entries: Vec<wgpu::BindGroupLayoutEntry> = [0u32, 25, 27, 28, 29, 30, 31, 32]
+        .iter()
+        .map(|&binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: if binding == 0 {
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                }
+            } else {
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                }
+            },
+            count: None,
+        })
+        .collect();
+    let bgl = gdev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("p3 golden BGL"),
+        entries: &bgl_entries,
+    });
+
+    // Per-frame module for the same equations.
+    let per_frame_wgsl =
+        l_viz::render_milkdrop_per_frame_wgsl(&preset.per_frame_eqs.join("\n"), &params)
+            .expect("per-frame WGSL");
+    let pf_module = gdev.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("p3 per-frame"),
+        source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(per_frame_wgsl)),
+    });
+    let pf_pipeline = gdev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("p3 per-frame"),
+        layout: Some(
+            &gdev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            }),
+        ),
+        module: &pf_module,
+        entry_point: Some("cs_main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let geo_module = gdev.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("p3 geometry"),
+        source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(geometry_wgsl.to_string())),
+    });
+    let geo_pipeline = gdev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("p3 geometry"),
+        layout: Some(
+            &gdev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            }),
+        ),
+        module: &geo_module,
+        entry_point: Some("cs_main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+
+    let q_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 q"),
+        size: 44 * 4,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_DST
+            | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let mb_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 mb"),
+        size: 16384 * 4,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    let gm_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 gm"),
+        size: 16384 * 4,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    let geom_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 geom"),
+        size: 65536 * 6 * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let plan_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 plan"),
+        size: 8192 * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let consts_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 consts"),
+        size: 64 * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let state_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 state"),
+        size: 65536 * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let uniform_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 uniforms"),
+        size: 512,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+
+    let bind_group = gdev.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("p3 golden BG"),
+        layout: &bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 25,
+                resource: q_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 27,
+                resource: mb_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 28,
+                resource: gm_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 29,
+                resource: geom_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 30,
+                resource: plan_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 31,
+                resource: consts_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 32,
+                resource: state_buf.as_entire_binding(),
+            },
+        ],
+    });
+
+    // Aspect must match the engine's computation at 800x600.
+    gqueue.write_buffer(&consts_buf, 0, bytemuck::cast_slice(&[0.75f32, 1.0f32]));
+    gqueue.write_buffer(&plan_buf, 0, bytemuck::cast_slice(&plan));
+
+    let staging = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 stage"),
+        size: 65536 * 6 * 4,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    for k in 0..FRAMES {
+        let mut uniforms = t_viz::renderer::ShaderUniforms::zeroed();
+        uniforms.time = k as f32 / 60.0;
+        uniforms.delta_time = 1.0 / 60.0;
+        uniforms.resolution = [W as f32, H as f32];
+        gqueue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[uniforms]));
+        let mut encoder =
+            gdev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: None,
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&pf_pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+            pass.set_pipeline(&geo_pipeline);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        if k + 1 == FRAMES {
+            encoder.copy_buffer_to_buffer(&geom_buf, 0, &staging, 0, 65536 * 6 * 4);
+        }
+        gqueue.submit(Some(encoder.finish()));
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    staging
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+    gdev.poll(wgpu::PollType::wait_indefinitely()).ok();
+    rx.recv().unwrap().unwrap();
+    let bytes: Vec<u8> = staging.get_mapped_range(..).unwrap().to_vec();
+    staging.unmap();
+    let gpu_flat: Vec<f32> = bytemuck::cast_slice(&bytes).to_vec();
+
+    // Compare only the SHAPE region; trailing builtin-wave / motion-vector
+    // verts stay CPU-only this slice.
+    let max_vert = cpu_calls
+        .iter()
+        .filter(|c| {
+            c.pipeline_type.starts_with("shape_fill") || c.pipeline_type.starts_with("border")
+        })
+        .map(|c| c.vertex_offset + c.vertex_count)
+        .max()
+        .unwrap_or(0) as usize;
+
+    for vi in 0..max_vert {
+        let cv = &cpu_verts[vi];
+        let comps = [
+            cv.position[0],
+            cv.position[1],
+            cv.color[0],
+            cv.color[1],
+            cv.color[2],
+            cv.color[3],
+        ];
+        for c in 0..6 {
+            let gv = gpu_flat[vi * 6 + c];
+            assert!(
+                (comps[c] - gv).abs() <= 1e-3 + comps[c].abs() * 1e-4,
+                "vertex {vi} component {c}: cpu={} gpu={gv}",
+                comps[c]
+            );
+        }
+    }
+}

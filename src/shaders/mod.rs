@@ -81,4 +81,7 @@ pub struct ShaderSource {
     pub cached_per_pixel_wgsl: Option<String>,
     /// P1 per-frame compute module (flag-gated; see RENDER-CONTRACT 2.1).
     pub cached_per_frame_wgsl: Option<String>,
+    /// P3 geometry compute module + required shape_state slots.
+    pub cached_geometry_wgsl: Option<String>,
+    pub cached_geometry_state_slots: u32,
 }

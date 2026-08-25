@@ -17,6 +17,13 @@ use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
+/// GPU-side buffers for the P3 geometry compute pass.
+struct GeometryComputeBuffers {
+    geom: wgpu::Buffer,
+    plan: wgpu::Buffer,
+    consts: wgpu::Buffer,
+}
+
 pub struct MilkDropEffect {
     name: String,
     bind_group_layout: Option<wgpu::BindGroupLayout>,
@@ -78,11 +85,78 @@ pub struct MilkDropEffect {
     per_frame_compute_wgsl: Option<String>,
     per_frame_compute_pipeline: Option<wgpu::ComputePipeline>,
     per_frame_bind_group: Option<wgpu::BindGroup>,
+    /// P3 geometry compute module + required state slots.
+    geometry_compute_wgsl: Option<(String, u32)>,
+    geometry_pipeline: Option<wgpu::ComputePipeline>,
+    geometry_bind_group: Option<wgpu::BindGroup>,
+    geometry_buffers: Option<GeometryComputeBuffers>,
     /// Device handle (cheap Arc clone) so update() can encode the P1 compute pass.
     device: Option<wgpu::Device>,
 }
 
 impl MilkDropEffect {
+    /// Build the geometry draw-plan buffer contents from the CPU engine's
+    /// authoritative draw-call list: one entry per (shape, instance) in
+    /// exact CPU emission order, as `[slot, inst, base_vertex, vert_count]`
+    /// quads preceded by an entry count header. Shape slots are resolved by
+    /// scanning `shapecode_N_enabled` in slot order against the running
+    /// instance cursor.
+    fn build_geometry_plan(&self, geom_draw_calls: &[DynamicDrawCall]) -> Vec<u32> {
+        let mut plan: Vec<u32> = Vec::with_capacity(1 + geom_draw_calls.len() * 4);
+        // (enabled?, num_inst) per slot — resolve slot for each fill group.
+        let mut slot_iter: Vec<(bool, u32)> = (0..4)
+            .map(|s| {
+                (
+                    self.math_engine
+                        .get_param_float(&format!("shapecode_{s}_enabled"), 0.0)
+                        != 0.0,
+                    self.math_engine
+                        .get_param_float(&format!("shapecode_{s}_num_inst"), 1.0)
+                        .clamp(1.0, 1024.0) as u32,
+                )
+            })
+            .collect();
+        let mut cursor_slot = 0usize;
+        let mut cursor_inst = 0u32;
+
+        plan.push(0); // header patched after collection
+        let mut i = 0;
+        while i < geom_draw_calls.len() {
+            let dc = &geom_draw_calls[i];
+            if !dc.pipeline_type.starts_with("shape_fill") {
+                i += 1;
+                continue;
+            }
+            // Advance to the next enabled slot that still has instances.
+            while cursor_slot < 4 && cursor_inst >= slot_iter[cursor_slot].1 {
+                cursor_slot += 1;
+                cursor_inst = 0;
+            }
+            if cursor_slot >= 4 {
+                break;
+            }
+            // Accumulate all draws belonging to this instance (fill +
+            // border [+ thick]) until the next shape_fill or end.
+            let base = dc.vertex_offset;
+            let mut count = dc.vertex_count;
+            let mut j = i + 1;
+            while j < geom_draw_calls.len()
+                && geom_draw_calls[j].pipeline_type.starts_with("border")
+            {
+                count += geom_draw_calls[j].vertex_count;
+                j += 1;
+            }
+            plan.push(cursor_slot as u32);
+            plan.push(cursor_inst);
+            plan.push(base);
+            plan.push(count);
+            plan[0] += 1;
+            cursor_inst += 1;
+            i = j;
+        }
+        plan
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         name: impl Into<String>,
@@ -139,6 +213,10 @@ impl MilkDropEffect {
             per_frame_compute_wgsl: None,
             per_frame_compute_pipeline: None,
             per_frame_bind_group: None,
+            geometry_compute_wgsl: None,
+            geometry_pipeline: None,
+            geometry_bind_group: None,
+            geometry_buffers: None,
             device: None,
         }
     }
@@ -147,6 +225,13 @@ impl MilkDropEffect {
     /// Call before `init()`.
     pub fn set_per_frame_compute_wgsl(&mut self, wgsl: Option<String>) {
         self.per_frame_compute_wgsl = wgsl;
+    }
+
+    /// Attach the P3 geometry compute module (generated at load time).
+    /// `state_slots` sizes the persistent shape-state buffer. Call before
+    /// `init()`.
+    pub fn set_geometry_compute_wgsl(&mut self, wgsl: String, state_slots: u32) {
+        self.geometry_compute_wgsl = Some((wgsl, state_slots));
     }
 
     /// Whether the experimental GPU per-frame path is enabled
@@ -158,6 +243,18 @@ impl MilkDropEffect {
         })
     }
 
+    /// Introspection (tests/diagnostics): whether the P3 geometry compute
+    /// pipeline was created.
+    pub fn geometry_compute_active(&self) -> bool {
+        self.geometry_pipeline.is_some()
+    }
+
+    /// Introspection (tests/diagnostics): the geometry compute WGSL source.
+    pub fn geometry_wgsl_source(&self) -> Option<&str> {
+        self.geometry_compute_wgsl
+            .as_ref()
+            .map(|(wgsl, _)| wgsl.as_str())
+    }
     /// Whether the P1 per-frame compute pipeline was created for this
     /// effect (requires per-frame equations + `T_VIZ_GPU_PER_FRAME` enabled
     /// at init time). Introspection for tests and hosts.
@@ -622,25 +719,28 @@ impl VisualEffect for MilkDropEffect {
         // P1 per-frame compute path (flag-gated). The module reads the shared
         // uniform block @0 and rewrites the Q storage @25; the CPU engine
         // still runs and its values are what this pass starts from.
+
+        // Megabuffer storage (contract extension): 16384 slots each; shared
+        // by the per-frame and geometry compute passes.
+        let mb_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(&format!("{} Megabuf", self.name)),
+            size: 16384 * 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let gm_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(&format!("{} Gmegabuf", self.name)),
+            size: 16384 * 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         if Self::gpu_per_frame_enabled() {
             if let (Some(wgsl), Some(ubo), Some(q_buf)) = (
                 self.per_frame_compute_wgsl.clone(),
                 self.uniform_buffer.as_ref(),
                 self.milkdrop_uniform_buffer.as_ref(),
             ) {
-                // Megabuffer storage (contract extension): 16384 slots each.
-                let mb_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(&format!("{} Megabuf", self.name)),
-                    size: 16384 * 4,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                let gm_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(&format!("{} Gmegabuf", self.name)),
-                    size: 16384 * 4,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
                 let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some(&format!("{} Per-Frame Compute BGL", self.name)),
                     entries: &[
@@ -735,6 +835,122 @@ impl VisualEffect for MilkDropEffect {
                     }));
                 self.per_frame_compute_pipeline = Some(pipeline);
                 tracing::info!("preset '{}': GPU per-frame compute active", self.name);
+            }
+        }
+
+        // P3 geometry compute path (same flag). Writes the shape portion of
+        // the vertex stream into a GPU-side f32 buffer using the CPU draw
+        // plan; persistent shape state lives in its own storage buffer.
+        if Self::gpu_per_frame_enabled() {
+            if let (Some((wgsl, state_slots)), Some(ubo), Some(q_buf)) = (
+                self.geometry_compute_wgsl.clone(),
+                self.uniform_buffer.as_ref(),
+                self.milkdrop_uniform_buffer.as_ref(),
+            ) {
+                let geom_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("{} Geom Vertices (GPU)", self.name)),
+                    size: 65536 * 6 * 4,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                });
+                let plan_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("{} Geom Plan", self.name)),
+                    size: 8192 * 4,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let consts_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("{} Geom Consts", self.name)),
+                    size: 64 * 4,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let state_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("{} Shape State", self.name)),
+                    size: (state_slots.max(1) as u64 * 4).max(4),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(&format!("{} Geometry Compute BGL", self.name)),
+                    entries: &[0u32, 25, 27, 28, 29, 30, 31, 32]
+                        .iter()
+                        .map(|&binding| match binding {
+                            0 => wgpu::BindGroupLayoutEntry {
+                                binding,
+                                visibility: wgpu::ShaderStages::COMPUTE,
+                                ty: wgpu::BindingType::Buffer {
+                                    ty: wgpu::BufferBindingType::Uniform,
+                                    has_dynamic_offset: false,
+                                    min_binding_size: None,
+                                },
+                                count: None,
+                            },
+                            b if b == 25 || b == 27 || b == 28 || b >= 29 => {
+                                wgpu::BindGroupLayoutEntry {
+                                    binding: b,
+                                    visibility: wgpu::ShaderStages::COMPUTE,
+                                    ty: wgpu::BindingType::Buffer {
+                                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                                        has_dynamic_offset: false,
+                                        min_binding_size: None,
+                                    },
+                                    count: None,
+                                }
+                            }
+                            _ => unreachable!(),
+                        })
+                        .collect::<Vec<_>>(),
+                });
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(&format!("{} Geometry Compute", self.name)),
+                    source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(wgsl)),
+                });
+                let pipeline_layout =
+                    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some(&format!("{} Geometry Compute Layout", self.name)),
+                        bind_group_layouts: &[Some(&bgl)],
+                        immediate_size: 0,
+                    });
+                // WGSL was naga-validated by the facade composer.
+                let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(&format!("{} Geometry Compute Pipeline", self.name)),
+                    layout: Some(&pipeline_layout),
+                    module: &module,
+                    entry_point: Some("cs_main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
+                let resources: [(u32, &wgpu::Buffer); 8] = [
+                    (0, ubo),
+                    (25, q_buf),
+                    (27, &mb_buf),
+                    (28, &gm_buf),
+                    (29, &geom_buf),
+                    (30, &plan_buf),
+                    (31, &consts_buf),
+                    (32, &state_buf),
+                ];
+                self.geometry_bind_group = Some(
+                    device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some(&format!("{} Geometry Compute BG", self.name)),
+                        layout: &bgl,
+                        entries: &resources
+                            .iter()
+                            .map(|(b, buf)| wgpu::BindGroupEntry {
+                                binding: *b,
+                                resource: buf.as_entire_binding(),
+                            })
+                            .collect::<Vec<_>>(),
+                    }),
+                );
+                self.geometry_pipeline = Some(pipeline);
+                self.geometry_buffers = Some(GeometryComputeBuffers {
+                    geom: geom_buf,
+                    plan: plan_buf,
+                    consts: consts_buf,
+                });
+                tracing::info!("preset '{}': GPU geometry compute active", self.name);
             }
         }
 
@@ -1402,26 +1618,70 @@ impl VisualEffect for MilkDropEffect {
             bytemuck::cast_slice(&features.bins),
         );
 
-        // P1 GPU per-frame pass: runs after the CPU engine's writes on the
-        // queue timeline, so the Q storage ends up holding the compute
-        // result for every consumer this frame (flag-gated; CPU engine stays
-        // authoritative for geometry/waves/shapes).
-        if let (Some(device), Some(pipeline), Some(bind_group)) = (
-            self.device.as_ref(),
-            self.per_frame_compute_pipeline.as_ref(),
-            self.per_frame_bind_group.as_ref(),
-        ) {
+        // P1 GPU per-frame pass + P3 geometry pass: run after the CPU
+        // engine's writes on the queue timeline, submitted in dependency
+        // order (per-frame Q → geometry vertices) inside one encoder.
+        // Flag-gated; the CPU engine stays authoritative for the draw plan.
+        if let (Some(device), Some(bind_group)) =
+            (self.device.as_ref(), self.per_frame_bind_group.as_ref())
+        {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some(&format!("{} Per-Frame Compute", self.name)),
+                label: Some(&format!("{} GPU Compute", self.name)),
             });
-            {
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some(&format!("{} Per-Frame Compute Pass", self.name)),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, Some(bind_group), &[]);
-                pass.dispatch_workgroups(1, 1, 1);
+            if let Some(pipeline) = self.per_frame_compute_pipeline.as_ref() {
+                {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some(&format!("{} Per-Frame Compute Pass", self.name)),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, Some(bind_group), &[]);
+                    pass.dispatch_workgroups(1, 1, 1);
+                }
+            }
+
+            // P3 geometry pass: upload plan + consts from the CPU draw list,
+            // then dispatch. The kernel overwrites exactly the vertex ranges
+            // the CPU already wrote (same base offsets), so draw calls are
+            // unchanged.
+            if let (Some(gp), Some(gbg), Some(gbufs)) = (
+                self.geometry_pipeline.as_ref(),
+                self.geometry_bind_group.as_ref(),
+                self.geometry_buffers.as_ref(),
+            ) {
+                let plan = self.build_geometry_plan(&self.geom_draw_calls);
+                queue.write_buffer(&gbufs.plan, 0, bytemuck::cast_slice(&plan));
+
+                let w = resolution.0.max(1) as f64;
+                let h = resolution.1.max(1) as f64;
+                let mut consts = [0.0f32; 64];
+                consts[0] = if w > 0.0 && h > 0.0 {
+                    (h / w).min(1.0)
+                } else {
+                    1.0
+                } as f32;
+                consts[1] = if w > 0.0 && h > 0.0 {
+                    (w / h).min(1.0)
+                } else {
+                    1.0
+                } as f32;
+                for i in 0..8u32 {
+                    consts[7 + i as usize] = self
+                        .math_engine
+                        .get_param_float(&format!("t{}", i + 1), 0.0)
+                        as f32;
+                }
+                queue.write_buffer(&gbufs.consts, 0, bytemuck::cast_slice(&consts));
+
+                {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some(&format!("{} Geometry Compute Pass", self.name)),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(gp);
+                    pass.set_bind_group(0, Some(gbg), &[]);
+                    pass.dispatch_workgroups(1, 1, 1);
+                }
             }
             queue.submit(std::iter::once(encoder.finish()));
         }

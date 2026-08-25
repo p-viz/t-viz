@@ -50,7 +50,12 @@ fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
     Some((device, queue))
 }
 
+/// The two tests toggle the same process env var; serialize them so parallel
+/// test threads can't race the flag between set_var and load.
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn load_with_flag(flag: &str, dev: &wgpu::Device) -> Result<DynamicEffect, String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: single-threaded test; no other readers of this var.
     unsafe { std::env::set_var("T_VIZ_GPU_PER_FRAME", flag) };
 

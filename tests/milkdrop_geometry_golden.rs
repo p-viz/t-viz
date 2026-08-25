@@ -1,10 +1,13 @@
-//! P3 geometry golden-diff: the shape portion of the vertex stream written
-//! by the GPU geometry compute pass must match the CPU engine's
-//! `evaluate_custom_geometry` output — positions, colors, ordering, and
-//! per-instance draw boundaries.
+//! P3 geometry golden-diff: the shape + custom-wave portions of the vertex
+//! stream written by the GPU geometry compute pass must match the CPU
+//! engine's `evaluate_custom_geometry` output — positions, colors, ordering,
+//! and per-instance draw boundaries.
 //!
 //! Fixture exercises: two shapes, multiple instances, cross-frame state
-//! (`pulse = pulse + 0.05` accumulation), border + thick outline.
+//! (`pulse = pulse + 0.05` accumulation), border + thick outline; plus one
+//! custom wave with cross-frame state (`sw`), baked scaling/smoothing,
+//! waveform sampling from the uploaded `wave_data` buffer, and a per-point
+//! program mixing `value1/value2/sample` with persistent state.
 
 use t_viz::renderer::RenderConfig;
 use t_viz::shaders::load_shader_as_effect;
@@ -72,8 +75,15 @@ shape_0_init1=pulse = 0.1;
 shape_0_per_frame1=pulse = pulse*0.7 + 0.05;
 shape_0_per_frame2=rad = rad + pulse*0.2;
 per_frame_3=q1 = q1 + 0.01;
+wavecode_0_enabled=1
+wavecode_0_samples=16
+wavecode_0_scaling=1.5
+wavecode_0_smoothing=0.5
+wave_0_per_frame1=sw = sw + 0.05;
+wave_0_per_point1=x = value1;
+wave_0_per_point2=y = value2 + sw;
 shapecode_1_enabled=0
-wavecode_0_enabled=0
+wavecode_1_enabled=0
 ";
 
     let dir = std::env::temp_dir().join("t-viz-p3-gate");
@@ -106,27 +116,51 @@ wavecode_0_enabled=0
         &preset.per_frame_init_eqs,
         &preset.per_frame_eqs,
         &preset.per_vertex_eqs,
-        &empty,
-        &empty,
-        &empty,
+        &preset.custom_wave_init_eqs,
+        &preset.custom_wave_per_frame_eqs,
+        &preset.custom_wave_per_point_eqs,
         &empty,
         &preset.custom_shape_per_frame_eqs,
         params.clone(),
     );
-    let features = EngineAudio::default();
+    // Ramped stereo waveform so the smoothing/normalization math is actually
+    // exercised (constant input would hide coefficient errors).
+    let mut features = EngineAudio::default();
+    for i in 0..512 {
+        features.waveform_l[i] = 0.5 * (i as f32 / 511.0);
+        features.waveform_r[i] = -0.25 * (i as f32 / 511.0);
+    }
 
     const FRAMES: usize = 6;
     let mut cpu_verts: Vec<t_viz::shaders::GeometryVertex> = Vec::new();
     let mut cpu_calls = Vec::new();
+    let mut cpu_sources: Vec<l_viz::GeomDrawSource> = Vec::new();
     for k in 0..FRAMES {
         engine.run_per_frame(&features, k as f32 / 60.0, 1.0 / 60.0, (W, H));
         // Evaluate every frame (state persists inside the engine); snapshot
         // only the FINAL frame's geometry, matching the GPU replay.
         cpu_verts.clear();
         cpu_calls.clear();
-        engine.evaluate_custom_geometry(&features, &mut cpu_verts, &mut cpu_calls);
+        cpu_sources.clear();
+        engine.evaluate_custom_geometry_with_sources(
+            &features,
+            &mut cpu_verts,
+            &mut cpu_calls,
+            &mut cpu_sources,
+        );
     }
-    assert!(!cpu_verts.is_empty(), "CPU path produced no shape vertices");
+    assert!(
+        cpu_calls
+            .iter()
+            .any(|c| c.pipeline_type.starts_with("shape_fill")),
+        "CPU path produced no shape vertices"
+    );
+    assert!(
+        cpu_sources
+            .iter()
+            .any(|s| matches!(s, l_viz::GeomDrawSource::Wave(0))),
+        "CPU path produced no custom-wave draw"
+    );
 
     // ── Draw plan from the final frame's shape draws ──
     let mut plan: Vec<u32> = Vec::with_capacity(1 + cpu_calls.len() * 4);
@@ -170,10 +204,23 @@ wavecode_0_enabled=0
         inst_cursor += 1;
         i = j;
     }
+    // Custom-wave entry: slot 4 (wave 0), single instance.
+    if let Some((w_idx, _)) = cpu_sources
+        .iter()
+        .enumerate()
+        .find(|(_, s)| matches!(s, l_viz::GeomDrawSource::Wave(0)))
+    {
+        let dc = &cpu_calls[w_idx];
+        plan.push(4);
+        plan.push(0);
+        plan.push(dc.vertex_offset);
+        plan.push(dc.vertex_count);
+        plan[0] += 1;
+    }
 
     // ── GPU replay: per-frame Q dispatch + geometry dispatch, N frames ──
     let (gdev, gqueue) = device().expect("second GPU adapter");
-    let bgl_entries: Vec<wgpu::BindGroupLayoutEntry> = [0u32, 25, 27, 28, 29, 30, 31, 32]
+    let bgl_entries: Vec<wgpu::BindGroupLayoutEntry> = [0u32, 25, 27, 28, 29, 30, 31, 32, 33]
         .iter()
         .map(|&binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -284,6 +331,12 @@ wavecode_0_enabled=0
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    let wave_data_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("p3 wave data"),
+        size: 2048 * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let uniform_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 uniforms"),
         size: 512,
@@ -327,12 +380,26 @@ wavecode_0_enabled=0
                 binding: 32,
                 resource: state_buf.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 33,
+                resource: wave_data_buf.as_entire_binding(),
+            },
         ],
     });
 
-    // Aspect must match the engine's computation at 800x600.
-    gqueue.write_buffer(&consts_buf, 0, bytemuck::cast_slice(&[0.75f32, 1.0f32]));
+    // Aspect must match the engine's computation at 800x600; fwavescale at
+    // consts[2] must match the engine context default (1.0).
+    gqueue.write_buffer(
+        &consts_buf,
+        0,
+        bytemuck::cast_slice(&[0.75f32, 1.0f32, 1.0f32]),
+    );
     gqueue.write_buffer(&plan_buf, 0, bytemuck::cast_slice(&plan));
+    // Wave audio upload — same ramp the CPU engine reads.
+    let mut wave_data = [0.0f32; 2048];
+    wave_data[1024..1536].copy_from_slice(&features.waveform_l);
+    wave_data[1536..2048].copy_from_slice(&features.waveform_r);
+    gqueue.write_buffer(&wave_data_buf, 0, bytemuck::cast_slice(&wave_data));
 
     let staging = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 stage"),
@@ -376,16 +443,21 @@ wavecode_0_enabled=0
     staging.unmap();
     let gpu_flat: Vec<f32> = bytemuck::cast_slice(&bytes).to_vec();
 
-    // Compare only the SHAPE region; trailing builtin-wave / motion-vector
-    // verts stay CPU-only this slice.
+    // Compare the SHAPE + CUSTOM-WAVE region; trailing builtin-wave /
+    // motion-vector verts stay CPU-only this slice.
     let max_vert = cpu_calls
         .iter()
-        .filter(|c| {
-            c.pipeline_type.starts_with("shape_fill") || c.pipeline_type.starts_with("border")
+        .zip(&cpu_sources)
+        .filter(|(_, s)| {
+            matches!(
+                s,
+                l_viz::GeomDrawSource::Shape(_) | l_viz::GeomDrawSource::Wave(_)
+            )
         })
-        .map(|c| c.vertex_offset + c.vertex_count)
+        .map(|(c, _)| c.vertex_offset + c.vertex_count)
         .max()
         .unwrap_or(0) as usize;
+    assert!(max_vert > 0, "no GPU-compared vertices");
 
     for vi in 0..max_vert {
         let cv = &cpu_verts[vi];

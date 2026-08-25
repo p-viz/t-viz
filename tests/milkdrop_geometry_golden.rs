@@ -288,7 +288,7 @@ wavecode_1_enabled=0
 
     // Per-frame module for the same equations.
     let per_frame_wgsl =
-        l_viz::render_milkdrop_per_frame_wgsl(&preset.per_frame_eqs.join("\n"), &params)
+        l_viz::render_milkdrop_per_frame_wgsl(&preset.per_frame_eqs.join("\n"), &params, None)
             .expect("per-frame WGSL");
     let pf_module = gdev.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("p3 per-frame"),

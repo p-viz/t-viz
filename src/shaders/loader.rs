@@ -575,9 +575,18 @@ pub fn load_shader_as_effect(
                 }
 
                 if !preset.per_frame_eqs.is_empty() {
+                    // Per-vertex equations fold into the same dispatch
+                    // (center-vertex semantics), letting update() skip the
+                    // CPU engine's generate_warp_mesh entirely under the flag.
+                    let per_vertex_src = if preset.per_vertex_eqs.is_empty() {
+                        None
+                    } else {
+                        Some(preset.per_vertex_eqs.join("\n"))
+                    };
                     match l_viz::render_milkdrop_per_frame_wgsl(
                         &preset.per_frame_eqs.join("\n"),
                         &params,
+                        per_vertex_src.as_deref(),
                     ) {
                         Ok(w) if !w.is_empty() => {
                             shader_source.cached_per_frame_wgsl = Some(w.clone());

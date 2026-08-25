@@ -3,6 +3,13 @@
 //! match the migrated CPU [`MathEngine`] over the Q block
 //! (`array<f32, 44>`, contract binding 25).
 //!
+//! The fixture also carries `per_vertex_*` equations, which the GPU module
+//! evaluates at the representative center vertex after the per-frame
+//! results are stored — matching the CPU engine's `generate_warp_mesh`
+//! propagation of the nine warp params into context. The CPU reference
+//! therefore runs `run_per_frame` + `generate_warp_mesh` before each
+//! snapshot.
+//!
 //! Scope guards (documented codegen deviations): the fixture avoids
 //! `rand()`, `loop()/while()`, megabuf, and user variables that persist
 //! across frames — only q-vars and the nine warp-relevant standard params
@@ -19,7 +26,7 @@ const H: u32 = 600;
 const DT: f32 = 1.0 / 60.0;
 const FRAMES: usize = 8;
 
-fn fixture() -> (String, String, Vec<(String, f32)>) {
+fn fixture() -> (String, String, Option<String>, Vec<(String, f32)>) {
     let init = "q1 = 0.25; q2 = 1.5;";
     let frame = "\
 q1 = q1 + bass * 0.1 + 0.02;
@@ -28,6 +35,12 @@ rot = rot * 0.99 + 0.0005;
 megabuf[7] = megabuf[7] + 0.5;\nwarp = if(above(q2, 1.0), warp * 0.98 + megabuf(7) * 0.001, 0.5);
 cx = 0.5 + 0.1 * sin(time);
 dy = q1 * -0.002;";
+    // Per-vertex: reads rad/ang (center-vertex seeds) and post-per-frame q /
+    // warp params; writes back into the propagated set.
+    let per_vertex = "\
+warp = warp + rad * 0.005 - q3 * 0.001;
+zoom = zoom * (1.0 + 0.01 * sin(ang));
+dx = dx + q1 * 0.0005;";
     let params = vec![
         ("zoom".to_string(), 1.0f32),
         ("warp".to_string(), 1.0),
@@ -39,7 +52,12 @@ dy = q1 * -0.002;";
         ("sx".to_string(), 1.0),
         ("sy".to_string(), 1.0),
     ];
-    (init.to_string(), frame.to_string(), params)
+    (
+        init.to_string(),
+        frame.to_string(),
+        Some(per_vertex.to_string()),
+        params,
+    )
 }
 
 fn audio() -> EngineAudio {
@@ -54,17 +72,22 @@ fn audio() -> EngineAudio {
     }
 }
 
-/// CPU reference: run the engine `n` frames, returning Q after every frame
-/// (including the pre-frame initial contents).
+/// CPU reference: run the engine `n` frames (per-frame equations followed by
+/// the per-vertex pass via `generate_warp_mesh`, matching MilkDrop order),
+/// returning Q after every frame (including the pre-frame initial contents).
 fn cpu_reference(n: usize) -> Vec<[f32; 44]> {
-    let (init, frame, params) = fixture();
+    let (init, frame, per_vertex, params) = fixture();
     let init_eqs: Vec<String> = vec![init];
     let frame_eqs: Vec<String> = vec![frame];
+    let vertex_eqs: Vec<String> = per_vertex
+        .as_ref()
+        .map(|src| vec![src.clone()])
+        .unwrap_or_default();
     let empty: [Vec<String>; 4] = [vec![], vec![], vec![], vec![]];
     let mut engine = MathEngine::new(
         &init_eqs,
         &frame_eqs,
-        &[],
+        &vertex_eqs,
         &empty,
         &empty,
         &empty,
@@ -78,6 +101,8 @@ fn cpu_reference(n: usize) -> Vec<[f32; 44]> {
     out.push(engine.get_milkdrop_uniforms());
     for k in 0..n {
         engine.run_per_frame(&features, k as f32 * DT, DT, (W, H));
+        // Per-vertex propagation lands in the context before the snapshot.
+        let _ = engine.generate_warp_mesh(32, 24);
         out.push(engine.get_milkdrop_uniforms());
     }
     out
@@ -88,13 +113,18 @@ fn cpu_reference(n: usize) -> Vec<[f32; 44]> {
 fn gpu_per_frame_matches_cpu_over_q_block() {
     use wgpu::util::DeviceExt;
 
-    let (_, frame_src, params) = fixture();
+    let (_, frame_src, per_vertex_src, params) = fixture();
     let params_map: std::collections::HashMap<String, f32> = params.into_iter().collect();
-    let wgsl = l_viz::render_milkdrop_per_frame_wgsl(&frame_src, &params_map)
-        .expect("per-frame WGSL composition");
+    let wgsl =
+        l_viz::render_milkdrop_per_frame_wgsl(&frame_src, &params_map, per_vertex_src.as_deref())
+            .expect("per-frame WGSL composition");
     assert!(
         wgsl.contains("@compute @workgroup_size(1)"),
         "expected compute module"
+    );
+    assert!(
+        wgsl.contains("fn _per_vertex_exec()"),
+        "expected folded per-vertex exec"
     );
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {

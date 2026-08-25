@@ -1362,21 +1362,44 @@ impl VisualEffect for MilkDropEffect {
             tracing::info!("preset '{}': GPU geometry compute active", self.name);
         }
 
-        let dummy_mesh = vec![
+        // The warp mesh is a STATIC fullscreen quad (D-02): upload the real
+        // vertices once here. Under T_VIZ_GPU_PER_FRAME the per-vertex
+        // equations run inside the per-frame dispatch (center-vertex
+        // semantics), so update() never needs to re-upload or re-evaluate.
+        let static_mesh = [
             WarpVertex {
-                position: [0.0, 0.0],
-                uv: [0.0, 0.0]
-            };
-            6
+                position: [-1.0, 1.0],
+                uv: [0.0, 0.0],
+            },
+            WarpVertex {
+                position: [-1.0, -1.0],
+                uv: [0.0, 1.0],
+            },
+            WarpVertex {
+                position: [1.0, 1.0],
+                uv: [1.0, 0.0],
+            },
+            WarpVertex {
+                position: [1.0, 1.0],
+                uv: [1.0, 0.0],
+            },
+            WarpVertex {
+                position: [-1.0, -1.0],
+                uv: [0.0, 1.0],
+            },
+            WarpVertex {
+                position: [1.0, -1.0],
+                uv: [1.0, 1.0],
+            },
         ];
         self.vertex_buffer = Some(Arc::new(device.create_buffer_init(
             &wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("{} Mesh Vertex Buffer", self.name)),
-                contents: bytemuck::cast_slice(&dummy_mesh),
+                contents: bytemuck::cast_slice(&static_mesh),
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             },
         )));
-        self.mesh_vertex_count = 6;
+        self.mesh_vertex_count = static_mesh.len() as u32;
 
         // CPU-only path: create the geometry vertex buffer here. When the
         // GPU compute is active it was already created (VERTEX|STORAGE)
@@ -1976,10 +1999,18 @@ impl VisualEffect for MilkDropEffect {
             queue.write_buffer(buf, 0, bytemuck::cast_slice(&q_vals));
         }
 
-        let mesh = self.math_engine.generate_warp_mesh(32, 24);
-        self.mesh_vertex_count = mesh.len() as u32;
-        if let Some(ref v_buf) = self.vertex_buffer {
-            queue.write_buffer(v_buf, 0, bytemuck::cast_slice(&mesh));
+        // Warp mesh: with the GPU per-frame module active, the per-vertex
+        // pass already ran inside that dispatch (center-vertex warp-param
+        // propagation into Q slots 32..40) and the mesh itself is a static
+        // quad uploaded at init — skip both the CPU evaluation and the
+        // redundant upload. Without the module the CPU engine stays
+        // authoritative exactly as before.
+        if self.per_frame_compute_pipeline.is_none() {
+            let mesh = self.math_engine.generate_warp_mesh(32, 24);
+            self.mesh_vertex_count = mesh.len() as u32;
+            if let Some(ref v_buf) = self.vertex_buffer {
+                queue.write_buffer(v_buf, 0, bytemuck::cast_slice(&mesh));
+            }
         }
 
         let mut geom_verts = Vec::new();

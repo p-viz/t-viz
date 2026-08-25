@@ -16,6 +16,7 @@ per_frame_init_1=q1 = 0.25; q2 = 1.5;
 per_frame_1=q1 = q1 + bass * 0.1 + 0.02;
 per_frame_2=zoom = zoom + 0.001 * sin(time * 3);
 per_frame_3=warp = if(above(q2, 1.0), warp * 0.98, 0.5);
+per_vertex_1=warp = warp + rad * 0.001;
 per_pixel_1=zoom = zoom + 0.01*sin(rad*8);
 warp_1=`shader_body { ret = tex2D(sampler_main, uv).xyz; }
 comp_1=`shader_body { ret = tex2D(sampler_main, uv).xyz; }

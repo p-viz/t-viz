@@ -75,6 +75,9 @@ shapecode_0_b=0.1
 shapecode_0_a=1.0
 shapecode_0_border_a=1.0
 shapecode_0_thickoutline=1
+shapecode_0_textured=1
+shapecode_0_tex_zoom=1.3
+shapecode_0_tex_ang=0.7
 shape_0_init1=pulse = 0.1;
 shape_0_per_frame1=pulse = pulse*0.7 + 0.05;
 shape_0_per_frame2=rad = rad + pulse*0.2;
@@ -349,7 +352,7 @@ wavecode_1_enabled=0
     });
     let geom_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 geom"),
-        size: 65536 * 6 * 4,
+        size: 65536 * 8 * 4,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
@@ -466,7 +469,7 @@ wavecode_1_enabled=0
 
     let staging = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 stage"),
-        size: 65536 * 6 * 4,
+        size: 65536 * 8 * 4,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -491,7 +494,7 @@ wavecode_1_enabled=0
             pass.dispatch_workgroups(1, 1, 1);
         }
         if k + 1 == FRAMES {
-            encoder.copy_buffer_to_buffer(&geom_buf, 0, &staging, 0, 65536 * 6 * 4);
+            encoder.copy_buffer_to_buffer(&geom_buf, 0, &staging, 0, 65536 * 8 * 4);
         }
         gqueue.submit(Some(encoder.finish()));
     }
@@ -534,9 +537,11 @@ wavecode_1_enabled=0
             cv.color[1],
             cv.color[2],
             cv.color[3],
+            cv.uv[0],
+            cv.uv[1],
         ];
-        for c in 0..6 {
-            let gv = gpu_flat[vi * 6 + c];
+        for c in 0..8 {
+            let gv = gpu_flat[vi * 8 + c];
             assert!(
                 (comps[c] - gv).abs() <= 1e-3 + comps[c].abs() * 1e-4,
                 "vertex {vi} component {c}: cpu={} gpu={gv}",

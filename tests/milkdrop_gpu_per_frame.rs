@@ -14,12 +14,15 @@
 //! same PCG (`nseel2::PcgRand`) seeded identically from the zeroed
 //! `rand_frame` words (the warm-up step makes the all-zero seed advance).
 //! The CPU engine is reseeded before each frame exactly like the module's
-//! per-dispatch seeding. `loop()/while()` remain avoided pending bounded
-//! WGSL loops. Q-vars RESET to their `per_frame_init` values at the start
-//! of every frame on BOTH sides (MilkDrop2 semantics; init runs once here
-//! and its results are baked into the module via
-//! `render_milkdrop_per_frame_wgsl_with_init`), while megabuf contents
-//! persist across frames.
+//! per-dispatch seeding. It also EXERCISES the timeline contract fields —
+//! `progress`/`frame` are driven with deterministic host values on both
+//! sides (GPU reads `uniforms.progress`/`uniforms.frame`, the CPU engine is
+//! primed via `set_progress` + its internal counter). `loop()/while()` remain
+//! avoided pending bounded WGSL loops. Q-vars RESET to their
+//! `per_frame_init` values at the start of every frame on BOTH sides
+//! (MilkDrop2 semantics; init runs once here and its results are baked into
+//! the module via `render_milkdrop_per_frame_wgsl_with_init`), while megabuf
+//! contents persist across frames.
 
 use bytemuck::Zeroable;
 use l_viz::EngineAudio;
@@ -41,7 +44,8 @@ megabuf[7] = megabuf[7] + 0.5;\nwarp = if(above(q2, 1.0), warp * 0.98 + megabuf(
 cx = 0.5 + 0.1 * sin(time);
 dy = q1 * -0.002;
 q3 = rand(1000) * 0.001;
-megabuf[11] = megabuf[11] + rand(4);\nq4 = megabuf(11);";
+megabuf[11] = megabuf[11] + rand(4);\nq4 = megabuf(11);
+q5 = sin(progress * 6.2831853) * 0.05;\nq6 = frame * 0.001;";
     // Per-vertex: reads rad/ang (center-vertex seeds) and post-per-frame q /
     // warp params; writes back into the propagated set.
     let per_vertex = "\
@@ -112,6 +116,9 @@ fn cpu_reference(n: usize) -> Vec<[f32; 44]> {
     out.push(engine.get_milkdrop_uniforms());
     for k in 0..n {
         engine.reseed_rand(0);
+        // Deterministic timeline values, mirrored into the GPU uniforms
+        // below (frame k+1 matches the engine's 1-based counter).
+        engine.set_progress(((k % 5) as f32) / 5.0);
         engine.run_per_frame(&features, k as f32 * DT, DT, (W, H));
         // Per-vertex propagation lands in the context before the snapshot.
         let _ = engine.generate_warp_mesh(32, 24);
@@ -312,6 +319,10 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
     for k in 0..FRAMES {
         uniforms.time = k as f32 * DT;
         uniforms.delta_time = DT;
+        // Timeline contract fields — same values the CPU engine is primed
+        // with (see cpu_reference).
+        uniforms.progress = ((k % 5) as f32) / 5.0;
+        uniforms.frame = (k + 1) as u32;
         // Per-frame submission: queue.write_buffer calls made before a
         // single combined submit would all land before the dispatches,
         // leaving every dispatch reading the LAST frame's uniform values.

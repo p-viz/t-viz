@@ -150,6 +150,11 @@ pub struct MilkDropEffect {
     geometry_pipeline: Option<wgpu::ComputePipeline>,
     geometry_bind_group: Option<wgpu::BindGroup>,
     geometry_buffers: Option<GeometryComputeBuffers>,
+    /// Preset-timeline state for the `progress`/`frame` uniform fields:
+    /// start time is captured on the first update(), duration mirrors
+    /// MilkDrop2's preset-length ramp (default: t-viz's 15 s interval).
+    preset_start_time: Option<f32>,
+    preset_duration_secs: f32,
     /// Device handle (cheap Arc clone) so update() can encode the P1 compute pass.
     device: Option<wgpu::Device>,
 }
@@ -543,8 +548,16 @@ impl MilkDropEffect {
             geometry_pipeline: None,
             geometry_bind_group: None,
             geometry_buffers: None,
+            preset_start_time: None,
+            preset_duration_secs: 15.0,
             device: None,
         }
+    }
+
+    /// Override the preset duration used for the `progress` uniform ramp.
+    /// Defaults to t-viz's standard 15 s auto-advance interval.
+    pub fn set_preset_duration(&mut self, secs: f32) {
+        self.preset_duration_secs = secs.max(0.001);
     }
 
     /// Attach the P1 per-frame compute module (generated at load time).
@@ -1906,10 +1919,24 @@ impl VisualEffect for MilkDropEffect {
         // bit-identical sequences on both paths.
         self.uniforms
             .update_with_milkdrop(features, time, dt, resolution, true);
+
+        // Timeline (contract amendment): `frame` counts frames since the
+        // preset started — the uniforms field doubles as the counter,
+        // starting at 1 on the first update exactly like the CPU engine's.
+        // `progress` ramps 0..1 over the preset duration, clamped.
+        if self.preset_start_time.is_none() {
+            self.preset_start_time = Some(time);
+        }
+        let elapsed = (time - self.preset_start_time.unwrap_or(time)).max(0.0);
+        self.uniforms.progress = (elapsed / self.preset_duration_secs).clamp(0.0, 1.0);
+        self.uniforms.frame = self.uniforms.frame.wrapping_add(1);
+
         let rand_frame_seed = ((self.uniforms.rand_frame[0].to_bits() as u64) << 32)
             | self.uniforms.rand_frame[1].to_bits() as u64;
-        // Mirror the per-frame module's per-dispatch seeding.
+        // Mirror the per-frame module's per-dispatch seeding, and feed the
+        // engine the same progress value the modules read from uniforms.
         self.math_engine.reseed_rand(rand_frame_seed);
+        self.math_engine.set_progress(self.uniforms.progress);
 
         self.math_engine
             .run_per_frame(&EngineAudio::from(features), time, dt, resolution);

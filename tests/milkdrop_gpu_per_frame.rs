@@ -14,15 +14,18 @@
 //! same PCG (`nseel2::PcgRand`) seeded identically from the zeroed
 //! `rand_frame` words (the warm-up step makes the all-zero seed advance).
 //! The CPU engine is reseeded before each frame exactly like the module's
-//! per-dispatch seeding. It also EXERCISES the timeline contract fields —
+//! per-dispatch seeding. It EXERCISES the timeline contract fields —
 //! `progress`/`frame` are driven with deterministic host values on both
 //! sides (GPU reads `uniforms.progress`/`uniforms.frame`, the CPU engine is
-//! primed via `set_progress` + its internal counter). `loop()/while()` remain
-//! avoided pending bounded WGSL loops. Q-vars RESET to their
+//! primed via `set_progress` + its internal counter). It EXERCISES real
+//! bounded loops — a parser-form `loop()` accumulating megabuf draws and a
+//! `while()` with a per-iteration body — and persistent user variables via
+//! binding 34 (`perst` accumulates across frames on BOTH paths; `j8`
+//! shares a slot between the program and its reset). Q-vars RESET to their
 //! `per_frame_init` values at the start of every frame on BOTH sides
 //! (MilkDrop2 semantics; init runs once here and its results are baked into
-//! the module via `render_milkdrop_per_frame_wgsl_with_init`), while megabuf
-//! contents persist across frames.
+//! the module via the composer), while megabuf contents persist across
+//! frames.
 
 use bytemuck::Zeroable;
 use l_viz::EngineAudio;
@@ -45,7 +48,10 @@ cx = 0.5 + 0.1 * sin(time);
 dy = q1 * -0.002;
 q3 = rand(1000) * 0.001;
 megabuf[11] = megabuf[11] + rand(4);\nq4 = megabuf(11);
-q5 = sin(progress * 6.2831853) * 0.05;\nq6 = frame * 0.001;";
+q5 = sin(progress * 6.2831853) * 0.05;\nq6 = frame * 0.001;
+megabuf[13] = 0;\nloop(4, megabuf[13] = megabuf[13] + rand(5););\nq7 = megabuf(13);
+q8 = 0;\nj8 = 0;\nwhile(j8 < 3, j8 = j8 + 1; q8 = q8 + j8 * 0.125;);
+perst = perst + 0.25;\nq11 = perst;";
     // Per-vertex: reads rad/ang (center-vertex seeds) and post-per-frame q /
     // warp params; writes back into the propagated set.
     let per_vertex = "\
@@ -134,13 +140,14 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
 
     let (init_src, frame_src, per_vertex_src, params) = fixture();
     let params_map: std::collections::HashMap<String, f32> = params.into_iter().collect();
-    let wgsl = l_viz::render_milkdrop_per_frame_wgsl_with_init(
+    let module = l_viz::compose_milkdrop_per_frame_module(
         &frame_src,
         Some(&init_src),
         &params_map,
         per_vertex_src.as_deref(),
     )
     .expect("per-frame WGSL composition");
+    let wgsl = module.wgsl;
     assert!(
         wgsl.contains("@compute @workgroup_size(1)"),
         "expected compute module"
@@ -153,6 +160,15 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
     assert!(
         wgsl.contains("fn _per_vertex_exec()"),
         "expected folded per-vertex exec"
+    );
+    // Loops lower to real bounded iteration; `perst` persists via binding 34.
+    assert!(wgsl.contains("loop {"), "expected real WGSL loops");
+    let has_state = !module.state_vars.is_empty();
+    assert_eq!(has_state, wgsl.contains("@binding(34)"));
+    assert!(
+        !has_state || module.state_vars.contains(&"perst".to_string()),
+        "perst must be derived as persistent state: {:?}",
+        module.state_vars
     );
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -169,52 +185,75 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .expect("device for golden-diff");
 
-    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("per-frame golden BGL"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 25,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 27,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 28,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ],
+    // Persistent user-state buffer (binding 34), initialized from the
+    // composer's baked values — mirrors the host wiring in milkdrop_effect.
+    let state_buf = (!module.state_init.is_empty()).then(|| {
+        use wgpu::util::DeviceExt;
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("golden per-frame state"),
+            contents: bytemuck::cast_slice(&module.state_init),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        })
     });
 
+    let mut bgl_entries = vec![
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 25,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 27,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 28,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+    ];
+    if state_buf.is_some() {
+        bgl_entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 34,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        });
+    }
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("per-frame golden BGL"),
+        entries: &bgl_entries,
+    });
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("per-frame golden"),
         source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(wgsl)),
@@ -278,27 +317,34 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
         mapped_at_creation: false,
     });
 
+    let mut bg_entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform_buf.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 25,
+            resource: q_buf.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 27,
+            resource: mb_buf.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 28,
+            resource: gm_buf.as_entire_binding(),
+        },
+    ];
+    if let Some(ref buf) = state_buf {
+        bg_entries.push(wgpu::BindGroupEntry {
+            binding: 34,
+            resource: buf.as_entire_binding(),
+        });
+    }
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("golden bind group"),
         layout: &bgl,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 25,
-                resource: q_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 27,
-                resource: mb_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 28,
-                resource: gm_buf.as_entire_binding(),
-            },
-        ],
+        entries: &bg_entries,
     });
 
     // Staging snapshots halfway through and at the end.

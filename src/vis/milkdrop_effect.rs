@@ -135,6 +135,9 @@ pub struct MilkDropEffect {
     per_frame_compute_wgsl: Option<String>,
     per_frame_compute_pipeline: Option<wgpu::ComputePipeline>,
     per_frame_bind_group: Option<wgpu::BindGroup>,
+    /// Initial contents of the module's persistent user-state buffer
+    /// (binding 34). Empty when the preset keeps no cross-frame user vars.
+    per_frame_state_init: Vec<f32>,
     /// P3 geometry compute module + required state slots (shape region
     /// followed by wave region when waves are emitted).
     geometry_compute_wgsl: Option<(String, u32)>,
@@ -540,6 +543,7 @@ impl MilkDropEffect {
             per_frame_compute_wgsl: None,
             per_frame_compute_pipeline: None,
             per_frame_bind_group: None,
+            per_frame_state_init: Vec::new(),
             geometry_compute_wgsl: None,
             geometry_structure_static: true,
             geometry_custom_covered: true,
@@ -564,6 +568,12 @@ impl MilkDropEffect {
     /// Call before `init()`.
     pub fn set_per_frame_compute_wgsl(&mut self, wgsl: Option<String>) {
         self.per_frame_compute_wgsl = wgsl;
+    }
+
+    /// Attach the per-frame module's persistent user-state initial contents
+    /// (binding 34). Call before `init()` alongside the compute WGSL.
+    pub fn set_per_frame_state_init(&mut self, state: Vec<f32>) {
+        self.per_frame_state_init = state;
     }
 
     /// Attach the P3 geometry compute module (generated at load time).
@@ -1115,50 +1125,100 @@ impl VisualEffect for MilkDropEffect {
                 self.milkdrop_uniform_buffer.as_ref(),
             )
         {
+            // Persistent user-state buffer (binding 34): present only when
+            // the composed module declares it, initialized from the baked
+            // default/preset values derived at load time.
+            let state_buf = if !self.per_frame_state_init.is_empty() {
+                use wgpu::util::DeviceExt;
+                Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(&format!("{} Per-Frame State", self.name)),
+                    contents: bytemuck::cast_slice(&self.per_frame_state_init),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                }))
+            } else {
+                None
+            };
+
+            let mut bgl_entries = vec![
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 25,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 27,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 28,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ];
+            let mut bg_entries = vec![
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: ubo.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 25,
+                    resource: q_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 27,
+                    resource: mb_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 28,
+                    resource: gm_buf.as_entire_binding(),
+                },
+            ];
+            if let Some(ref buf) = state_buf {
+                let storage = || wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                };
+                bgl_entries.push(wgpu::BindGroupLayoutEntry {
+                    binding: 34,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: storage(),
+                    count: None,
+                });
+                bg_entries.push(wgpu::BindGroupEntry {
+                    binding: 34,
+                    resource: buf.as_entire_binding(),
+                });
+            }
             let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(&format!("{} Per-Frame Compute BGL", self.name)),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 25,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: false },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 27,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: false },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 28,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: false },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                ],
+                entries: &bgl_entries,
             });
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(&format!("{} Per-Frame Compute", self.name)),
@@ -1187,24 +1247,7 @@ impl VisualEffect for MilkDropEffect {
                 Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some(&format!("{} Per-Frame Compute BG", self.name)),
                     layout: &bgl,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: ubo.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 25,
-                            resource: q_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 27,
-                            resource: mb_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 28,
-                            resource: gm_buf.as_entire_binding(),
-                        },
-                    ],
+                    entries: &bg_entries,
                 }));
             self.per_frame_compute_pipeline = Some(pipeline);
             tracing::info!("preset '{}': GPU per-frame compute active", self.name);

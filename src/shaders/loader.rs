@@ -113,6 +113,7 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
             cached_geometry_structure_static: true,
             cached_geometry_custom_covered: true,
             cached_per_frame_wgsl: None,
+            cached_per_frame_state: Vec::new(),
         });
     }
 
@@ -161,6 +162,7 @@ fn read_shader_source_from_zip(zip_path: &Path) -> Result<ShaderSource, String> 
         cached_comp_wgsl: None,
         cached_per_pixel_wgsl: None,
         cached_per_frame_wgsl: None,
+            cached_per_frame_state: Vec::new(),
         cached_geometry_wgsl: None,
         cached_geometry_state_slots: 0,
         cached_geometry_structure_static: true,
@@ -411,6 +413,7 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
         cached_comp_wgsl: None,
         cached_per_pixel_wgsl: None,
         cached_per_frame_wgsl: None,
+            cached_per_frame_state: Vec::new(),
         cached_geometry_wgsl: None,
         cached_geometry_state_slots: 0,
         cached_geometry_structure_static: true,
@@ -430,7 +433,7 @@ fn generate_milkdrop_compute_modules(
     preset: &super::milkdrop::MilkDropPreset,
     params: &std::collections::HashMap<String, f32>,
 ) -> (
-    Option<String>,
+    Option<(String, Vec<f32>)>,
     Option<(String, u32, bool, bool)>,
 ) {
     // P3: geometry compute module for custom shapes + custom waves. Wave
@@ -484,6 +487,9 @@ fn generate_milkdrop_compute_modules(
     }
 
     // P1: per-frame equations (+ folded per-vertex block) as one dispatch.
+    // The composition also derives the persistent user-state region
+    // (binding 34) so non-standard variables carry across frames like the
+    // CPU engine's context scope.
     let mut per_frame = None;
     if !preset.per_frame_eqs.is_empty() {
         let per_vertex_src = if preset.per_vertex_eqs.is_empty() {
@@ -491,13 +497,13 @@ fn generate_milkdrop_compute_modules(
         } else {
             Some(preset.per_vertex_eqs.join("\n"))
         };
-        match l_viz::render_milkdrop_per_frame_wgsl_with_init(
+        match l_viz::compose_milkdrop_per_frame_module(
             &preset.per_frame_eqs.join("\n"),
             Some(preset.per_frame_init_eqs.join("\n")).as_deref(),
             params,
             per_vertex_src.as_deref(),
         ) {
-            Ok(w) if !w.is_empty() => per_frame = Some(w),
+            Ok(m) if !m.wgsl.is_empty() => per_frame = Some((m.wgsl, m.state_init)),
             Ok(_) => {}
             Err(e) => tracing::warn!("per-frame compute WGSL emission failed: {e}"),
         }
@@ -549,11 +555,12 @@ pub fn load_shader_as_effect(
             // prefetch / hot-reload paths reuse cached WGSL, and dropping
             // the P1/P3 modules would silently disable the GPU per-frame
             // + geometry pipelines on reused effects.
-            let (pf_wgsl, geo_wgsl) = generate_milkdrop_compute_modules(&preset, &params);
-            if let Some(w) = &pf_wgsl {
+            let (pf_module, geo_wgsl) = generate_milkdrop_compute_modules(&preset, &params);
+            if let Some((w, state)) = &pf_module {
                 shader_source.cached_per_frame_wgsl = Some(w.clone());
+                shader_source.cached_per_frame_state = state.clone();
             }
-            per_frame_compute_wgsl = pf_wgsl;
+            per_frame_compute_wgsl = pf_module.map(|(w, _)| w);
             if let Some((w, slots, structure_static, custom_covered)) = &geo_wgsl {
                 shader_source.cached_geometry_wgsl = Some(w.clone());
                 shader_source.cached_geometry_state_slots = *slots;
@@ -644,12 +651,13 @@ pub fn load_shader_as_effect(
                 // 2.1). The per-frame module bakes the per_frame_init Q
                 // reset values via `_with_init`.
                 {
-                    let (pf_wgsl, geo_wgsl) =
+                    let (pf_module, geo_wgsl) =
                         generate_milkdrop_compute_modules(&preset, &params);
-                    if let Some(w) = &pf_wgsl {
+                    if let Some((w, state)) = &pf_module {
                         shader_source.cached_per_frame_wgsl = Some(w.clone());
+                        shader_source.cached_per_frame_state = state.clone();
                     }
-                    per_frame_compute_wgsl = pf_wgsl;
+                    per_frame_compute_wgsl = pf_module.map(|(w, _)| w);
                     if let Some((w, slots, structure_static, custom_covered)) = &geo_wgsl {
                         shader_source.cached_geometry_wgsl = Some(w.clone());
                         shader_source.cached_geometry_state_slots = *slots;
@@ -722,6 +730,9 @@ pub fn load_shader_as_effect(
     );
     if let crate::vis::dynamic_effect::DynamicEffect::MilkDrop(e) = &mut effect {
         e.set_per_frame_compute_wgsl(per_frame_compute_wgsl);
+        if !shader_source.cached_per_frame_state.is_empty() {
+            e.set_per_frame_state_init(shader_source.cached_per_frame_state.clone());
+        }
         if let Some((wgsl, slots)) = geometry_wgsl {
             e.set_geometry_compute_wgsl(
                 wgsl,
@@ -925,6 +936,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             cached_geometry_structure_static: true,
             cached_geometry_custom_covered: true,
             cached_per_frame_wgsl: None,
+            cached_per_frame_state: Vec::new(),
         };
 
         let effect_res = load_shader_as_effect(&mut source, dev, &render_config);

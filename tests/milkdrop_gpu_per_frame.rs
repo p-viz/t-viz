@@ -11,10 +11,11 @@
 //! snapshot.
 //!
 //! Scope guards (documented codegen deviations): the fixture avoids
-//! `rand()`, `loop()/while()`, megabuf, and user variables that persist
-//! across frames — only q-vars and the nine warp-relevant standard params
-//! carry state between frames on the GPU path. `per_frame_init` stays on the
-//! CPU: its results are baked into the initial Q contents on both sides.
+//! `rand()` and `loop()/while()` — q-vars RESET to their `per_frame_init`
+//! values at the start of every frame on BOTH sides (MilkDrop2 semantics;
+//! init runs once here and its results are baked into the module via
+//! `render_milkdrop_per_frame_wgsl_with_init`), while megabuf contents
+//! persist across frames.
 
 use bytemuck::Zeroable;
 use l_viz::EngineAudio;
@@ -113,14 +114,23 @@ fn cpu_reference(n: usize) -> Vec<[f32; 44]> {
 fn gpu_per_frame_matches_cpu_over_q_block() {
     use wgpu::util::DeviceExt;
 
-    let (_, frame_src, per_vertex_src, params) = fixture();
+    let (init_src, frame_src, per_vertex_src, params) = fixture();
     let params_map: std::collections::HashMap<String, f32> = params.into_iter().collect();
-    let wgsl =
-        l_viz::render_milkdrop_per_frame_wgsl(&frame_src, &params_map, per_vertex_src.as_deref())
-            .expect("per-frame WGSL composition");
+    let wgsl = l_viz::render_milkdrop_per_frame_wgsl_with_init(
+        &frame_src,
+        Some(&init_src),
+        &params_map,
+        per_vertex_src.as_deref(),
+    )
+    .expect("per-frame WGSL composition");
     assert!(
         wgsl.contains("@compute @workgroup_size(1)"),
         "expected compute module"
+    );
+    // The init-computed reset values must be baked as literals.
+    assert!(
+        wgsl.contains("var q1 = 0.25;") && wgsl.contains("var q2 = 1.5;"),
+        "expected per_frame_init Q reset literals"
     );
     assert!(
         wgsl.contains("fn _per_vertex_exec()"),
@@ -234,16 +244,18 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
     });
 
     // Megabuffer storage, zero-initialized on both sides (CPU engine starts
-    // with an empty map; GPU buffers start zeroed).
+    // with an empty map; GPU buffers start zeroed). Sized from the same
+    // nseel2 constant the CPU engine clamps indices with.
+    let mb_size = (l_viz::milkdrop_engine::nseel2::MEGABUF_SLOTS * 4) as u64;
     let mb_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("golden megabuf"),
-        size: 16384 * 4,
+        size: mb_size,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let gm_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("golden gmegabuf"),
-        size: 16384 * 4,
+        size: mb_size,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });

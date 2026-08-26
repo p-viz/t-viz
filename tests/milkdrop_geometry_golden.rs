@@ -289,10 +289,15 @@ wavecode_1_enabled=0
         entries: &bgl_entries,
     });
 
-    // Per-frame module for the same equations.
-    let per_frame_wgsl =
-        l_viz::render_milkdrop_per_frame_wgsl(&preset.per_frame_eqs.join("\n"), &params, None)
-            .expect("per-frame WGSL");
+    // Per-frame module for the same equations (init-aware: bakes the Q
+    // reset literals exactly like the production loader path).
+    let per_frame_wgsl = l_viz::render_milkdrop_per_frame_wgsl_with_init(
+        &preset.per_frame_eqs.join("\n"),
+        Some(preset.per_frame_init_eqs.join("\n").as_str()),
+        &params,
+        None,
+    )
+    .expect("per-frame WGSL");
     let pf_module = gdev.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("p3 per-frame"),
         source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(per_frame_wgsl)),
@@ -338,15 +343,16 @@ wavecode_1_enabled=0
             | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
+    let mb_size = (l_viz::milkdrop_engine::nseel2::MEGABUF_SLOTS * 4) as u64;
     let mb_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 mb"),
-        size: 16384 * 4,
+        size: mb_size,
         usage: wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     });
     let gm_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 gm"),
-        size: 16384 * 4,
+        size: mb_size,
         usage: wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     });

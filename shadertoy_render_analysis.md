@@ -1,7 +1,7 @@
 # ShaderToy 5-Second Offscreen Render Analysis Report
 
 - **Total Shaders Evaluated:** 322
-- **Test Duration:** 161.64s
+- **Test Duration:** 158.64s
 - **Solid Black Shaders:** 6
 - **Static Shaders (No Animation):** 3
 - **Flat Single Color Shaders:** 0

@@ -10,10 +10,14 @@
 //! therefore runs `run_per_frame` + `generate_warp_mesh` before each
 //! snapshot.
 //!
-//! Scope guards (documented codegen deviations): the fixture avoids
-//! `rand()` and `loop()/while()` — q-vars RESET to their `per_frame_init`
-//! values at the start of every frame on BOTH sides (MilkDrop2 semantics;
-//! init runs once here and its results are baked into the module via
+//! Scope notes: the fixture EXERCISES `rand()` — CPU and GPU draw from the
+//! same PCG (`nseel2::PcgRand`) seeded identically from the zeroed
+//! `rand_frame` words (the warm-up step makes the all-zero seed advance).
+//! The CPU engine is reseeded before each frame exactly like the module's
+//! per-dispatch seeding. `loop()/while()` remain avoided pending bounded
+//! WGSL loops. Q-vars RESET to their `per_frame_init` values at the start
+//! of every frame on BOTH sides (MilkDrop2 semantics; init runs once here
+//! and its results are baked into the module via
 //! `render_milkdrop_per_frame_wgsl_with_init`), while megabuf contents
 //! persist across frames.
 
@@ -35,7 +39,9 @@ zoom = zoom + 0.001 * sin(time * 3);
 rot = rot * 0.99 + 0.0005;
 megabuf[7] = megabuf[7] + 0.5;\nwarp = if(above(q2, 1.0), warp * 0.98 + megabuf(7) * 0.001, 0.5);
 cx = 0.5 + 0.1 * sin(time);
-dy = q1 * -0.002;";
+dy = q1 * -0.002;
+q3 = rand(1000) * 0.001;
+megabuf[11] = megabuf[11] + rand(4);\nq4 = megabuf(11);";
     // Per-vertex: reads rad/ang (center-vertex seeds) and post-per-frame q /
     // warp params; writes back into the propagated set.
     let per_vertex = "\
@@ -85,7 +91,10 @@ fn cpu_reference(n: usize) -> Vec<[f32; 44]> {
         .map(|src| vec![src.clone()])
         .unwrap_or_default();
     let empty: [Vec<String>; 4] = [vec![], vec![], vec![], vec![]];
-    let mut engine = MathEngine::new(
+    // Seed 0 packs the zeroed rand_frame words the harness uploads; the
+    // engine is reseeded before every frame below, mirroring the module's
+    // per-dispatch seeding, so both sides draw identical PCG sequences.
+    let mut engine = MathEngine::with_rand_seed(
         &init_eqs,
         &frame_eqs,
         &vertex_eqs,
@@ -95,12 +104,14 @@ fn cpu_reference(n: usize) -> Vec<[f32; 44]> {
         &empty,
         &empty,
         params.into_iter().collect(),
+        0,
     );
     let features = audio();
 
     let mut out = Vec::with_capacity(n + 1);
     out.push(engine.get_milkdrop_uniforms());
     for k in 0..n {
+        engine.reseed_rand(0);
         engine.run_per_frame(&features, k as f32 * DT, DT, (W, H));
         // Per-vertex propagation lands in the context before the snapshot.
         let _ = engine.generate_warp_mesh(32, 24);

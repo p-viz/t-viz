@@ -457,10 +457,24 @@ fn generate_milkdrop_compute_modules(
         }
         match l_viz::render_milkdrop_geometry_wgsl(&shape_programs, &wave_programs, params) {
             Ok(info) if !info.wgsl.is_empty() => {
+                // A per-frame write to `fshader` gates the GPU builtin wave
+                // via geom_consts[39], which flip mode cannot observe (the
+                // CPU context is skipped, so the post-per-frame upload never
+                // sees the computed value). Keep such presets dual-path,
+                // where the live upload handles the gating.
+                let mut structure_static = info.structure_static;
+                if !preset.per_frame_eqs.is_empty()
+                    && l_viz::program_assigns_any(
+                        &preset.per_frame_eqs.join("\n"),
+                        &["fshader"],
+                    )
+                {
+                    structure_static = false;
+                }
                 geometry = Some((
                     info.wgsl,
                     info.state_slots,
-                    info.structure_static,
+                    structure_static,
                     info.custom_generators_covered,
                 ));
             }
@@ -937,5 +951,47 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         assert!(fs.contains("struct Uniforms"));
         assert!(fs.contains("@group(0) @binding(3)"), "feedback tex at 3");
         assert!(fs.contains("vec4f(ret, 1.0)"), "writes ret color");
+    }
+
+    fn bare_preset() -> crate::shaders::milkdrop::MilkDropPreset {
+        crate::shaders::milkdrop::MilkDropPreset {
+            path: std::path::PathBuf::from("test.milk"),
+            name: "test".into(),
+            warp_shader: None,
+            composite_shader: None,
+            per_frame_init_eqs: Vec::new(),
+            per_frame_eqs: Vec::new(),
+            per_vertex_eqs: Vec::new(),
+            per_pixel_eqs: Vec::new(),
+            params: std::collections::HashMap::new(),
+            q_vars: std::collections::HashMap::new(),
+            raw: std::collections::HashMap::new(),
+            custom_wave_init_eqs: Default::default(),
+            custom_wave_per_frame_eqs: Default::default(),
+            custom_wave_per_point_eqs: Default::default(),
+            custom_shape_init_eqs: Default::default(),
+            custom_shape_per_frame_eqs: Default::default(),
+        }
+    }
+
+    #[test]
+    fn flip_disabled_when_per_frame_writes_fshader() {
+        // A per-frame `fshader` write gates the GPU builtin wave through
+        // geom_consts[39]; flip mode cannot observe the computed value, so
+        // the loader must keep the preset dual-path (structure_static off).
+        let mut preset = bare_preset();
+        preset.per_frame_eqs = vec!["fshader = q1 * 2;".to_string()];
+        let (_, geo) = generate_milkdrop_compute_modules(&preset, &Default::default());
+        let (_, _, structure_static, _) = geo.expect("geometry module composed");
+        assert!(
+            !structure_static,
+            "per-frame fshader write must disable the flip"
+        );
+
+        // The same program without an fshader write keeps the flip eligible.
+        preset.per_frame_eqs = vec!["zoom = zoom + 0.001;".to_string()];
+        let (_, geo) = generate_milkdrop_compute_modules(&preset, &Default::default());
+        let (_, _, structure_static, _) = geo.expect("geometry module composed");
+        assert!(structure_static);
     }
 }

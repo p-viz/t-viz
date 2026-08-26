@@ -1900,6 +1900,17 @@ impl VisualEffect for MilkDropEffect {
             queue.write_buffer(hue_buf, 0, bytemuck::cast_slice(&hue));
         }
 
+        // Build this frame's uniforms BEFORE the CPU engine runs so it can
+        // be seeded from the same rand_frame words the GPU modules will
+        // dispatch with: the shared PCG (`nseel2::PcgRand`) then produces
+        // bit-identical sequences on both paths.
+        self.uniforms
+            .update_with_milkdrop(features, time, dt, resolution, true);
+        let rand_frame_seed = ((self.uniforms.rand_frame[0].to_bits() as u64) << 32)
+            | self.uniforms.rand_frame[1].to_bits() as u64;
+        // Mirror the per-frame module's per-dispatch seeding.
+        self.math_engine.reseed_rand(rand_frame_seed);
+
         self.math_engine
             .run_per_frame(&EngineAudio::from(features), time, dt, resolution);
 
@@ -2194,6 +2205,10 @@ impl VisualEffect for MilkDropEffect {
         }
 
         if !flipped {
+            // Mirror the geometry module's per-dispatch seeding so custom
+            // wave/shape programs draw the same random values the GPU
+            // kernel overwrites into these ranges.
+            self.math_engine.reseed_rand(rand_frame_seed);
             self.math_engine.evaluate_custom_geometry_with_sources(
                 &engine_audio,
                 &mut geom_verts,
@@ -2225,8 +2240,9 @@ impl VisualEffect for MilkDropEffect {
         self.milkdrop_warp_vertex_count
             .store(self.mesh_vertex_count, std::sync::atomic::Ordering::Relaxed);
 
-        self.uniforms
-            .update_with_milkdrop(features, time, dt, resolution, true);
+        // Uniforms were updated at the top of update() (before engine
+        // evaluation) so the CPU RNG could be seeded from rand_frame; only
+        // the upload remains here.
         queue.write_buffer(
             self.uniform_buffer
                 .as_ref()

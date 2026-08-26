@@ -2582,6 +2582,12 @@ impl VisualEffect for MilkDropEffect {
                     resource: hue_buf.as_entire_binding(),
                 });
             }
+            if let Some(ref consts_buf) = self.geom_consts_buffer {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 31,
+                    resource: consts_buf.as_entire_binding(),
+                });
+            }
 
             for n in 0..10 {
                 let tex_binding = (4 + n * 2) as u32;

@@ -82,6 +82,7 @@ shape_0_init1=pulse = 0.1;
 shape_0_per_frame1=pulse = pulse*0.7 + 0.05;
 shape_0_per_frame2=rad = rad + pulse*0.2;
 per_frame_3=q1 = q1 + 0.01;
+per_vertex_1=zoom = zoom + rad * 0.08;
 wavecode_0_enabled=1
 wavecode_0_samples=16
 wavecode_0_scaling=1.5
@@ -173,6 +174,7 @@ wavecode_1_enabled=0
     );
 
     // ── Draw plan from the final frame's shape draws ──
+    let cpu_field = engine.take_warp_field();
     let mut plan: Vec<u32> = Vec::with_capacity(1 + cpu_calls.len() * 4);
     plan.push(0);
     let num_inst = |slot: usize| -> u32 {
@@ -261,43 +263,69 @@ wavecode_1_enabled=0
     }
     let _ = cursor;
 
-    // ── GPU replay: per-frame Q dispatch + geometry dispatch, N frames ──
-    let (gdev, gqueue) = device().expect("second GPU adapter");
-    let bgl_entries: Vec<wgpu::BindGroupLayoutEntry> = [0u32, 25, 27, 28, 29, 30, 31, 32, 33]
-        .iter()
-        .map(|&binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: if binding == 0 {
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                }
-            } else {
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                }
-            },
-            count: None,
-        })
-        .collect();
-    let bgl = gdev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("p3 golden BGL"),
-        entries: &bgl_entries,
-    });
-
     // Per-frame module for the same equations (init-aware: bakes the Q
-    // reset literals exactly like the production loader path).
-    let per_frame_wgsl = l_viz::render_milkdrop_per_frame_wgsl_with_init(
+    // reset literals exactly like the production loader path). The fixture
+    // carries per_vertex equations, so the composed module ALSO fills the
+    // warp displacement field (binding 35).
+    let pv_src = if preset.per_vertex_eqs.is_empty() {
+        None
+    } else {
+        Some(preset.per_vertex_eqs.join("\n"))
+    };
+    let pf = l_viz::compose_milkdrop_per_frame_module(
         &preset.per_frame_eqs.join("\n"),
         Some(preset.per_frame_init_eqs.join("\n").as_str()),
         &params,
-        None,
+        pv_src.as_deref(),
     )
     .expect("per-frame WGSL");
+    let per_frame_wgsl = pf.wgsl;
+    let writes_warp_field = per_frame_wgsl.contains("@binding(35)");
+
+    // ── GPU replay: per-frame Q dispatch + geometry dispatch, N frames ──
+    // Two STAGE layouts (like production): the geometry stage is already at
+    // the 8-storage-buffer default limit, so binding 35 (the field alias of
+    // consts) lives only in the per-frame layout.
+    let (gdev, gqueue) = device().expect("second GPU adapter");
+    let entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: if binding == 0 {
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            }
+        } else {
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            }
+        },
+        count: None,
+    };
+    let mut pf_bindings: Vec<u32> = vec![0, 25, 27, 28];
+    if !pf.state_vars.is_empty() {
+        pf_bindings.push(34);
+    }
+    if writes_warp_field {
+        pf_bindings.push(35);
+    }
+    let bgl_entries: Vec<wgpu::BindGroupLayoutEntry> =
+        pf_bindings.iter().map(|&b| entry(b)).collect();
+    let pf_bgl = gdev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("p3 per-frame BGL"),
+        entries: &bgl_entries,
+    });
+    let geo_bindings: Vec<u32> = vec![0, 25, 27, 28, 29, 30, 31, 32, 33];
+    let bgl_geo_entries: Vec<wgpu::BindGroupLayoutEntry> =
+        geo_bindings.iter().map(|&b| entry(b)).collect();
+    let geo_bgl = gdev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("p3 golden BGL"),
+        entries: &bgl_geo_entries,
+    });
+
     let pf_module = gdev.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("p3 per-frame"),
         source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(per_frame_wgsl)),
@@ -307,7 +335,7 @@ wavecode_1_enabled=0
         layout: Some(
             &gdev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
-                bind_group_layouts: &[Some(&bgl)],
+                bind_group_layouts: &[Some(&pf_bgl)],
                 immediate_size: 0,
             }),
         ),
@@ -325,7 +353,7 @@ wavecode_1_enabled=0
         layout: Some(
             &gdev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
-                bind_group_layouts: &[Some(&bgl)],
+                bind_group_layouts: &[Some(&geo_bgl)],
                 immediate_size: 0,
             }),
         ),
@@ -370,7 +398,7 @@ wavecode_1_enabled=0
     });
     let consts_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 consts"),
-        size: 64 * 4,
+        size: 1600 * 4,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -393,9 +421,10 @@ wavecode_1_enabled=0
         mapped_at_creation: false,
     });
 
-    let bind_group = gdev.create_bind_group(&wgpu::BindGroupDescriptor {
+    // Geometry-stage bind group (8 storage buffers — at the default limit).
+    let geo_bind_group = gdev.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("p3 golden BG"),
-        layout: &bgl,
+        layout: &geo_bgl,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -435,10 +464,50 @@ wavecode_1_enabled=0
             },
         ],
     });
+    // Per-frame-stage bind group (+34 state, +35 field alias of consts).
+    let mut pf_bg_entries: Vec<wgpu::BindGroupEntry> = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform_buf.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 25,
+            resource: q_buf.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 27,
+            resource: mb_buf.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 28,
+            resource: gm_buf.as_entire_binding(),
+        },
+    ];
+    if !pf.state_vars.is_empty() {
+        pf_bg_entries.push(wgpu::BindGroupEntry {
+            binding: 34,
+            resource: state_buf.as_entire_binding(),
+        });
+    }
+    if writes_warp_field {
+        pf_bg_entries.push(wgpu::BindGroupEntry {
+            binding: 35,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &consts_buf,
+                offset: 256,
+                size: None,
+            }),
+        });
+    }
+    let pf_bind_group = gdev.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("p3 per-frame BG"),
+        layout: &pf_bgl,
+        entries: &pf_bg_entries,
+    });
 
     // The consts block mirrors `MilkDropEffect::write_geometry_consts` with
     // this fixture's defaults (audio rel bands are zero; aspect 800x600).
-    let mut consts = [0.0f32; 64];
+    let mut consts = [0.0f32; 1600];
     consts[0] = 0.75;
     consts[1] = 1.0;
     consts[2] = 1.0;
@@ -465,6 +534,12 @@ wavecode_1_enabled=0
     consts[44] = 1.0; // mv_g
     consts[45] = 1.0; // mv_b
     consts[46] = 0.5; // mv_a
+    // Warp displacement field: validity flag + CPU-built region (the GPU
+    // kernel bilinearly samples it for motion-vector trails).
+    if !cpu_field.is_empty() {
+        consts[49] = 1.0;
+        consts[64..64 + cpu_field.len()].copy_from_slice(&cpu_field);
+    }
     gqueue.write_buffer(&consts_buf, 0, bytemuck::cast_slice(&consts));
     gqueue.write_buffer(&plan_buf, 0, bytemuck::cast_slice(&plan));
     // Wave audio upload — same ramp the CPU engine reads.
@@ -494,9 +569,10 @@ wavecode_1_enabled=0
                 timestamp_writes: None,
             });
             pass.set_pipeline(&pf_pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
+            pass.set_bind_group(0, &pf_bind_group, &[]);
             pass.dispatch_workgroups(1, 1, 1);
             pass.set_pipeline(&geo_pipeline);
+            pass.set_bind_group(0, &geo_bind_group, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
         if k + 1 == FRAMES {

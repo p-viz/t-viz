@@ -158,7 +158,7 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
         "expected per_frame_init Q reset literals"
     );
     assert!(
-        wgsl.contains("fn _per_vertex_exec()"),
+        wgsl.contains("fn _per_vertex_run("),
         "expected folded per-vertex exec"
     );
     // Loops lower to real bounded iteration; `perst` persists via binding 34.
@@ -192,6 +192,18 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("golden per-frame state"),
             contents: bytemuck::cast_slice(&module.state_init),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        })
+    });
+
+    // Warp displacement field buffer (binding 35): present whenever the
+    // composed module declares it — i.e. the fixture carries per_vertex
+    // equations, so the module fills the field after the center fold.
+    let warp_field_buf = wgsl.contains("@binding(35)").then(|| {
+        use wgpu::util::DeviceExt;
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("golden warp field"),
+            contents: &[0u8; l_viz::milkdrop_engine::motion_vectors::WARP_FIELD_FLOATS * 4][..],
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         })
     });
@@ -241,6 +253,18 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
     if state_buf.is_some() {
         bgl_entries.push(wgpu::BindGroupLayoutEntry {
             binding: 34,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        });
+    }
+    if warp_field_buf.is_some() {
+        bgl_entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 35,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: false },
@@ -338,6 +362,12 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
     if let Some(ref buf) = state_buf {
         bg_entries.push(wgpu::BindGroupEntry {
             binding: 34,
+            resource: buf.as_entire_binding(),
+        });
+    }
+    if let Some(ref buf) = warp_field_buf {
+        bg_entries.push(wgpu::BindGroupEntry {
+            binding: 35,
             resource: buf.as_entire_binding(),
         });
     }

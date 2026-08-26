@@ -138,6 +138,9 @@ pub struct MilkDropEffect {
     /// Initial contents of the module's persistent user-state buffer
     /// (binding 34). Empty when the preset keeps no cross-frame user vars.
     per_frame_state_init: Vec<f32>,
+    /// True when the composed per-frame module fills the warp displacement
+    /// field (binding 35 alias) — i.e. the preset has a per_vertex program.
+    per_frame_writes_warp_field: bool,
     /// P3 geometry compute module + required state slots (shape region
     /// followed by wave region when waves are emitted).
     geometry_compute_wgsl: Option<(String, u32)>,
@@ -387,7 +390,7 @@ impl MilkDropEffect {
     /// match `render_geometry_contract_wgsl`'s doc comment exactly.
     fn write_geometry_consts(
         &self,
-        consts: &mut [f32; 64],
+        consts: &mut [f32],
         w: f64,
         h: f64,
         features: &AudioFeatures,
@@ -544,6 +547,7 @@ impl MilkDropEffect {
             per_frame_compute_pipeline: None,
             per_frame_bind_group: None,
             per_frame_state_init: Vec::new(),
+            per_frame_writes_warp_field: false,
             geometry_compute_wgsl: None,
             geometry_structure_static: true,
             geometry_custom_covered: true,
@@ -1117,6 +1121,21 @@ impl VisualEffect for MilkDropEffect {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // Geometry consts buffer — shared with the per-frame module, which
+        // aliases its tail as the warp displacement field (binding 35,
+        // offset 256 bytes = float 64; layout: [49]=field_valid flag,
+        // [64..1600) = 32x24x2 displacements).
+        let consts_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(&format!("{} Geom Consts", self.name)),
+            size: 1600 * 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let consts_writes_warp_field = self
+            .per_frame_compute_wgsl
+            .as_ref()
+            .is_some_and(|w| w.contains("@binding(35)"));
+        self.per_frame_writes_warp_field = consts_writes_warp_field;
 
         if Self::gpu_per_frame_enabled()
             && let (Some(wgsl), Some(ubo), Some(q_buf)) = (
@@ -1216,6 +1235,29 @@ impl VisualEffect for MilkDropEffect {
                     resource: buf.as_entire_binding(),
                 });
             }
+            // Warp displacement field alias (binding 35): the SAME geometry
+            // consts buffer, bound at byte offset 256 (= float offset 64) so
+            // emitted `warp_field[...]` indices start at zero.
+            if consts_writes_warp_field {
+                bgl_entries.push(wgpu::BindGroupLayoutEntry {
+                    binding: 35,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                });
+                bg_entries.push(wgpu::BindGroupEntry {
+                    binding: 35,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &consts_buf,
+                        offset: 256,
+                        size: None,
+                    }),
+                });
+            }
             let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(&format!("{} Per-Frame Compute BGL", self.name)),
                 entries: &bgl_entries,
@@ -1283,12 +1325,8 @@ impl VisualEffect for MilkDropEffect {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            let consts_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(&format!("{} Geom Consts", self.name)),
-                size: 64 * 4,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+            // consts_buf was created above (shared with the per-frame
+            // module's binding-35 alias).
             let state_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(&format!("{} Shape State", self.name)),
                 size: (state_slots.max(1) as u64 * 4).max(4),
@@ -2174,6 +2212,7 @@ impl VisualEffect for MilkDropEffect {
         }
 
         let mut geom_verts = Vec::new();
+        let mut engine_warp_field: Vec<f32> = Vec::new();
         self.geom_draw_calls.clear();
         self.geom_draw_sources.clear();
         let engine_audio = EngineAudio::from(features);
@@ -2285,6 +2324,10 @@ impl VisualEffect for MilkDropEffect {
                 &mut self.geom_draw_calls,
                 &mut self.geom_draw_sources,
             );
+            // CPU-built displacement field (present when the preset has a
+            // per_vertex program): uploaded into the consts tail so the GPU
+            // motion-vector kernel bilinearly samples the SAME field.
+            engine_warp_field = self.math_engine.take_warp_field();
 
             if !geom_verts.is_empty() {
                 if geom_verts.len() > 65536 {
@@ -2382,8 +2425,21 @@ impl VisualEffect for MilkDropEffect {
 
                 let w = resolution.0.max(1) as f64;
                 let h = resolution.1.max(1) as f64;
-                let mut consts = [0.0f32; 64];
-                self.write_geometry_consts(&mut consts, w, h, features);
+                let mut consts = [0.0f32; 1600];
+                self.write_geometry_consts(&mut consts[..64], w, h, features);
+                // Warp displacement field: dual mode uploads the CPU-built
+                // field; flip mode keeps the per-frame module's GPU-computed
+                // field (validity flag set, region NOT overwritten). Without
+                // a per_vertex program the flag stays 0 and the kernel falls
+                // back to the pointwise analytic flow.
+                if !engine_warp_field.is_empty() {
+                    consts[49] = 1.0;
+                    consts[64..64 + engine_warp_field.len()]
+                        .copy_from_slice(&engine_warp_field);
+                    queue.write_buffer(&gbufs.consts, 256, bytemuck::cast_slice(&engine_warp_field));
+                } else if flipped && self.per_frame_writes_warp_field {
+                    consts[49] = 1.0;
+                }
                 queue.write_buffer(&gbufs.consts, 0, bytemuck::cast_slice(&consts));
 
                 {

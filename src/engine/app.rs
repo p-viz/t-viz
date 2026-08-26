@@ -64,6 +64,13 @@ fn load_and_play_track(
     Ok(())
 }
 
+#[derive(Clone, Debug)]
+struct PendingPresetSwitch {
+    target: usize,
+    transition_ms: f32,
+    mode: u32,
+}
+
 pub struct VisualizerApp {
     pub(crate) cli: Cli,
     pub(crate) keyboard: KeyboardInput,
@@ -79,6 +86,7 @@ pub struct VisualizerApp {
     _watcher: Option<notify::RecommendedWatcher>,
     _watcher_thread: Option<std::thread::JoinHandle<()>>,
     pub(crate) shader_time: f32,
+    pending_preset: Option<PendingPresetSwitch>,
 }
 
 impl Drop for VisualizerApp {
@@ -112,8 +120,9 @@ impl VisualizerApp {
         let mut audio = AudioEngine::new();
         let mut state = EngineState::new();
 
-        // Preset auto-advance interval (PRES-01)
-        let preset_interval = Duration::from_secs(cli.preset_interval);
+        // Preset auto-advance interval (PRES-01) — production floor 5s (0=off, 1=smoke)
+        let clamped = crate::config::cli::clamp_preset_interval(cli.preset_interval);
+        let preset_interval = Duration::from_secs(clamped);
         state.preset.preset_interval = preset_interval;
 
         // Load from --media flag, start mic input, start loopback by default, or fall back to demo mode
@@ -512,6 +521,7 @@ impl VisualizerApp {
             _watcher: watcher,
             _watcher_thread: watcher_thread,
             shader_time: 0.0,
+            pending_preset: None,
         })
     }
 
@@ -532,6 +542,64 @@ impl VisualizerApp {
             self.audio_analysis.fft_decay = d;
             self.gpu_renderer.cached_effect_name = registry.active_name().to_string();
         }
+    }
+
+    fn is_preset_cached(&self, idx: usize) -> bool {
+        self.gpu_renderer.is_effect_cached(idx)
+    }
+
+    fn trigger_prefetch_index(&self, idx: usize) {
+        let effects_clone = self.gpu_renderer.get_effects_clone();
+        let device_clone = Arc::clone(&self.gpu_renderer.device);
+        let config_clone = self.gpu_renderer.config.clone();
+        EffectRegistry::trigger_prefetch(
+            effects_clone,
+            idx,
+            device_clone,
+            config_clone,
+            Some(Arc::clone(&self.transient_state)),
+        );
+    }
+
+    fn poll_pending_preset(&mut self) -> bool {
+        // Poll GpuRenderer's deferred transition (file presets) first.
+        if self.gpu_renderer.poll_pending_transition() {
+            // GpuRenderer promoted its pending crossfade; sync state to the new preset.
+            if let Some(t) = self.gpu_renderer.transition.as_ref() {
+                self.state.preset.current_preset =
+                    t.new_effect_index % self.state.preset.total_presets.max(1);
+                self.state.preset.last_preset_advance = Instant::now();
+                // Sync audio/preset metadata like activate_and_cache_effect but for the new index.
+                self.activate_and_cache_effect(self.state.preset.current_preset);
+                Self::trigger_prefetch_for_current(
+                    &self.gpu_renderer,
+                    &self.state,
+                    &self.transient_state,
+                );
+            }
+            return true;
+        }
+        let Some(pending) = self.pending_preset.clone() else {
+            return false;
+        };
+        if !self.is_preset_cached(pending.target) {
+            return false;
+        }
+        let old = self.gpu_renderer.active_effect_index();
+        // Commit the deferred preset cycle.
+        self.state.preset.current_preset = pending.target;
+        self.state.preset.last_preset_advance = Instant::now();
+        self.activate_and_cache_effect(pending.target);
+        self.gpu_renderer.handle_preset_switch(
+            old,
+            pending.target,
+            pending.transition_ms / 1000.0,
+            pending.mode,
+        );
+        Self::trigger_prefetch_for_current(&self.gpu_renderer, &self.state, &self.transient_state);
+        tracing::info!("Promoted deferred preset {} -> {}", old, pending.target);
+        self.pending_preset = None;
+        true
     }
 
     fn run_loop(&mut self) {
@@ -560,6 +628,8 @@ impl VisualizerApp {
     }
 
     pub fn handle_inputs(&mut self, dt: f32) -> bool {
+        // Promote any deferred preset switch whose background compile finished.
+        self.poll_pending_preset();
         let key_event = self.keyboard.poll();
 
         if let Some((cols, rows)) = self.keyboard.last_resize.take() {
@@ -734,81 +804,151 @@ impl VisualizerApp {
                     );
                 }
                 KeyEvent::PresetPrev => {
+                    let target = self.state.preset.peek_prev_preset();
                     let old_index = self.gpu_renderer.active_effect_index();
-                    self.state.cycle_preset_prev_with_shuffle();
-                    self.activate_and_cache_effect(self.state.preset.current_preset);
-                    let transition_ms = self
-                        .gpu_renderer
-                        .config
-                        .transition_speed
-                        .transition_duration_ms();
-                    self.gpu_renderer.handle_preset_switch(
-                        old_index,
-                        self.state.preset.current_preset,
-                        transition_ms / 1000.0,
-                        Self::random_transition_mode(),
-                    );
-                    Self::trigger_prefetch_for_current(
-                        &self.gpu_renderer,
-                        &self.state,
-                        &self.transient_state,
-                    );
+                    if target != old_index && !self.is_preset_cached(target) {
+                        let transition_ms = self
+                            .gpu_renderer
+                            .config
+                            .transition_speed
+                            .transition_duration_ms();
+                        let mode = Self::random_transition_mode();
+                        self.trigger_prefetch_index(target);
+                        self.pending_preset = Some(PendingPresetSwitch {
+                            target,
+                            transition_ms,
+                            mode,
+                        });
+                        tracing::info!(
+                            "PresetPrev to {} deferred (not yet cached) — compiling in background",
+                            target
+                        );
+                    } else {
+                        self.state.cycle_preset_prev_with_shuffle();
+                        self.activate_and_cache_effect(self.state.preset.current_preset);
+                        let transition_ms = self
+                            .gpu_renderer
+                            .config
+                            .transition_speed
+                            .transition_duration_ms();
+                        self.gpu_renderer.handle_preset_switch(
+                            old_index,
+                            self.state.preset.current_preset,
+                            transition_ms / 1000.0,
+                            Self::random_transition_mode(),
+                        );
+                        Self::trigger_prefetch_for_current(
+                            &self.gpu_renderer,
+                            &self.state,
+                            &self.transient_state,
+                        );
+                        self.pending_preset = None;
+                    }
                 }
                 KeyEvent::PresetNext => {
+                    let target = self.state.preset.peek_next_preset();
                     let old_index = self.gpu_renderer.active_effect_index();
-                    self.state.cycle_preset_with_shuffle();
-                    self.activate_and_cache_effect(self.state.preset.current_preset);
-                    let transition_ms = self
-                        .gpu_renderer
-                        .config
-                        .transition_speed
-                        .transition_duration_ms();
-                    self.gpu_renderer.handle_preset_switch(
-                        old_index,
-                        self.state.preset.current_preset,
-                        transition_ms / 1000.0,
-                        Self::random_transition_mode(),
-                    );
-                    Self::trigger_prefetch_for_current(
-                        &self.gpu_renderer,
-                        &self.state,
-                        &self.transient_state,
-                    );
+                    if target != old_index && !self.is_preset_cached(target) {
+                        let transition_ms = self
+                            .gpu_renderer
+                            .config
+                            .transition_speed
+                            .transition_duration_ms();
+                        let mode = Self::random_transition_mode();
+                        self.trigger_prefetch_index(target);
+                        self.pending_preset = Some(PendingPresetSwitch {
+                            target,
+                            transition_ms,
+                            mode,
+                        });
+                        tracing::info!(
+                            "PresetNext to {} deferred (not yet cached) — compiling in background",
+                            target
+                        );
+                    } else {
+                        self.state.cycle_preset_with_shuffle();
+                        self.activate_and_cache_effect(self.state.preset.current_preset);
+                        let transition_ms = self
+                            .gpu_renderer
+                            .config
+                            .transition_speed
+                            .transition_duration_ms();
+                        self.gpu_renderer.handle_preset_switch(
+                            old_index,
+                            self.state.preset.current_preset,
+                            transition_ms / 1000.0,
+                            Self::random_transition_mode(),
+                        );
+                        Self::trigger_prefetch_for_current(
+                            &self.gpu_renderer,
+                            &self.state,
+                            &self.transient_state,
+                        );
+                        self.pending_preset = None;
+                    }
                 }
             }
         }
 
-        // Auto-advance presets
-        let preset_interval = Duration::from_secs(self.cli.preset_interval);
-        if self.state.core.app_state == AppState::Playing
+        // Auto-advance presets — also clamped live for safety (e.g. config hot-edit)
+        // Non-blocking: if the next preset isn't cached, defer and compile it in
+        // the background instead of freezing the render thread.
+        let preset_interval = Duration::from_secs(crate::config::cli::clamp_preset_interval(
+            self.cli.preset_interval,
+        ));
+        let has_pending =
+            self.pending_preset.is_some() || self.gpu_renderer.has_pending_transition();
+        if !has_pending
+            && self.state.core.app_state == AppState::Playing
             && preset_interval.as_secs() > 0
             && self.state.preset.preset_repeat_mode != PresetRepeatMode::Off
             && self.state.preset.last_preset_advance.elapsed() >= preset_interval
         {
+            let target = self.state.preset.peek_next_preset();
             let old_index = self.gpu_renderer.active_effect_index();
-            self.state.cycle_preset_with_shuffle();
-            self.activate_and_cache_effect(self.state.preset.current_preset);
-            let transition_ms = self
-                .gpu_renderer
-                .config
-                .transition_speed
-                .transition_duration_ms();
-            self.gpu_renderer.handle_preset_switch(
-                old_index,
-                self.state.preset.current_preset,
-                transition_ms / 1000.0,
-                Self::random_transition_mode(),
-            );
-            tracing::info!(
-                "Auto-advanced to preset {} ({})",
-                self.state.preset.current_preset,
-                self.gpu_renderer.cached_effect_name.as_str()
-            );
-            Self::trigger_prefetch_for_current(
-                &self.gpu_renderer,
-                &self.state,
-                &self.transient_state,
-            );
+            if target != old_index && !self.is_preset_cached(target) {
+                let transition_ms = self
+                    .gpu_renderer
+                    .config
+                    .transition_speed
+                    .transition_duration_ms();
+                let mode = Self::random_transition_mode();
+                self.trigger_prefetch_index(target);
+                self.pending_preset = Some(PendingPresetSwitch {
+                    target,
+                    transition_ms,
+                    mode,
+                });
+                tracing::info!(
+                    "Auto-advance to {} deferred (not yet cached) — compiling in background",
+                    target
+                );
+                // Don't bump last_preset_advance; poll_pending will handle it.
+            } else {
+                self.state.cycle_preset_with_shuffle();
+                self.activate_and_cache_effect(self.state.preset.current_preset);
+                let transition_ms = self
+                    .gpu_renderer
+                    .config
+                    .transition_speed
+                    .transition_duration_ms();
+                self.gpu_renderer.handle_preset_switch(
+                    old_index,
+                    self.state.preset.current_preset,
+                    transition_ms / 1000.0,
+                    Self::random_transition_mode(),
+                );
+                tracing::info!(
+                    "Auto-advanced to preset {} ({})",
+                    self.state.preset.current_preset,
+                    self.gpu_renderer.cached_effect_name.as_str()
+                );
+                Self::trigger_prefetch_for_current(
+                    &self.gpu_renderer,
+                    &self.state,
+                    &self.transient_state,
+                );
+            }
         }
 
         // Beat-detection cuts

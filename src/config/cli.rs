@@ -55,7 +55,7 @@ pub struct Cli {
     #[arg(long, default_value = "on", value_parser = parse_toggle)]
     pub builtins: Toggle,
 
-    /// Preset auto-advance interval in seconds (0 = disabled, default: 15).
+    /// Preset auto-advance interval in seconds (0 = disabled, 1 = smoke-test, 5+ production, default: 15).
     #[arg(long, default_value = "15")]
     pub preset_interval: u64,
 
@@ -84,9 +84,37 @@ pub struct Cli {
     pub songlengths: Option<String>,
 }
 
+/// Production clamp for preset auto-advance: 0 = disabled, 1 = smoke-test
+/// exception (keeps rapid cycle for corpus verification), 2-4 clamp to 5s
+/// to avoid GPU pipeline-thrash on MilkDrop presets. Values >=5 pass through.
+pub fn clamp_preset_interval(secs: u64) -> u64 {
+    match secs {
+        0 | 1 => secs,
+        2..=4 => {
+            tracing::warn!(
+                "preset_interval {}s below production minimum 5s — clamping to 5s (use 1 for smoke tests, 0 to disable)",
+                secs
+            );
+            5
+        }
+        _ => secs,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_clamp_preset_interval() {
+        assert_eq!(clamp_preset_interval(0), 0);
+        assert_eq!(clamp_preset_interval(1), 1);
+        assert_eq!(clamp_preset_interval(2), 5);
+        assert_eq!(clamp_preset_interval(4), 5);
+        assert_eq!(clamp_preset_interval(5), 5);
+        assert_eq!(clamp_preset_interval(15), 15);
+        assert_eq!(clamp_preset_interval(120), 120);
+    }
 
     #[test]
     fn test_parse_sensitivity_presets() {

@@ -140,12 +140,44 @@ impl VisualizerApp {
             Some(Arc::clone(transient_state)),
         );
         EffectRegistry::trigger_prefetch(
-            effects_clone,
+            Arc::clone(&effects_clone),
             prev_index,
-            device_clone,
-            config_clone,
+            Arc::clone(&device_clone),
+            config_clone.clone(),
             Some(Arc::clone(transient_state)),
         );
+
+        // Random-aware prefetch: under shuffle/random workloads the next
+        // sequential index is a poor predictor. Sample up to 2 uncached
+        // presets uniformly so random jumps hit a warm cache more often.
+        if state.preset.total_presets > 6 {
+            let candidates: Vec<usize> = {
+                let guard = effects_clone.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(reg) = guard.as_ref() else {
+                    return;
+                };
+                let active = state.preset.current_preset;
+                (0..state.preset.total_presets)
+                    .filter(|&i| i != next_index && i != prev_index && i != active)
+                    .filter(|&i| !reg.is_cached(i) && !reg.is_in_flight(i))
+                    .collect()
+            };
+            if !candidates.is_empty() {
+                use rand::seq::SliceRandom;
+                let mut rng = rand::thread_rng();
+                let mut shuffled = candidates;
+                shuffled.shuffle(&mut rng);
+                for &idx in shuffled.iter().take(2) {
+                    EffectRegistry::trigger_prefetch(
+                        Arc::clone(&effects_clone),
+                        idx,
+                        Arc::clone(&device_clone),
+                        config_clone.clone(),
+                        Some(Arc::clone(transient_state)),
+                    );
+                }
+            }
+        }
     }
 
     fn process_transient_state(&mut self) -> Option<String> {

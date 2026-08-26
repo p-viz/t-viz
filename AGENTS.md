@@ -93,7 +93,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 | `--glitch-cuts` | toggle | off | Beat-triggered glitch effect + preset switch |
 | `--mic` | toggle | off | Microphone input capture |
 - `RUST_LOG` — controls tracing log level (e.g., `RUST_LOG=info`)
-- `T_VIZ_GPU_PER_FRAME` — when `1`, MilkDrop per-frame equations are also evaluated on the GPU (compute dispatch over the Q storage, binding 25) with the per_vertex block folded into the same dispatch; all custom geometry (shapes, custom waves, builtin wave, motion vectors) is computed by the geometry kernel; when the preset's draw structure is static the CPU engine skips geometry evaluation entirely (fallback-only flip). See l-viz RENDER-CONTRACT.md 2.1
+- `T_VIZ_GPU_PER_FRAME` — GPU per-frame / geometry compute is now the default path (post 2026-08-27); `0`/`false`/`off` forces legacy CPU fallback for diagnostics. When active, MilkDrop per-frame equations run on the GPU (compute dispatch over the Q storage, binding 25) with the per_vertex block folded in, all custom geometry (shapes, custom waves, builtin wave, motion vectors) is computed by the geometry kernel, and static-structure presets skip CPU geometry entirely (fallback-only flip). See l-viz RENDER-CONTRACT.md 2.1
 - `COLORTERM` / `TERM` — auto-detect terminal capabilities (true color, unicode, braille)
 - No `tsconfig.json`, no JS/TS build chain
 - No linter/formatter config files detected (no `.rustfmt.toml`, no `clippy.toml`, no `.eslintrc`, no `biome.json`)

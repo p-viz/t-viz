@@ -115,6 +115,10 @@ pub struct MilkDropEffect {
     has_custom_warp: bool,
     render_graph: RenderGraph,
     bind_groups_dirty: bool,
+    /// Geometry consts buffer (binding 31, 1600 floats) — shared with
+    /// compute passes at offset 256 for the warp field. Also bound to
+    /// fragment warp for D-02(A) mesh-equivalent sampling.
+    geom_consts_buffer: Option<wgpu::Buffer>,
     /// Name of the texture-pack texture this preset references (e.g. "lichen",
     /// "cells"). Detected from the preset's warp/comp source at init time.
     /// `None` means the preset doesn't reference any texpack texture.
@@ -540,6 +544,7 @@ impl MilkDropEffect {
             has_custom_warp,
             render_graph: RenderGraph::new(),
             bind_groups_dirty: true,
+            geom_consts_buffer: None,
             texpack_texture_name: None,
             texpack_texture_view: None,
             texture_registry: crate::vis::texture_registry::TextureRegistry::new(),
@@ -651,6 +656,10 @@ impl MilkDropEffect {
 
     pub fn hue_buffer(&self) -> Option<&wgpu::Buffer> {
         self.hue_buffer.as_ref()
+    }
+
+    pub fn geom_consts_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.geom_consts_buffer.as_ref()
     }
 
     pub fn dummy_texture(&self) -> &Option<wgpu::Texture> {
@@ -1125,12 +1134,15 @@ impl VisualEffect for MilkDropEffect {
         // aliases its tail as the warp displacement field (binding 35,
         // offset 256 bytes = float 64; layout: [49]=field_valid flag,
         // [64..1600) = 32x24x2 displacements).
+        // Also bound to the fragment warp pipeline at binding 31 for D-02(A)
+        // mesh-equivalent sampling.
         let consts_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(&format!("{} Geom Consts", self.name)),
             size: 1600 * 4,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        self.geom_consts_buffer = Some(consts_buf.clone());
         let consts_writes_warp_field = self
             .per_frame_compute_wgsl
             .as_ref()
@@ -1736,6 +1748,7 @@ impl VisualEffect for MilkDropEffect {
             None,
             self.milkdrop_uniform_buffer.as_ref(),
             self.hue_buffer.as_ref(),
+            self.geom_consts_buffer.as_ref(),
             self.sampler.as_ref().expect("sampler set in init()"),
             &self.dummy_texture,
             &self.blur_textures,

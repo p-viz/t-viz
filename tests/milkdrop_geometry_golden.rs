@@ -392,7 +392,7 @@ wavecode_1_enabled=0
     });
     let plan_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 plan"),
-        size: 8192 * 4,
+        size: 65536 * 4,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });

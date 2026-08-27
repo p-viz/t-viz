@@ -19,6 +19,14 @@ pub struct FrameContext<'a> {
     pub delta: Duration,
 }
 
+/// Engine gain scale applied to the sensitivity setting.
+///
+/// Reclassified after user testing (2026-08): the response previously
+/// delivered by the "low" preset (0.5) is now the "default" (1.0).
+/// Effective gain = setting × 0.5, so the tested-good response sits at
+/// the default dial position and saved values keep their dial meaning.
+const SENSITIVITY_SCALE: f32 = 0.5;
+
 /// Execute one frame of the main loop: advance state, process audio, render, and output.
 /// Returns `false` if the application should quit.
 pub fn process_frame(ctx: FrameContext) -> bool {
@@ -348,6 +356,7 @@ impl VisualizerApp {
         let fft_attack = self.audio_analysis.fft_attack;
         let fft_decay = self.audio_analysis.fft_decay;
         let is_milkdrop = self.audio_analysis.is_milkdrop;
+        let sensitivity = self.cli.sensitivity * SENSITIVITY_SCALE;
 
         let attack_coeff = if fft_attack > 0.0 {
             1.0 - (-dt / fft_attack).exp()
@@ -368,7 +377,7 @@ impl VisualizerApp {
             0.35,
             &mut self.audio_analysis.eq_rolling_max,
             0.99,
-            self.cli.sensitivity,
+            sensitivity,
             false,
             1.0,
         );
@@ -389,7 +398,7 @@ impl VisualizerApp {
             0.35,
             &mut self.audio_analysis.linear_rolling_max_l,
             0.99,
-            self.cli.sensitivity,
+            sensitivity,
             true,
             1.0,
             false,
@@ -402,7 +411,7 @@ impl VisualizerApp {
             0.35,
             &mut self.audio_analysis.linear_rolling_max_r,
             0.99,
-            self.cli.sensitivity,
+            sensitivity,
             true,
             1.0,
             false,
@@ -416,7 +425,7 @@ impl VisualizerApp {
             decay_coeff,
             &mut self.audio_analysis.milkdrop_rolling_max_l,
             0.99,
-            self.cli.sensitivity * 3.2,
+            sensitivity * 3.2,
             false,
             10.0,
             true,
@@ -429,7 +438,7 @@ impl VisualizerApp {
             decay_coeff,
             &mut self.audio_analysis.milkdrop_rolling_max_r,
             0.99,
-            self.cli.sensitivity * 3.2,
+            sensitivity * 3.2,
             false,
             10.0,
             true,

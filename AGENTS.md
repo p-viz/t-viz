@@ -265,7 +265,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Channels:** 10 iChannel bindings (iChannel0 = audio texture), feedback texture, ISF uniforms, MilkDrop Q uniforms
 ### `EffectRegistry` (`src/vis/effect_registry.rs`)
 - **Purpose:** Catalog of all registered presets with on-demand compilation and LRU caching
-- **Cache limit:** `15.max(presets.len() / 2).min(16)` — bounded to keep total GPU footprint under ~1GB (each effect owns ~10–48MB of GPU resources; see `MAX_CACHED_EFFECTS`)
+- **Cache limit:** `presets.len().clamp(1, 5)` — bounded to keep total GPU footprint minimal (see `MAX_CACHED_EFFECTS`)
 - **Prefetch:** Background thread compiles adjacent presets (previous/next in playlist sequence)
 - **Built-ins:** "Equaliser Bars" and "Spectrogram" registered first, then external presets
 ### `ShaderFormat` (`src/shaders/mod.rs`)
@@ -302,7 +302,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **FFT size:** Fixed at 4096 samples (`FFT_SIZE` in `src/fft/eq_bins.rs`).
 - **EQ bins:** Fixed at 512 bins (`NUM_EQ_BINS`) covering 20Hz–16kHz logarithmic.
 - **Ring buffer:** 65536 frames for cpal playback (~1.37s at 48000Hz stereo).
-- **Effect cache:** Max 16 compiled effects in LRU (capped to bound VRAM; each effect owns ~10–48MB of GPU resources). See `src/vis/effect_registry.rs::MAX_CACHED_EFFECTS`.
+- **Effect cache:** Max 5 compiled effects in LRU (capped to bound VRAM; each effect owns GPU resources). See `src/vis/effect_registry.rs::MAX_CACHED_EFFECTS`.
 ## Anti-Patterns
 ### Engine wraps AudioEngine with thin delegation (REMOVED)
 - **What happened:** `Engine` was a thin wrapper around `AudioEngine` with no additional orchestration logic.

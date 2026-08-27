@@ -1101,7 +1101,25 @@ impl GpuRenderer {
         let Some(pending) = self.pending_transition.clone() else {
             return false;
         };
-        if !self.is_effect_cached(pending.new_effect_index) {
+        let (cached, in_flight) = {
+            let guard = self.effects.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(ref reg) = *guard {
+                (
+                    reg.is_cached(pending.new_effect_index),
+                    reg.is_in_flight(pending.new_effect_index),
+                )
+            } else {
+                (false, false)
+            }
+        };
+        if !cached {
+            if !in_flight {
+                tracing::warn!(
+                    "Deferred transition to {} aborted (compile failed in background); remaining on current preset",
+                    pending.new_effect_index
+                );
+                self.pending_transition = None;
+            }
             return false;
         }
         // Cache ready — materialize the crossfade without re-triggering prefetch.

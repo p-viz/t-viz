@@ -582,7 +582,24 @@ impl VisualizerApp {
         let Some(pending) = self.pending_preset.clone() else {
             return false;
         };
-        if !self.is_preset_cached(pending.target) {
+        let (cached, in_flight) = {
+            let guard = self.gpu_renderer.effects.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(ref reg) = *guard {
+                (reg.is_cached(pending.target), reg.is_in_flight(pending.target))
+            } else {
+                (false, false)
+            }
+        };
+        if !cached {
+            if !in_flight {
+                tracing::warn!(
+                    "Deferred preset {} aborted (compile failed in background); skipping to next preset",
+                    pending.target
+                );
+                self.pending_preset = None;
+                self.state.cycle_preset_with_shuffle();
+                self.state.preset.last_preset_advance = Instant::now();
+            }
             return false;
         }
         let old = self.gpu_renderer.active_effect_index();

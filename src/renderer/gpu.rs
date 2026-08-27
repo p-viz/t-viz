@@ -800,37 +800,47 @@ impl GpuRenderer {
                                 Some(&self.feedback_target.view),
                             );
                         }
-                    } else {
-                        // If even old effect fails, trigger fallback to Equaliser Bars
-                        if let Some(eq_idx) = registry.find_by_name("Equaliser Bars")
-                            && let Ok(eq_effect) =
-                                registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
-                        {
-                            target_active_idx = Some(eq_idx);
-                            self.last_successful_index = Some(eq_idx);
-                            eq_effect.update(
-                                &self.queue,
+                    } else if !registry.presets.is_empty()
+                        && let Ok(first_effect) =
+                            registry.get_or_compile_effect(0, &self.device, &self.config)
+                    {
+                        target_active_idx = Some(0);
+                        self.last_successful_index = Some(0);
+                        first_effect.update(
+                            &self.queue,
+                            features,
+                            time_secs,
+                            dt_secs,
+                            (self.config.width, self.config.height),
+                        );
+                        first_effect.bind_textures(
+                            &self.device,
+                            at_view,
+                            at_fft_view,
+                            at_wave_view,
+                            &self.feedback_target.view,
+                            &self.intermediate_target.view,
+                        );
+                        if let Some(graph) = first_effect.render_graph() {
+                            let external_textures = [("audio".to_string(), at_view)];
+                            graph.execute_with_callback(
+                                &mut encoder,
+                                &self.render_target.view,
+                                &external_textures,
                                 features,
-                                time_secs,
-                                dt_secs,
-                                (self.config.width, self.config.height),
+                                |enc, node_name| {
+                                    if node_name == "Composite Pass" && first_effect.is_milkdrop() {
+                                        first_effect.render_blurs(enc, &self.device);
+                                    }
+                                },
                             );
-                            if let Some(graph) = eq_effect.render_graph() {
-                                let external_textures = [("audio".to_string(), at_view)];
-                                graph.execute(
-                                    &mut encoder,
-                                    &self.render_target.view,
-                                    &external_textures,
-                                    features,
-                                );
-                            } else {
-                                eq_effect.render(
-                                    &mut encoder,
-                                    &self.render_target.view,
-                                    Some(&self.intermediate_target.view),
-                                    Some(&self.feedback_target.view),
-                                );
-                            }
+                        } else {
+                            first_effect.render(
+                                &mut encoder,
+                                &self.render_target.view,
+                                Some(&self.intermediate_target.view),
+                                Some(&self.feedback_target.view),
+                            );
                         }
                     }
                 }
@@ -952,37 +962,50 @@ impl GpuRenderer {
                         fallback_success = true;
                     }
 
-                    // 2. If no success, fall back to "Equaliser Bars"
+                    // 2. If no success, fall back to index 0
                     if !fallback_success
-                        && let Some(eq_idx) = registry.find_by_name("Equaliser Bars")
-                        && let Ok(eq_effect) =
-                            registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
+                        && !registry.presets.is_empty()
+                        && let Ok(first_effect) =
+                            registry.get_or_compile_effect(0, &self.device, &self.config)
                     {
-                        self.last_successful_index = Some(eq_idx);
-                        eq_effect.update(
+                        self.last_successful_index = Some(0);
+                        first_effect.update(
                             &self.queue,
                             features,
                             time_secs,
                             dt_secs,
                             (self.config.width, self.config.height),
                         );
-                        if let Some(graph) = eq_effect.render_graph() {
+                        first_effect.bind_textures(
+                            &self.device,
+                            at_view,
+                            at_fft_view,
+                            at_wave_view,
+                            &self.feedback_target.view,
+                            &self.intermediate_target.view,
+                        );
+                        if let Some(graph) = first_effect.render_graph() {
                             let external_textures = [("audio".to_string(), at_view)];
-                            graph.execute(
+                            graph.execute_with_callback(
                                 &mut encoder,
                                 &self.render_target.view,
                                 &external_textures,
                                 features,
+                                |enc, node_name| {
+                                    if node_name == "Composite Pass" && first_effect.is_milkdrop() {
+                                        first_effect.render_blurs(enc, &self.device);
+                                    }
+                                },
                             );
                         } else {
-                            eq_effect.render(
+                            first_effect.render(
                                 &mut encoder,
                                 &self.render_target.view,
                                 Some(&self.intermediate_target.view),
                                 Some(&self.feedback_target.view),
                             );
                         }
-                        fallback_active_idx = Some(eq_idx);
+                        fallback_active_idx = Some(0);
                         fallback_success = true;
                     }
 

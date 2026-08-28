@@ -541,6 +541,7 @@ impl VisualizerApp {
             self.audio_analysis.fft_attack = a;
             self.audio_analysis.fft_decay = d;
             self.gpu_renderer.cached_effect_name = registry.active_name().to_string();
+            self.gpu_renderer.cached_shader_type = registry.active_shader_type().to_string();
         }
     }
 
@@ -583,9 +584,16 @@ impl VisualizerApp {
             return false;
         };
         let (cached, in_flight) = {
-            let guard = self.gpu_renderer.effects.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = self
+                .gpu_renderer
+                .effects
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if let Some(ref reg) = *guard {
-                (reg.is_cached(pending.target), reg.is_in_flight(pending.target))
+                (
+                    reg.is_cached(pending.target),
+                    reg.is_in_flight(pending.target),
+                )
             } else {
                 (false, false)
             }

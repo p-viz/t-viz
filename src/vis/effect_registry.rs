@@ -127,6 +127,69 @@ impl EffectRegistry {
         }
     }
 
+    pub fn active_shader_type(&self) -> &str {
+        if self.presets.is_empty() {
+            "Preset"
+        } else {
+            self.shader_type_at(self.active)
+        }
+    }
+
+    pub fn shader_type_at(&self, index: usize) -> &str {
+        if self.presets.is_empty() {
+            return "Preset";
+        }
+        let idx = index % self.presets.len();
+        let preset = &self.presets[idx];
+
+        if let Some((_, effect)) = self.cache.iter().find(|(n, _)| n == &preset.name) {
+            let t = effect.shader_type();
+            if !t.is_empty() && t != "Preset" {
+                return t;
+            }
+        }
+
+        match &preset.source {
+            PresetSource::BuiltInEqualiser
+            | PresetSource::BuiltInSpectrogram
+            | PresetSource::BuiltInGlitch => "Preset",
+            PresetSource::File(path, format) => {
+                if let Some(ref ss) = preset.shader_source {
+                    if ss.isf_metadata.is_some() {
+                        return "ISF";
+                    }
+                    if ss.shadertoy_metadata.is_some() {
+                        return "ShaderToy";
+                    }
+                    match ss.format {
+                        ShaderFormat::MilkDrop => return "MilkDrop",
+                        ShaderFormat::Wgsl => return "WGSL",
+                        ShaderFormat::GlslShaderToy => return "ShaderToy",
+                        ShaderFormat::GlslGeneric => return "ISF",
+                        _ => {}
+                    }
+                }
+
+                match format {
+                    ShaderFormat::MilkDrop => "MilkDrop",
+                    ShaderFormat::Wgsl => "WGSL",
+                    ShaderFormat::GlslGeneric => "ISF",
+                    ShaderFormat::GlslShaderToy => "ShaderToy",
+                    _ => {
+                        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                        match ext {
+                            "milk" => "MilkDrop",
+                            "wgsl" => "WGSL",
+                            "json" => "ShaderToy",
+                            "fs" => "ISF",
+                            _ => "Preset",
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn activate(&mut self, index: usize) {
         if !self.presets.is_empty() {
             self.active = index % self.presets.len();
@@ -589,5 +652,50 @@ mod tests {
             }));
         }
         assert_eq!(registry.cache_capacity(), MAX_CACHED_EFFECTS);
+    }
+
+    #[test]
+    fn test_shader_type_resolution() {
+        let mut registry = EffectRegistry::new();
+        assert_eq!(registry.active_shader_type(), "Preset");
+
+        registry.register_builtin("Bars", PresetSource::BuiltInEqualiser);
+        registry.register_builtin("Spectrogram", PresetSource::BuiltInSpectrogram);
+        registry.register_external(
+            "Milk".to_string(),
+            PathBuf::from("test.milk"),
+            ShaderFormat::MilkDrop,
+            None,
+        );
+        registry.register_external(
+            "Toy".to_string(),
+            PathBuf::from("test.json"),
+            ShaderFormat::GlslShaderToy,
+            None,
+        );
+        registry.register_external(
+            "Wgsl".to_string(),
+            PathBuf::from("test.wgsl"),
+            ShaderFormat::Wgsl,
+            None,
+        );
+        registry.register_external(
+            "Isf".to_string(),
+            PathBuf::from("test.fs"),
+            ShaderFormat::GlslGeneric,
+            None,
+        );
+
+        assert_eq!(registry.shader_type_at(0), "Preset");
+        assert_eq!(registry.shader_type_at(1), "Preset");
+        assert_eq!(registry.shader_type_at(2), "MilkDrop");
+        assert_eq!(registry.shader_type_at(3), "ShaderToy");
+        assert_eq!(registry.shader_type_at(4), "WGSL");
+        assert_eq!(registry.shader_type_at(5), "ISF");
+
+        registry.activate(2);
+        assert_eq!(registry.active_shader_type(), "MilkDrop");
+        registry.activate(3);
+        assert_eq!(registry.active_shader_type(), "ShaderToy");
     }
 }

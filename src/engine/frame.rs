@@ -198,6 +198,8 @@ impl VisualizerApp {
                     self.audio_analysis.fft_attack = a;
                     self.audio_analysis.fft_decay = d;
                     self.gpu_renderer.cached_effect_name = registry.active_name().to_string();
+                    self.gpu_renderer.cached_shader_type =
+                        registry.active_shader_type().to_string();
                 }
 
                 if self.state.preset.preset_shuffle {
@@ -651,44 +653,19 @@ impl VisualizerApp {
                         _ => ">>",
                     }
                 };
-                let preset_cycling = match self.state.preset.preset_repeat_mode {
-                    PresetRepeatMode::Off => " R",
-                    PresetRepeatMode::Sequential => "",
-                    PresetRepeatMode::Shuffle => "",
-                };
-                let preset_shuffle_str = if self.state.preset.preset_shuffle {
-                    " S"
-                } else {
-                    ""
-                };
-                let active_preset_name = if self.state.beat_cuts.glitch_timer.is_some()
-                    || (self.state.core.app_state == crate::engine::state::AppState::Paused
-                        && self.state.beat_cuts.mode
-                            == crate::engine::beat_cuts::BeatCutMode::GlitchCut)
-                {
-                    "decrunching"
-                } else {
-                    &self.gpu_renderer.cached_effect_name
-                };
-                let preset_section = if preset_cycling.is_empty()
-                    && preset_shuffle_str.is_empty()
-                    && active_preset_name.is_empty()
-                {
-                    String::new()
-                } else {
-                    let total_len = active_preset_name.len()
-                        + preset_shuffle_str.len()
-                        + preset_cycling.len()
-                        + 2;
-                    let mut s = String::with_capacity(total_len);
-                    use std::fmt::Write;
-                    let _ = write!(
-                        &mut s,
-                        "{}{} {}",
-                        active_preset_name, preset_shuffle_str, preset_cycling
-                    );
-                    s
-                };
+                let (active_preset_name, active_shader_type) =
+                    if self.state.beat_cuts.glitch_timer.is_some()
+                        || (self.state.core.app_state == crate::engine::state::AppState::Paused
+                            && self.state.beat_cuts.mode
+                                == crate::engine::beat_cuts::BeatCutMode::GlitchCut)
+                    {
+                        ("decrunching", "Preset")
+                    } else {
+                        (
+                            self.gpu_renderer.cached_effect_name.as_str(),
+                            self.gpu_renderer.cached_shader_type.as_str(),
+                        )
+                    };
                 let preset_skipped_reason = if self.cli.dev_mode.is_on() {
                     let effects = self.gpu_renderer.get_effects_clone();
                     let mut guard = effects.lock().unwrap_or_else(|e| e.into_inner());
@@ -715,7 +692,7 @@ impl VisualizerApp {
                     self.state.preset.preset_shuffle,
                     active_preset_name,
                     self.state.ui.info_scroll,
-                    &preset_section,
+                    active_shader_type,
                     self.state.preset.skipped_presets_count,
                     self.state.preset.skipped_message_frames_remaining,
                     hot_reload_error.as_deref(),

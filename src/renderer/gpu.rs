@@ -178,6 +178,7 @@ pub struct GpuRenderer {
     pub transition_pipeline: wgpu::RenderPipeline,
     pub transition_bind_group_layout: wgpu::BindGroupLayout,
     pub cached_effect_name: String,
+    pub cached_shader_type: String,
     pub query_set: Option<wgpu::QuerySet>,
     pub resolve_buffer: Option<wgpu::Buffer>,
     pub resolve_buffer_mapped: Option<wgpu::Buffer>,
@@ -330,6 +331,7 @@ impl GpuRenderer {
             transition_pipeline,
             transition_bind_group_layout,
             cached_effect_name: String::new(),
+            cached_shader_type: String::new(),
             query_set,
             resolve_buffer,
             resolve_buffer_mapped: None,
@@ -848,11 +850,13 @@ impl GpuRenderer {
         } else {
             let active_idx = registry.active;
             let active_name = registry.active_name().to_string();
+            let active_shader_type = registry.active_shader_type().to_string();
             let res = registry.get_or_compile_effect(active_idx, &self.device, &self.config);
             match res {
                 Ok(active_effect) => {
                     self.last_successful_index = Some(active_idx);
                     self.cached_effect_name = active_name;
+                    self.cached_shader_type = active_shader_type;
                     active_effect.update(
                         &self.queue,
                         features,
@@ -1012,6 +1016,7 @@ impl GpuRenderer {
                     if let Some(idx) = fallback_active_idx {
                         registry.active = idx;
                         self.cached_effect_name = registry.active_name().to_string();
+                        self.cached_shader_type = registry.active_shader_type().to_string();
                     }
 
                     // 3. If even that fails, log error

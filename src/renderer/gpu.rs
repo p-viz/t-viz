@@ -1106,6 +1106,13 @@ impl GpuRenderer {
 
         self.queue.submit(std::iter::once(encoder.finish()));
         self.submit_and_map_readback();
+        // Pump the device once per frame: staging buffers from queue writes
+        // and deferred-destroyed resources are only reclaimed during a poll.
+        // The readback cycle polls too, but only when the output pacing gate
+        // lets a frame through — skipped frames would otherwise accumulate
+        // staging (the g-viz shell hit a 2-3 GB watermark before its
+        // per-frame poll; see g-viz 5fde0d0).
+        self.device.poll(wgpu::PollType::Poll).ok();
         Ok(())
     }
 

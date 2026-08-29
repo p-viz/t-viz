@@ -87,8 +87,23 @@ fn test_reproduce_isf_transition_crash() {
         // Start transition
         renderer.handle_preset_switch(i, next_i, 0.5, 0);
 
+        // Wait for deferred prefetch compilation to complete and transition to become active
+        let start = std::time::Instant::now();
+        while renderer.has_pending_transition() {
+            if renderer.poll_pending_transition() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "Timeout waiting for preset {} to compile in background",
+                next_i
+            );
+        }
+
         // Render frames during transition
         for frame in 0..10 {
+            renderer.poll_pending_transition();
             let res = renderer.render_frame(
                 &features,
                 (i * 10 + 5 + frame) as f32 * 0.016,

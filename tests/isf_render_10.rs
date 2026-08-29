@@ -65,7 +65,7 @@ fn test_render_10_isf_shaders() {
             let _ = renderer.render_frame(&features, t, 0.016, false);
             renderer.advance_readback_cycle();
             if renderer.readback_pixels(&mut pixels).is_ok() {
-                for chunk in pixels.chunks_exact(4) {
+                for chunk in pixels.as_chunks::<4>().0 {
                     let r = chunk[0];
                     let g = chunk[1];
                     let b = chunk[2];

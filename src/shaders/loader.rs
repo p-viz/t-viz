@@ -429,13 +429,17 @@ pub fn read_shader_source(path: &Path) -> Result<ShaderSource, String> {
 /// `render_milkdrop_per_frame_wgsl_with_init`: the init program runs once
 /// here and its q1..q32 results are baked as the module's every-frame reset
 /// values (MilkDrop2 Q semantics — see RENDER-CONTRACT 2.1).
+/// Per-frame compute source + baked Q values; geometry compute source with
+/// dispatch dimensions and static-structure flags.
+type MilkdropComputeModules = (
+    Option<(String, Vec<f32>)>,
+    Option<(String, u32, bool, bool)>,
+);
+
 fn generate_milkdrop_compute_modules(
     preset: &super::milkdrop::MilkDropPreset,
     params: &std::collections::HashMap<String, f32>,
-) -> (
-    Option<(String, Vec<f32>)>,
-    Option<(String, u32, bool, bool)>,
-) {
+) -> MilkdropComputeModules {
     // P3: geometry compute module for custom shapes + custom waves. Wave
     // audio (binding 33) is uploaded per frame from the FFT snapshot when
     // the module is active.

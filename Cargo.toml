@@ -2,6 +2,10 @@
 name = "t-viz"
 version = "0.0.85"
 edition = "2024"
+rust-version = "1.98"
+
+[lints.clippy]
+all = "warn"
 
 [dependencies]
 symphonia = { version = "0.6", features = ["mp3", "flac", "ogg", "wav", "isomp4", "aac"] }

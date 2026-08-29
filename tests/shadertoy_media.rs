@@ -146,7 +146,7 @@ fn media_preset_renders_non_black_on_gpu() {
     let audio_texture = t_viz::renderer::texture::create_audio_texture(&device);
 
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded = ((width * 4 + align - 1) / align) * align;
+    let padded = (width * 4).div_ceil(align) * align;
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Media Gate Staging"),
         size: (padded * height) as u64,
@@ -250,7 +250,7 @@ fn media_preset_renders_non_black_on_gpu() {
     for row in 0..height as usize {
         let start = row * padded as usize;
         let end = start + width as usize * 4;
-        for px in mapped[start..end].chunks_exact(4) {
+        for px in mapped[start..end].as_chunks::<4>().0 {
             max_brightness = max_brightness.max(px[0]).max(px[1]).max(px[2]);
         }
     }

@@ -321,7 +321,7 @@ fn test_debug_single_shader() {
 
     let unpadded_bytes_per_row = width * 4;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded_bytes_per_row = ((unpadded_bytes_per_row + align - 1) / align) * align;
+    let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
     let staging_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Analysis Staging Buffer"),
         size: (padded_bytes_per_row * height) as u64,
@@ -743,7 +743,7 @@ fn analyze_frame_pixels(pixels: &[u8]) -> FrameStats {
     let first_pixel = [pixels[0], pixels[1], pixels[2], pixels[3]];
     let mut is_flat_color = true;
 
-    for chunk in pixels.chunks_exact(4) {
+    for chunk in pixels.as_chunks::<4>().0 {
         let r = chunk[0];
         let g = chunk[1];
         let b = chunk[2];
@@ -753,7 +753,7 @@ fn analyze_frame_pixels(pixels: &[u8]) -> FrameStats {
         }
         sum_b += (r as u64 + g as u64 + b as u64) / 3;
 
-        if is_flat_color && chunk != first_pixel {
+        if is_flat_color && *chunk != first_pixel {
             is_flat_color = false;
         }
     }
@@ -770,7 +770,12 @@ fn analyze_frame_pixels(pixels: &[u8]) -> FrameStats {
 
 fn compute_pixel_diff(pixels_a: &[u8], pixels_b: &[u8]) -> usize {
     let mut diff_count = 0;
-    for (ca, cb) in pixels_a.chunks_exact(4).zip(pixels_b.chunks_exact(4)) {
+    for (ca, cb) in pixels_a
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(pixels_b.as_chunks::<4>().0)
+    {
         let dr = (ca[0] as i32 - cb[0] as i32).abs();
         let dg = (ca[1] as i32 - cb[1] as i32).abs();
         let db = (ca[2] as i32 - cb[2] as i32).abs();
@@ -854,7 +859,7 @@ fn test_all_shadertoy_presets_render_and_classify() {
 
     let unpadded_bytes_per_row = width * 4;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded_bytes_per_row = ((unpadded_bytes_per_row + align - 1) / align) * align;
+    let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
     let staging_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Analysis Staging Buffer"),
         size: (padded_bytes_per_row * height) as u64,
@@ -1256,7 +1261,7 @@ fn test_all_shadertoy_presets_render_and_classify() {
                 }
             ));
         }
-        md.push_str("\n");
+        md.push('\n');
     }
 
     md.push_str("## 🟡 Static Shaders (Renders image but does not animate)\n\n");
@@ -1274,7 +1279,7 @@ fn test_all_shadertoy_presets_render_and_classify() {
                 diff
             ));
         }
-        md.push_str("\n");
+        md.push('\n');
     }
 
     if !solid_flat.is_empty() {
@@ -1283,7 +1288,7 @@ fn test_all_shadertoy_presets_render_and_classify() {
         for (i, (name, color)) in solid_flat.iter().enumerate() {
             md.push_str(&format!("| {} | `{}` | `{:?}` |\n", i + 1, name, color));
         }
-        md.push_str("\n");
+        md.push('\n');
     }
 
     if !initially_black.is_empty() {
@@ -1298,7 +1303,7 @@ fn test_all_shadertoy_presets_render_and_classify() {
                 diff
             ));
         }
-        md.push_str("\n");
+        md.push('\n');
     }
 
     let report_path = "shadertoy_render_analysis.md";

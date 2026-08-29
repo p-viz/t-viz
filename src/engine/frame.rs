@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::engine::app::VisualizerApp;
-use crate::engine::state::{AppState, EngineState, PresetRepeatMode, TransientState};
+use crate::engine::state::{AppState, EngineState, TransientState};
 use crate::fft::bands;
 use crate::fft::eq_bins::{FFT_SIZE, LinearBinCenters};
 use crate::fft::features::AudioFeatures;

@@ -344,3 +344,267 @@ fn milkdrop_fixtures_gpu_compile_render() {
         errors.len()
     );
 }
+
+/// Full 9802 MilkDrop preset corpus validation against l-viz reporting.
+
+/// Runs full read -> parse -> transpile -> wgpu pipeline compile -> update -> render pass.
+#[test]
+#[ignore = "comprehensive 9802-preset milkdrop GPU compile+render pass; run with `cargo test --test milkdrop_fixtures test_all_9802_milkdrop_presets_full_validation_against_l_viz -- --ignored --nocapture`"]
+fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    let (device, queue, has_gpu) = pollster::block_on(async {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::all(),
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            display: None,
+        });
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await;
+        if let Ok(adapter) = adapter {
+            if let Ok((device, queue)) = adapter
+                .request_device(&wgpu::DeviceDescriptor::default())
+                .await
+            {
+                (Some(device), Some(queue), true)
+            } else {
+                (None, None, false)
+            }
+        } else {
+            (None, None, false)
+        }
+    });
+
+    if !has_gpu {
+        eprintln!("No GPU adapter available — skipping 9802 presets validation");
+        return;
+    }
+    let dev = device.as_ref().unwrap();
+    let q = queue.as_ref().unwrap();
+
+    let presets_dir = Path::new("presets/milkdrop");
+    assert!(
+        presets_dir.is_dir(),
+        "milkdrop presets dir not found at: {}",
+        presets_dir.display()
+    );
+
+    let mut files: Vec<PathBuf> = std::fs::read_dir(presets_dir)
+        .expect("read presets/milkdrop")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().map(|e| e == "milk").unwrap_or(false))
+        .collect();
+    files.sort();
+    let total_presets = files.len();
+    println!("Found {total_presets} MilkDrop presets in {}", presets_dir.display());
+
+    // Load l-viz reference report if available
+    let l_viz_report_path = Path::new("../l-viz/target/release/milk-report.json");
+    let l_viz_failed: BTreeSet<String> = if l_viz_report_path.is_file() {
+        let content = std::fs::read_to_string(l_viz_report_path).unwrap_or_default();
+        let parsed: serde_json::Value = serde_json::from_str(&content).unwrap_or_default();
+        parsed["failed_files"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        BTreeSet::new()
+    };
+    println!("Loaded {} failed presets from l-viz report", l_viz_failed.len());
+
+    let render_config = RenderConfig {
+        width: 800,
+        height: 600,
+        grid_width: 80,
+        grid_height: 24,
+        texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        transition_speed: TransitionSpeed::Standard,
+        grid_refresh_rate: 60,
+        enable_profiling: false,
+    };
+
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+
+    let num_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8)
+        .min(12);
+    println!("Running with {num_threads} worker threads...");
+
+    let next_idx = AtomicUsize::new(0);
+    let completed_count = AtomicUsize::new(0);
+    let t_viz_failed: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    let start_time = Instant::now();
+
+    std::thread::scope(|s| {
+        for _ in 0..num_threads {
+            s.spawn(|| {
+                let render_target = create_render_texture(dev, &render_config);
+                let intermediate_target = create_render_texture(dev, &render_config);
+                let audio_texture = create_audio_texture(dev);
+
+                let features = AudioFeatures {
+                    bins: [0.5; 512],
+                    waveform: [0.5; 512],
+                    ..Default::default()
+                };
+
+                loop {
+                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if idx >= total_presets {
+                        break;
+                    }
+                    let path = &files[idx];
+                    let filename = path
+                        .file_name()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+
+                    let mut shader_source = match read_shader_source(path) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            t_viz_failed.lock().unwrap().insert(filename, format!("read error: {e}"));
+                            completed_count.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                    };
+
+                    let load_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        load_shader_as_effect(&mut shader_source, dev, &render_config)
+                    }));
+
+                    let mut effect = match load_res {
+                        Ok(Ok(e)) => e,
+                        Ok(Err(e)) => {
+                            t_viz_failed.lock().unwrap().insert(filename, format!("compile/init error: {e}"));
+                            completed_count.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        Err(_) => {
+                            t_viz_failed.lock().unwrap().insert(filename, "panic during compile/init".to_string());
+                            completed_count.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                    };
+
+                    let render_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        effect.update(q, &features, 1.0, 0.016, (800, 600));
+
+                        let mut encoder =
+                            dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+
+                        effect.bind_textures(
+                            dev,
+                            &audio_texture.view,
+                            &audio_texture.view,
+                            &audio_texture.view,
+                            &render_target.view,
+                            &intermediate_target.view,
+                        );
+                        effect.render(
+                            &mut encoder,
+                            &render_target.view,
+                            Some(&intermediate_target.view),
+                            Some(&render_target.view),
+                        );
+
+                        q.submit(std::iter::once(encoder.finish()));
+                    }));
+
+                    if render_res.is_err() {
+                        t_viz_failed.lock().unwrap().insert(filename, "panic during update/render".to_string());
+                    }
+
+                    let done = completed_count.fetch_add(1, Ordering::Relaxed) + 1;
+                    if done % 1000 == 0 || done == total_presets {
+                        let failed_cnt = t_viz_failed.lock().unwrap().len();
+                        println!(
+                            "Progress: {}/{} ({:.1}%) - {} passed, {} failed ({:.1}s)",
+                            done,
+                            total_presets,
+                            100.0 * done as f64 / total_presets as f64,
+                            done.saturating_sub(failed_cnt),
+                            failed_cnt,
+                            start_time.elapsed().as_secs_f64()
+                        );
+                    }
+                }
+            });
+        }
+    });
+
+    let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+    std::panic::set_hook(prev_hook);
+    let elapsed = start_time.elapsed();
+    let t_viz_failed = t_viz_failed.into_inner().unwrap();
+    let compiled_and_rendered = total_presets.saturating_sub(t_viz_failed.len());
+
+    println!("\n=======================================================");
+    println!("           T-VIZ MILKDROP PASS COMPLETE                ");
+    println!("=======================================================");
+    println!("Total scanned:         {}", total_presets);
+    println!("Compiled & Rendered:   {}", compiled_and_rendered);
+    println!("Failed presets:        {}", t_viz_failed.len());
+    println!("Elapsed time:          {:.2}s", elapsed.as_secs_f64());
+    println!("=======================================================");
+
+    // Comparison against l-viz
+    let t_failed_set: BTreeSet<String> = t_viz_failed.keys().cloned().collect();
+    let failed_in_tviz_only: Vec<_> = t_failed_set.difference(&l_viz_failed).collect();
+    let failed_in_lviz_only: Vec<_> = l_viz_failed.difference(&t_failed_set).collect();
+    let failed_in_both: Vec<_> = t_failed_set.intersection(&l_viz_failed).collect();
+
+    println!("\n================ COMPARISON WITH L-VIZ ================");
+    println!("Failed in both l-viz and t-viz:       {}", failed_in_both.len());
+    println!("Failed in l-viz but passed in t-viz:   {}", failed_in_lviz_only.len());
+    println!("Failed in t-viz but passed in l-viz:   {} (HIDDEN ERRORS)", failed_in_tviz_only.len());
+    println!("=======================================================");
+
+    if !failed_in_tviz_only.is_empty() {
+        println!("\n--- HIDDEN ERRORS (passed l-viz, failed t-viz) ---");
+        for name in &failed_in_tviz_only {
+            let err = &t_viz_failed[*name];
+            println!("  FAIL: {name} => {err}");
+        }
+    }
+
+    if !failed_in_lviz_only.is_empty() {
+        println!("\n--- In l-viz failed list but passed t-viz ---");
+        for name in &failed_in_lviz_only {
+            println!("  OK in t-viz: {name}");
+        }
+    }
+
+    // Save JSON comparison report
+    let comparison_report = serde_json::json!({
+        "total_presets": total_presets,
+        "tviz_compiled_and_rendered": compiled_and_rendered,
+        "tviz_failed_count": t_viz_failed.len(),
+        "lviz_failed_count": l_viz_failed.len(),
+        "failed_in_both_count": failed_in_both.len(),
+        "failed_in_tviz_only_count": failed_in_tviz_only.len(),
+        "failed_in_lviz_only_count": failed_in_lviz_only.len(),
+        "failed_in_tviz_only": failed_in_tviz_only,
+        "failed_in_lviz_only": failed_in_lviz_only,
+        "tviz_failures": t_viz_failed,
+    });
+    let report_out = Path::new("target/milk-tviz-comparison-report.json");
+    if let Ok(json_str) = serde_json::to_string_pretty(&comparison_report) {
+        let _ = std::fs::create_dir_all("target");
+        let _ = std::fs::write(report_out, json_str);
+        println!("\nWrote comparison report to {}", report_out.display());
+    }
+}
+
+

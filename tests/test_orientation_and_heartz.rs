@@ -37,7 +37,7 @@ fn test_orientation_and_heartz_shaders() {
             }
         };
 
-        let preset_path = format!("presets/isf/{}", preset_name);
+        let preset_path = format!("../p-viz-preset-pack/isf/{}", preset_name);
         let path = PathBuf::from(&preset_path);
         if !path.exists() {
             println!("[{preset_name}] MISSING FILE");

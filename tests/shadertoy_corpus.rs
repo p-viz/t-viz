@@ -32,9 +32,15 @@ fn test_all_shadertoy_presets_diagnostics() {
         }
     });
 
-    let dir = Path::new("presets/shadertoy");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .expect("read presets/shadertoy")
+    let dir = Path::new("../p-viz-preset-pack/shadertoy");
+    let Ok(dir_entries) = std::fs::read_dir(dir) else {
+        eprintln!(
+            "preset pack not found at {} — clone p-viz-preset-pack as a sibling checkout to run",
+            dir.display()
+        );
+        return;
+    };
+    let mut files: Vec<PathBuf> = dir_entries
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
             p.extension()
@@ -194,8 +200,8 @@ fn test_render_karmadeezy_and_boringuna() {
     let audio_view = dummy_audio_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
     let test_presets = [
-        "presets/shadertoy/KarmaDeezy - Geometric Illusion Engine V2.zip",
-        "presets/shadertoy/BoringUna - Fork Fork Fork  BoringUna 811.zip",
+        "../p-viz-preset-pack/shadertoy/KarmaDeezy - Geometric Illusion Engine V2.zip",
+        "../p-viz-preset-pack/shadertoy/BoringUna - Fork Fork Fork  BoringUna 811.zip",
     ];
 
     let features = t_viz::fft::features::AudioFeatures::default();
@@ -330,10 +336,10 @@ fn test_debug_single_shader() {
     });
 
     let preset_paths = [
-        "presets/shadertoy/z0rg - Pixels3000.zip",
-        "presets/shadertoy/slerpy - The Rainbow Scope.zip",
-        "presets/shadertoy/z0rg - Juno's position.zip",
-        "presets/shadertoy/ompuco - FFT Clock System.zip",
+        "../p-viz-preset-pack/shadertoy/z0rg - Pixels3000.zip",
+        "../p-viz-preset-pack/shadertoy/slerpy - The Rainbow Scope.zip",
+        "../p-viz-preset-pack/shadertoy/z0rg - Juno's position.zip",
+        "../p-viz-preset-pack/shadertoy/ompuco - FFT Clock System.zip",
     ];
 
     for preset_path in &preset_paths {
@@ -488,9 +494,9 @@ fn test_shadertoy_transitions_karmadeezy_boringuna() {
     }
 
     let presets = [
-        "presets/shadertoy/KarmaDeezy - Geometric Illusion Engine V2.zip",
-        "presets/shadertoy/BoringUna - Fork Fork Fork  BoringUna 811.zip",
-        "presets/shadertoy/Antrague - Sonus.zip",
+        "../p-viz-preset-pack/shadertoy/KarmaDeezy - Geometric Illusion Engine V2.zip",
+        "../p-viz-preset-pack/shadertoy/BoringUna - Fork Fork Fork  BoringUna 811.zip",
+        "../p-viz-preset-pack/shadertoy/Antrague - Sonus.zip",
     ];
 
     let mut renderer = pollster::block_on(GpuRenderer::new(&config)).unwrap();
@@ -612,7 +618,7 @@ fn test_problematic_15_shaders() {
     let mut registry = EffectRegistry::new();
 
     for name in &problematic {
-        let preset_path = format!("presets/shadertoy/{}", name);
+        let preset_path = format!("../p-viz-preset-pack/shadertoy/{}", name);
         let path = Path::new(&preset_path);
         assert!(path.exists(), "File not found: {}", preset_path);
         registry.register_external(
@@ -867,9 +873,15 @@ fn test_all_shadertoy_presets_render_and_classify() {
         mapped_at_creation: false,
     });
 
-    let dir = Path::new("presets/shadertoy");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .expect("read presets/shadertoy")
+    let dir = Path::new("../p-viz-preset-pack/shadertoy");
+    let Ok(dir_entries) = std::fs::read_dir(dir) else {
+        eprintln!(
+            "preset pack not found at {} — clone p-viz-preset-pack as a sibling checkout to run",
+            dir.display()
+        );
+        return;
+    };
+    let mut files: Vec<PathBuf> = dir_entries
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
             p.extension()

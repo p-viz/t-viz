@@ -84,7 +84,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 | `--sensitivity` | string | default | FFT sensitivity: very-low, low, default, high, or numeric value |
 | `--transition-speed` | string | `random` | Crossfade speed: slow (1000ms), standard (500ms), fast (200ms), random (250-1000ms), or custom ms value |
 | `--refresh-rate` | u32 | 60 | Terminal output FPS (10–60) |
-| `--preset` | string | `presets` | Preset directory, single file, or shader file. Aliases: `--shader-dir`, `--shader` (deprecated) |
+| `--preset` | string | `presets` | Preset directory, single file, or shader file. The corpus lives in the sibling `p-viz-preset-pack` repo (not in this repository). Aliases: `--shader-dir`, `--shader` (deprecated) |
 | `--builtins` | toggle | on | Enable/disable built-in presets (Equaliser Bars, Spectrogram) |
 | `--preset-interval` | u64 | 15 | Preset auto-advance interval in seconds; `0` disables auto-advance |
 | `--dev-mode` | toggle | off | Enable hot-reload file watching and error shader display |

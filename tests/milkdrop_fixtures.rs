@@ -345,15 +345,15 @@ fn milkdrop_fixtures_gpu_compile_render() {
     );
 }
 
-/// Full 9802 MilkDrop preset corpus validation against l-viz reporting.
-
+/// Full curated-pack MilkDrop corpus validation (p-viz-preset-pack/milkdrop).
+/// Skips gracefully when the pack repo is not checked out as a sibling.
 /// Runs full read -> parse -> transpile -> wgpu pipeline compile -> update -> render pass.
 #[test]
-#[ignore = "comprehensive 9802-preset milkdrop GPU compile+render pass; run with `cargo test --test milkdrop_fixtures test_all_9802_milkdrop_presets_full_validation_against_l_viz -- --ignored --nocapture`"]
-fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
+#[ignore = "comprehensive curated-pack milkdrop GPU compile+render pass; run with `cargo test --test milkdrop_fixtures test_milkdrop_pack_full_validation -- --ignored --nocapture`"]
+fn test_milkdrop_pack_full_validation() {
     use std::collections::{BTreeMap, BTreeSet};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
     let (device, queue, has_gpu) = pollster::block_on(async {
@@ -388,24 +388,32 @@ fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
     let dev = device.as_ref().unwrap();
     let q = queue.as_ref().unwrap();
 
-    let presets_dir = Path::new("presets/milkdrop");
-    assert!(
-        presets_dir.is_dir(),
-        "milkdrop presets dir not found at: {}",
-        presets_dir.display()
-    );
+    let presets_dir = Path::new("../p-viz-preset-pack/milkdrop");
+    if !presets_dir.is_dir() {
+        eprintln!(
+            "preset pack not found at {} — clone p-viz-preset-pack as a sibling checkout to run",
+            presets_dir.display()
+        );
+        return;
+    }
 
     let mut files: Vec<PathBuf> = std::fs::read_dir(presets_dir)
-        .expect("read presets/milkdrop")
+        .expect("read preset pack milkdrop dir")
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().map(|e| e == "milk").unwrap_or(false))
         .collect();
     files.sort();
     let total_presets = files.len();
-    println!("Found {total_presets} MilkDrop presets in {}", presets_dir.display());
+    println!(
+        "Found {total_presets} MilkDrop presets in {}",
+        presets_dir.display()
+    );
 
-    // Load l-viz reference report if available
-    let l_viz_report_path = Path::new("../l-viz/target/release/milk-report.json");
+    // Load the pack's validation baseline if available. The pack is expected
+    // to be 100% green, so anything that fails here is a hidden error by
+    // definition; the baseline keeps the classification machinery useful if
+    // the pack ever gains a known-failing entry.
+    let l_viz_report_path = Path::new("../p-viz-preset-pack/validation/milkdrop-baseline.json");
     let l_viz_failed: BTreeSet<String> = if l_viz_report_path.is_file() {
         let content = std::fs::read_to_string(l_viz_report_path).unwrap_or_default();
         let parsed: serde_json::Value = serde_json::from_str(&content).unwrap_or_default();
@@ -420,7 +428,10 @@ fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
     } else {
         BTreeSet::new()
     };
-    println!("Loaded {} failed presets from l-viz report", l_viz_failed.len());
+    println!(
+        "Loaded {} failed presets from l-viz report",
+        l_viz_failed.len()
+    );
 
     let render_config = RenderConfig {
         width: 800,
@@ -474,7 +485,10 @@ fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
                     let mut shader_source = match read_shader_source(path) {
                         Ok(s) => s,
                         Err(e) => {
-                            t_viz_failed.lock().unwrap().insert(filename, format!("read error: {e}"));
+                            t_viz_failed
+                                .lock()
+                                .unwrap()
+                                .insert(filename, format!("read error: {e}"));
                             completed_count.fetch_add(1, Ordering::Relaxed);
                             continue;
                         }
@@ -487,12 +501,18 @@ fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
                     let mut effect = match load_res {
                         Ok(Ok(e)) => e,
                         Ok(Err(e)) => {
-                            t_viz_failed.lock().unwrap().insert(filename, format!("compile/init error: {e}"));
+                            t_viz_failed
+                                .lock()
+                                .unwrap()
+                                .insert(filename, format!("compile/init error: {e}"));
                             completed_count.fetch_add(1, Ordering::Relaxed);
                             continue;
                         }
                         Err(_) => {
-                            t_viz_failed.lock().unwrap().insert(filename, "panic during compile/init".to_string());
+                            t_viz_failed
+                                .lock()
+                                .unwrap()
+                                .insert(filename, "panic during compile/init".to_string());
                             completed_count.fetch_add(1, Ordering::Relaxed);
                             continue;
                         }
@@ -502,7 +522,9 @@ fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
                         effect.update(q, &features, 1.0, 0.016, (800, 600));
 
                         let mut encoder =
-                            dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+                            dev.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: None,
+                            });
 
                         effect.bind_textures(
                             dev,
@@ -523,11 +545,14 @@ fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
                     }));
 
                     if render_res.is_err() {
-                        t_viz_failed.lock().unwrap().insert(filename, "panic during update/render".to_string());
+                        t_viz_failed
+                            .lock()
+                            .unwrap()
+                            .insert(filename, "panic during update/render".to_string());
                     }
 
                     let done = completed_count.fetch_add(1, Ordering::Relaxed) + 1;
-                    if done % 1000 == 0 || done == total_presets {
+                    if done.is_multiple_of(1000) || done == total_presets {
                         let failed_cnt = t_viz_failed.lock().unwrap().len();
                         println!(
                             "Progress: {}/{} ({:.1}%) - {} passed, {} failed ({:.1}s)",
@@ -566,9 +591,18 @@ fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
     let failed_in_both: Vec<_> = t_failed_set.intersection(&l_viz_failed).collect();
 
     println!("\n================ COMPARISON WITH L-VIZ ================");
-    println!("Failed in both l-viz and t-viz:       {}", failed_in_both.len());
-    println!("Failed in l-viz but passed in t-viz:   {}", failed_in_lviz_only.len());
-    println!("Failed in t-viz but passed in l-viz:   {} (HIDDEN ERRORS)", failed_in_tviz_only.len());
+    println!(
+        "Failed in both l-viz and t-viz:       {}",
+        failed_in_both.len()
+    );
+    println!(
+        "Failed in l-viz but passed in t-viz:   {}",
+        failed_in_lviz_only.len()
+    );
+    println!(
+        "Failed in t-viz but passed in l-viz:   {} (HIDDEN ERRORS)",
+        failed_in_tviz_only.len()
+    );
     println!("=======================================================");
 
     if !failed_in_tviz_only.is_empty() {
@@ -606,5 +640,3 @@ fn test_all_9802_milkdrop_presets_full_validation_against_l_viz() {
         println!("\nWrote comparison report to {}", report_out.display());
     }
 }
-
-

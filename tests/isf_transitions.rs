@@ -45,11 +45,18 @@ fn test_reproduce_isf_transition_crash() {
         "z33d+.zip",
     ];
 
+    if !PathBuf::from("../p-viz-preset-pack/isf").is_dir() {
+        eprintln!(
+            "p-viz-preset-pack/isf not found — clone p-viz-preset-pack as a sibling checkout to run"
+        );
+        return;
+    }
+
     let mut renderer = pollster::block_on(GpuRenderer::new(&config)).unwrap();
     let mut registry = EffectRegistry::new();
 
     for preset_name in &isf_presets {
-        let preset_path = format!("presets/isf/{}", preset_name);
+        let preset_path = format!("../p-viz-preset-pack/isf/{}", preset_name);
         let path = PathBuf::from(&preset_path);
         assert!(path.exists(), "Preset path exists: {}", preset_path);
         let name = path.file_stem().unwrap().to_str().unwrap().to_string();

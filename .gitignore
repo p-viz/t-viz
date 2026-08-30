@@ -1,3 +1,2 @@
-presets/debugging/tests/
-target
-shadertoy_render_analysis.md 
+target/
+shadertoy_render_analysis.md

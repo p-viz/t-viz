@@ -46,7 +46,7 @@ cargo run --release --media ~/music/track.mp3 --preset ./shaders
 | `--sensitivity` | string | default | FFT sensitivity: very-low, low, default, high, or numeric value |
 | `--transition-speed` | string | random | Crossfade speed: slow (1000ms), standard (500ms), fast (200ms), random (250-1000ms), or custom ms value |
 | `--refresh-rate` | u32 | 60 | Terminal output FPS (10–60) |
-| `--preset` | path | presets | Preset directory, single file, or shader file; aliases `--shader-dir`, `--shader` |
+| `--preset` | path | `presets` | Preset directory, single file, or shader file; aliases `--shader-dir`, `--shader` |
 | `--builtins` | toggle | on | Enable/disable built-in presets (Equaliser Bars, Spectrogram) |
 | `--preset-interval` | u64 | 15 | Preset auto-advance interval in seconds (0 = disabled) |
 | `--dev-mode` | toggle | off | Enable hot-reload file watching and error shader display |
@@ -74,13 +74,20 @@ Audio File → symphonia decoder → cpal audio output
 
 ## Presets
 
-Presets are loaded from the `presets/` directory when not passed as argument. See the [Compatibility Guide](docs/COMPATIBILITY.md) for supported features and the [Development Guide](docs/DEVELOPMENT.md) for writing custom shaders.
+Presets are loaded from the directory passed via `--preset` (default: `presets/` in the working directory). The preset corpus lives in the separate [p-viz-preset-pack](https://github.com/p-viz/p-viz-preset-pack) repository — clone it and point at it:
+
+```bash
+git clone https://github.com/p-viz/p-viz-preset-pack
+t-viz --media ~/music/track.mp3 --preset p-viz-preset-pack
+```
+
+Built-in visualizations (Equaliser Bars, Spectrogram) are always available. See the [Compatibility Guide](docs/COMPATIBILITY.md) for supported features and the [Development Guide](docs/DEVELOPMENT.md) for writing custom shaders.
 
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
 
-Third-party shader presets included in this repository are provided by their original authors and remain unmodified. These presets may be subject to their own license terms (typically Creative Commons). See individual preset files for attribution and license details.
+Shader presets are distributed separately via the [p-viz-preset-pack](https://github.com/p-viz/p-viz-preset-pack) repository. They are provided by their original authors and remain unmodified, and may be subject to their own license terms (typically Creative Commons). See individual preset files for attribution and license details.
 
 ## Warning
 

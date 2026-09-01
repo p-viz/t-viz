@@ -75,7 +75,12 @@ fn load_with_flag(flag: &str, dev: &wgpu::Device) -> Result<DynamicEffect, Strin
     let count = FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join("t-viz-p1-gate");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(format!("p1_gate_{}_{}_{}.milk", std::process::id(), flag, count));
+    let path = dir.join(format!(
+        "p1_gate_{}_{}_{}.milk",
+        std::process::id(),
+        flag,
+        count
+    ));
     std::fs::write(&path, PRESET).unwrap();
 
     let mut source = t_viz::shaders::read_shader_source(&path)?;

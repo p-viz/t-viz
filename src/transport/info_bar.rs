@@ -330,10 +330,7 @@ pub fn render_info_bar(
             &fmt.codec_name
         };
         let vol_bar = format_volume_bar(volume);
-        let codec_part = format!(
-            "  {}  |  Vol: {} ",
-            codec, vol_bar
-        );
+        let codec_part = format!("  {}  |  Vol: {} ", codec, vol_bar);
         audio_suffix.push_str(&codec_part);
     }
 

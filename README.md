@@ -12,16 +12,17 @@ GPU-accelerated audio visualization in your terminal. Play local audio files and
 - **Terminal Rendering** — Character grid output with Unicode glyphs and color quantization
 - **Shader Ecosystem** — Load native WGSL (.wgsl), ShaderToy GLSL (.glsl), ISF (.fs/.vs), MilkDrop (.milk), and ShaderToy JSON (.json) presets
 - **Multi-Pass Rendering** — ShaderToy Buffers A-D and ISF multi-pass via RenderGraph pipeline
-- **Keyboard Controls** — Play/pause, seek, shuffle, repeat, preset switching, quit.
+- **Keyboard Controls** — Play/pause, seek, volume, shuffle, repeat, preset switching, quit, and standard media keys.
 
 ## Controls
 
 | Key | Action |
 |-----|--------|
-| `p` | Play/Pause |
-| `b` / `n` | Previous / Next track |
+| `p` / Media Play/Pause | Play/Pause |
+| `b` / `n` / Media Prev/Next | Previous / Next track |
 | `[` / `]` | Seek backward / forward 5s |
-| `r` | Music repeat (repeat all/repeat 1 |
+| `-` / `=` / Media Vol Down/Up | Volume down / Volume up (5% step) |
+| `r` | Music repeat (repeat all/repeat 1) |
 | `s` | Music shuffle |
 | `{` / `}` | Previous / Next preset |
 | `R` | Preset repeat/lock |

@@ -1,4 +1,4 @@
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MediaKeyCode};
 use std::time::Duration;
 
 /// Keyboard event types supported by the application.
@@ -11,6 +11,8 @@ pub enum KeyEvent {
     SeekBackward,
     NextTrack,
     PreviousTrack,
+    VolumeUp,
+    VolumeDown,
     ToggleInfo,
     ToggleShuffle,
     ToggleRepeat,
@@ -70,16 +72,33 @@ impl KeyboardInput {
     /// In essence quit, info and audio commands will use lowercase characters and preset commands will use uppercase characters
     /// Special character may differ by keyoard layout, this system is UK layout so [ becomes { which is what the mappings follow
     /// Key mappings:
-    /// - 'p' → PlayPause
+    /// - 'p' / Media Play/Pause → PlayPause
+    /// - '-' / Media LowerVolume → VolumeDown
+    /// - '=' / '+' / Media RaiseVolume → VolumeUp
     /// - 'r' → ToggleRepeat, 'R' → PresetRepeat
     /// - 's' → ToggleShuffle, 'S' → PresetShuffle
     /// - '[' → SeekBackward, '{' → PresetPrev
     /// - ']' → SeekForward, '}' → PresetNext
+    /// - 'n' / Media TrackNext → NextTrack
+    /// - 'b' / Media TrackPrevious → PreviousTrack
     /// - 'q' → Quit, 'Ctrl-c' → Quit
     fn map_key(&self, code: KeyCode, modifiers: KeyModifiers) -> Option<KeyEvent> {
         match (code, modifiers) {
-            // PlayPause for audio, x to stop has been remvoved as Paused state if sufficient
+            // PlayPause for audio
             (KeyCode::Char('p'), KeyModifiers::NONE) => Some(KeyEvent::PlayPause),
+            (KeyCode::Media(MediaKeyCode::PlayPause), _) => Some(KeyEvent::PlayPause),
+            (KeyCode::Media(MediaKeyCode::Play), _) => Some(KeyEvent::PlayPause),
+            (KeyCode::Media(MediaKeyCode::Pause), _) => Some(KeyEvent::PlayPause),
+            (KeyCode::Media(MediaKeyCode::Stop), _) => Some(KeyEvent::Stop),
+
+            // Volume controls (- / _ / LowerVolume -> VolumeDown, = / + / RaiseVolume -> VolumeUp)
+            (KeyCode::Char('-'), KeyModifiers::NONE) => Some(KeyEvent::VolumeDown),
+            (KeyCode::Char('_'), _) => Some(KeyEvent::VolumeDown),
+            (KeyCode::Media(MediaKeyCode::LowerVolume), _) => Some(KeyEvent::VolumeDown),
+            (KeyCode::Char('='), KeyModifiers::NONE) => Some(KeyEvent::VolumeUp),
+            (KeyCode::Char('+'), _) => Some(KeyEvent::VolumeUp),
+            (KeyCode::Media(MediaKeyCode::RaiseVolume), _) => Some(KeyEvent::VolumeUp),
+
             // Audio shuffle (PRES-03) — remapped from 'z' to 's'
             (KeyCode::Char('s'), KeyModifiers::NONE) => Some(KeyEvent::ToggleShuffle),
             // Quit mapped to q and ctrl-c
@@ -90,11 +109,13 @@ impl KeyboardInput {
             (KeyCode::Left, KeyModifiers::NONE) => Some(KeyEvent::SeekBackward),
             (KeyCode::Char(']'), KeyModifiers::NONE) => Some(KeyEvent::SeekForward),
             (KeyCode::Char('['), KeyModifiers::NONE) => Some(KeyEvent::SeekBackward),
-            // Playlist navigation (PLAY-03) leavng as n and b for now but need to investigate a different approach
-            // current thoughts are to use the double click but applied to seek so seek backward/forward double click
-            // but not 100% yet so deferring
+            // Playlist navigation (PLAY-03)
             (KeyCode::Char('n'), KeyModifiers::NONE) => Some(KeyEvent::NextTrack),
+            (KeyCode::Media(MediaKeyCode::TrackNext), _) => Some(KeyEvent::NextTrack),
+            (KeyCode::Media(MediaKeyCode::FastForward), _) => Some(KeyEvent::NextTrack),
             (KeyCode::Char('b'), KeyModifiers::NONE) => Some(KeyEvent::PreviousTrack),
+            (KeyCode::Media(MediaKeyCode::TrackPrevious), _) => Some(KeyEvent::PreviousTrack),
+            (KeyCode::Media(MediaKeyCode::Rewind), _) => Some(KeyEvent::PreviousTrack),
             // Info bar toggle (INFO-02) i
             (KeyCode::Char('i'), KeyModifiers::NONE) => Some(KeyEvent::ToggleInfo),
             // Repeat cycle (REPEAT-01)
@@ -172,6 +193,8 @@ mod tests {
         assert!(matches!(KeyEvent::SeekBackward, KeyEvent::SeekBackward));
         assert!(matches!(KeyEvent::NextTrack, KeyEvent::NextTrack));
         assert!(matches!(KeyEvent::PreviousTrack, KeyEvent::PreviousTrack));
+        assert!(matches!(KeyEvent::VolumeUp, KeyEvent::VolumeUp));
+        assert!(matches!(KeyEvent::VolumeDown, KeyEvent::VolumeDown));
         assert!(matches!(KeyEvent::ToggleInfo, KeyEvent::ToggleInfo));
         assert!(matches!(KeyEvent::ToggleShuffle, KeyEvent::ToggleShuffle));
         assert!(matches!(KeyEvent::ToggleRepeat, KeyEvent::ToggleRepeat));
@@ -187,6 +210,81 @@ mod tests {
         assert_eq!(
             input.map_key(KeyCode::Char('p'), KeyModifiers::NONE),
             Some(KeyEvent::PlayPause)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Media(MediaKeyCode::PlayPause), KeyModifiers::NONE),
+            Some(KeyEvent::PlayPause)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Media(MediaKeyCode::Play), KeyModifiers::NONE),
+            Some(KeyEvent::PlayPause)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Media(MediaKeyCode::Pause), KeyModifiers::NONE),
+            Some(KeyEvent::PlayPause)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Media(MediaKeyCode::Stop), KeyModifiers::NONE),
+            Some(KeyEvent::Stop)
+        );
+    }
+
+    #[test]
+    fn test_map_key_volume() {
+        let input = KeyboardInput::new();
+        assert_eq!(
+            input.map_key(KeyCode::Char('-'), KeyModifiers::NONE),
+            Some(KeyEvent::VolumeDown)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Char('_'), KeyModifiers::SHIFT),
+            Some(KeyEvent::VolumeDown)
+        );
+        assert_eq!(
+            input.map_key(
+                KeyCode::Media(MediaKeyCode::LowerVolume),
+                KeyModifiers::NONE
+            ),
+            Some(KeyEvent::VolumeDown)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Char('='), KeyModifiers::NONE),
+            Some(KeyEvent::VolumeUp)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Char('+'), KeyModifiers::SHIFT),
+            Some(KeyEvent::VolumeUp)
+        );
+        assert_eq!(
+            input.map_key(
+                KeyCode::Media(MediaKeyCode::RaiseVolume),
+                KeyModifiers::NONE
+            ),
+            Some(KeyEvent::VolumeUp)
+        );
+    }
+
+    #[test]
+    fn test_map_key_track_skip() {
+        let input = KeyboardInput::new();
+        assert_eq!(
+            input.map_key(KeyCode::Char('n'), KeyModifiers::NONE),
+            Some(KeyEvent::NextTrack)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Media(MediaKeyCode::TrackNext), KeyModifiers::NONE),
+            Some(KeyEvent::NextTrack)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Char('b'), KeyModifiers::NONE),
+            Some(KeyEvent::PreviousTrack)
+        );
+        assert_eq!(
+            input.map_key(
+                KeyCode::Media(MediaKeyCode::TrackPrevious),
+                KeyModifiers::NONE
+            ),
+            Some(KeyEvent::PreviousTrack)
         );
     }
 

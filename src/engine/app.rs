@@ -807,6 +807,14 @@ impl VisualizerApp {
                         }
                     }
                 }
+                KeyEvent::VolumeUp => {
+                    let new_vol = self.audio.volume_up();
+                    tracing::info!("Volume up: {:.0}%", new_vol * 100.0);
+                }
+                KeyEvent::VolumeDown => {
+                    let new_vol = self.audio.volume_down();
+                    tracing::info!("Volume down: {:.0}%", new_vol * 100.0);
+                }
                 KeyEvent::ToggleInfo => {
                     self.state.cycle_info_mode();
                 }

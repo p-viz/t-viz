@@ -759,18 +759,24 @@ impl VisualizerApp {
                         // No-Op
                     } else {
                         let seek_delta = Duration::from_secs(5);
-                        let new_pos = self.state.core.elapsed.saturating_sub(seek_delta);
-                        match self.audio.seek(new_pos) {
-                            Err(e) => {
-                                tracing::error!("Seek backward failed: {}", e);
-                            }
-                            Ok(actual_pos) => {
-                                self.state.core.elapsed = actual_pos;
-                                tracing::info!(
-                                    "Seek backward {}s → position: {:?}",
-                                    seek_delta.as_secs(),
-                                    actual_pos
-                                );
+                        if self.state.core.elapsed < seek_delta {
+                            tracing::error!(
+                                "Seek backward failed: seek position before start of track"
+                            );
+                        } else {
+                            let new_pos = self.state.core.elapsed - seek_delta;
+                            match self.audio.seek(new_pos) {
+                                Err(e) => {
+                                    tracing::error!("Seek backward failed: {}", e);
+                                }
+                                Ok(actual_pos) => {
+                                    self.state.core.elapsed = actual_pos;
+                                    tracing::info!(
+                                        "Seek backward {}s → position: {:?}",
+                                        seek_delta.as_secs(),
+                                        actual_pos
+                                    );
+                                }
                             }
                         }
                     }

@@ -701,6 +701,7 @@ impl VisualizerApp {
                     self.state.core.is_mic,
                     self.state.core.is_demo,
                     self.state.ui.demo_message_frames_remaining,
+                    self.audio.volume(),
                 );
                 let _ = output::write_grid(
                     &self.transport.grid,

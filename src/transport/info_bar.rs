@@ -1,6 +1,6 @@
 // Unicode block characters chosen for cross-terminal compatibility:
-//   █ (U+2588 Full Block) — progress bar filled
-//   ░ (U+2591 Light Shade) — progress bar empty
+//   █ (U+2588 Full Block) — volume bar filled
+//   ░ (U+2591 Light Shade) — volume bar empty
 //   These render correctly in Windows Terminal, WezTerm, and Alacritty.
 
 use std::time::Duration;
@@ -11,7 +11,18 @@ use crate::audio::{AudioFormat, TrackMeta};
 use crate::engine::state::{InfoBarMode, PresetRepeatMode, RepeatMode};
 use crate::transport::grid::{CharCell, CharGrid};
 
-const BAR_WIDTH: usize = 10;
+const VOL_BAR_WIDTH: usize = 10;
+
+/// Format a 10-character volume bar using full blocks and light shades.
+pub fn format_volume_bar(volume: f32) -> String {
+    let filled =
+        ((volume.clamp(0.0, 1.0) * VOL_BAR_WIDTH as f32).round() as usize).min(VOL_BAR_WIDTH);
+    let mut bar = String::with_capacity(VOL_BAR_WIDTH);
+    for i in 0..VOL_BAR_WIDTH {
+        bar.push(if i < filled { '█' } else { '░' });
+    }
+    bar
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_info_bar(
@@ -38,6 +49,7 @@ pub fn render_info_bar(
     is_mic: bool,
     is_demo: bool,
     demo_message_frames: u32,
+    volume: f32,
 ) {
     let gh = grid.height();
     let gw = grid.width() as usize;
@@ -289,20 +301,10 @@ pub fn render_info_bar(
 
     if is_loopback || is_mic {
         audio_suffix = format!(" {}  PASSTHROUGH", play_indicator);
-    } else if let Some(total) = total {
-        let progress = if total.as_secs_f64() > 0.0 {
-            (elapsed.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let filled = (progress * BAR_WIDTH as f64).round() as usize;
-        let mut bar = String::with_capacity(BAR_WIDTH);
-        for i in 0..BAR_WIDTH {
-            bar.push(if i < filled { '█' } else { '░' });
-        }
+    } else if total.is_some() {
         audio_suffix = format!(
-            " {}{}  {} / {}  {}",
-            play_indicator, audio_indicators, elapsed_str, total_str, bar
+            " {}{}  {} / {}",
+            play_indicator, audio_indicators, elapsed_str, total_str
         );
     } else {
         audio_suffix = format!(
@@ -315,8 +317,7 @@ pub fn render_info_bar(
         audio_suffix = format!(" {}  TIME-BASED", play_indicator);
     }
 
-    // Codec info on main bar's far right (after progress) — single-height bar.
-    // Extended row removed (codec previously on second row in Full mode now lives here).
+    // Codec info and volume indicator on main bar's far right — single-height bar.
     // Appended before suffix sizing so middle truncation accounts for the extra suffix.
     if !is_loopback
         && !is_mic
@@ -328,10 +329,10 @@ pub fn render_info_bar(
         } else {
             &fmt.codec_name
         };
-        let channels_str = format_channels(fmt.channels);
+        let vol_bar = format_volume_bar(volume);
         let codec_part = format!(
-            "  {}  |  {} Hz  |  {} ",
-            codec, fmt.sample_rate, channels_str
+            "  {}  |  Vol: {} ",
+            codec, vol_bar
         );
         audio_suffix.push_str(&codec_part);
     }
@@ -481,16 +482,6 @@ fn guess_codec(filename: &str) -> &'static str {
     }
 }
 
-fn format_channels(ch: u16) -> &'static str {
-    match ch {
-        1 => "Mono",
-        2 => "Stereo",
-        6 => "5.1",
-        8 => "7.1",
-        _ => "Channels",
-    }
-}
-
 /// Prefix matching the active shader type: `"ISF: "`, `"MilkDrop: "`,
 /// `"ShaderToy: "`, `"WGSL: "`, or fallback `"Preset: "`.
 pub fn preset_prefix(shader_type: &str) -> &'static str {
@@ -506,6 +497,63 @@ pub fn preset_prefix(shader_type: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_format_volume_bar() {
+        assert_eq!(format_volume_bar(0.0), "░░░░░░░░░░");
+        assert_eq!(format_volume_bar(0.5), "█████░░░░░");
+        assert_eq!(format_volume_bar(1.0), "██████████");
+        // Out-of-bounds clamping
+        assert_eq!(format_volume_bar(-0.5), "░░░░░░░░░░");
+        assert_eq!(format_volume_bar(1.5), "██████████");
+    }
+
+    #[test]
+    fn test_render_info_bar_with_volume_bar() {
+        let mut grid = CharGrid::new(120, 1);
+        let format = AudioFormat {
+            sample_rate: 44100,
+            channels: 2,
+            total_samples: 44100 * 120,
+            codec_name: "FLAC".to_string(),
+        };
+        render_info_bar(
+            &mut grid,
+            "test.flac",
+            ">",
+            Duration::from_secs(30),
+            Some(Duration::from_secs(120)),
+            InfoBarMode::Minimal,
+            Some(&format),
+            None,
+            false,
+            RepeatMode::Off,
+            PresetRepeatMode::Sequential,
+            false,
+            "My Preset",
+            0,
+            "ISF",
+            0,
+            0,
+            None,
+            None,
+            false,
+            false,
+            false,
+            0,
+            0.5,
+        );
+
+        let row_text: String = grid.cells().iter().map(|c| c.character).collect();
+        // Check that format indicator and Vol: with 10-char bar are rendered
+        assert!(row_text.contains("FLAC"));
+        assert!(row_text.contains("Vol: █████░░░░░"));
+        // Check that sample rate and channels are NOT present
+        assert!(!row_text.contains("44100 Hz"));
+        assert!(!row_text.contains("Stereo"));
+        // Check that time without progress bar is rendered
+        assert!(row_text.contains("00:30 / 02:00"));
+    }
 
     #[test]
     fn test_preset_prefix_mapping() {

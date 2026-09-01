@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::engine::app::VisualizerApp;
-use crate::engine::state::{AppState, EngineState, PresetRepeatMode, TransientState};
+use crate::engine::state::{AppState, EngineState, TransientState};
 use crate::fft::bands;
 use crate::fft::eq_bins::{FFT_SIZE, LinearBinCenters};
 use crate::fft::features::AudioFeatures;
@@ -18,6 +18,14 @@ pub struct FrameContext<'a> {
     pub app: &'a mut VisualizerApp,
     pub delta: Duration,
 }
+
+/// Engine gain scale applied to the sensitivity setting.
+///
+/// Reclassified after user testing (2026-08): the response previously
+/// delivered by the "low" preset (0.5) is now the "default" (1.0).
+/// Effective gain = setting × 0.5, so the tested-good response sits at
+/// the default dial position and saved values keep their dial meaning.
+const SENSITIVITY_SCALE: f32 = 0.5;
 
 /// Execute one frame of the main loop: advance state, process audio, render, and output.
 /// Returns `false` if the application should quit.
@@ -140,10 +148,10 @@ impl VisualizerApp {
             Some(Arc::clone(transient_state)),
         );
         EffectRegistry::trigger_prefetch(
-            effects_clone,
+            Arc::clone(&effects_clone),
             prev_index,
-            device_clone,
-            config_clone,
+            Arc::clone(&device_clone),
+            config_clone.clone(),
             Some(Arc::clone(transient_state)),
         );
     }
@@ -190,6 +198,8 @@ impl VisualizerApp {
                     self.audio_analysis.fft_attack = a;
                     self.audio_analysis.fft_decay = d;
                     self.gpu_renderer.cached_effect_name = registry.active_name().to_string();
+                    self.gpu_renderer.cached_shader_type =
+                        registry.active_shader_type().to_string();
                 }
 
                 if self.state.preset.preset_shuffle {
@@ -348,6 +358,7 @@ impl VisualizerApp {
         let fft_attack = self.audio_analysis.fft_attack;
         let fft_decay = self.audio_analysis.fft_decay;
         let is_milkdrop = self.audio_analysis.is_milkdrop;
+        let sensitivity = self.cli.sensitivity * SENSITIVITY_SCALE;
 
         let attack_coeff = if fft_attack > 0.0 {
             1.0 - (-dt / fft_attack).exp()
@@ -368,7 +379,7 @@ impl VisualizerApp {
             0.35,
             &mut self.audio_analysis.eq_rolling_max,
             0.99,
-            self.cli.sensitivity,
+            sensitivity,
             false,
             1.0,
         );
@@ -389,7 +400,7 @@ impl VisualizerApp {
             0.35,
             &mut self.audio_analysis.linear_rolling_max_l,
             0.99,
-            self.cli.sensitivity,
+            sensitivity,
             true,
             1.0,
             false,
@@ -402,7 +413,7 @@ impl VisualizerApp {
             0.35,
             &mut self.audio_analysis.linear_rolling_max_r,
             0.99,
-            self.cli.sensitivity,
+            sensitivity,
             true,
             1.0,
             false,
@@ -416,7 +427,7 @@ impl VisualizerApp {
             decay_coeff,
             &mut self.audio_analysis.milkdrop_rolling_max_l,
             0.99,
-            self.cli.sensitivity * 3.2,
+            sensitivity * 3.2,
             false,
             10.0,
             true,
@@ -429,7 +440,7 @@ impl VisualizerApp {
             decay_coeff,
             &mut self.audio_analysis.milkdrop_rolling_max_r,
             0.99,
-            self.cli.sensitivity * 3.2,
+            sensitivity * 3.2,
             false,
             10.0,
             true,
@@ -642,44 +653,19 @@ impl VisualizerApp {
                         _ => ">>",
                     }
                 };
-                let preset_cycling = match self.state.preset.preset_repeat_mode {
-                    PresetRepeatMode::Off => " R",
-                    PresetRepeatMode::Sequential => "",
-                    PresetRepeatMode::Shuffle => "",
-                };
-                let preset_shuffle_str = if self.state.preset.preset_shuffle {
-                    " S"
-                } else {
-                    ""
-                };
-                let active_preset_name = if self.state.beat_cuts.glitch_timer.is_some()
-                    || (self.state.core.app_state == crate::engine::state::AppState::Paused
-                        && self.state.beat_cuts.mode
-                            == crate::engine::beat_cuts::BeatCutMode::GlitchCut)
-                {
-                    "decrunching"
-                } else {
-                    &self.gpu_renderer.cached_effect_name
-                };
-                let preset_section = if preset_cycling.is_empty()
-                    && preset_shuffle_str.is_empty()
-                    && active_preset_name.is_empty()
-                {
-                    String::new()
-                } else {
-                    let total_len = active_preset_name.len()
-                        + preset_shuffle_str.len()
-                        + preset_cycling.len()
-                        + 2;
-                    let mut s = String::with_capacity(total_len);
-                    use std::fmt::Write;
-                    let _ = write!(
-                        &mut s,
-                        "{}{} {}",
-                        active_preset_name, preset_shuffle_str, preset_cycling
-                    );
-                    s
-                };
+                let (active_preset_name, active_shader_type) =
+                    if self.state.beat_cuts.glitch_timer.is_some()
+                        || (self.state.core.app_state == crate::engine::state::AppState::Paused
+                            && self.state.beat_cuts.mode
+                                == crate::engine::beat_cuts::BeatCutMode::GlitchCut)
+                    {
+                        ("decrunching", "Preset")
+                    } else {
+                        (
+                            self.gpu_renderer.cached_effect_name.as_str(),
+                            self.gpu_renderer.cached_shader_type.as_str(),
+                        )
+                    };
                 let preset_skipped_reason = if self.cli.dev_mode.is_on() {
                     let effects = self.gpu_renderer.get_effects_clone();
                     let mut guard = effects.lock().unwrap_or_else(|e| e.into_inner());
@@ -706,7 +692,7 @@ impl VisualizerApp {
                     self.state.preset.preset_shuffle,
                     active_preset_name,
                     self.state.ui.info_scroll,
-                    &preset_section,
+                    active_shader_type,
                     self.state.preset.skipped_presets_count,
                     self.state.preset.skipped_message_frames_remaining,
                     hot_reload_error.as_deref(),

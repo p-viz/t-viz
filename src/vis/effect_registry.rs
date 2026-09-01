@@ -13,10 +13,10 @@ fn lock_safe<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Upper bound on the number of compiled effects cached in the LRU, chosen so
-/// their total GPU footprint stays well within typical VRAM. Each effect owns
-/// pipelines and several textures/buffers (~10-30 MB), so ~32 keeps it under
-/// ~1 GB regardless of the preset-corpus size.
-const MAX_CACHED_EFFECTS: usize = 32;
+/// their total GPU footprint stays well within typical VRAM. Keeping 5 cached
+/// effects (-1 previous, 0 current, +1..+3 upcoming prefetch) provides smooth
+/// transitions and fast manual navigation while minimizing GPU memory footprint.
+const MAX_CACHED_EFFECTS: usize = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PresetSource {
@@ -124,6 +124,69 @@ impl EffectRegistry {
             ""
         } else {
             &self.presets[self.active % self.presets.len()].name
+        }
+    }
+
+    pub fn active_shader_type(&self) -> &str {
+        if self.presets.is_empty() {
+            "Preset"
+        } else {
+            self.shader_type_at(self.active)
+        }
+    }
+
+    pub fn shader_type_at(&self, index: usize) -> &str {
+        if self.presets.is_empty() {
+            return "Preset";
+        }
+        let idx = index % self.presets.len();
+        let preset = &self.presets[idx];
+
+        if let Some((_, effect)) = self.cache.iter().find(|(n, _)| n == &preset.name) {
+            let t = effect.shader_type();
+            if !t.is_empty() && t != "Preset" {
+                return t;
+            }
+        }
+
+        match &preset.source {
+            PresetSource::BuiltInEqualiser
+            | PresetSource::BuiltInSpectrogram
+            | PresetSource::BuiltInGlitch => "Preset",
+            PresetSource::File(path, format) => {
+                if let Some(ref ss) = preset.shader_source {
+                    if ss.isf_metadata.is_some() {
+                        return "ISF";
+                    }
+                    if ss.shadertoy_metadata.is_some() {
+                        return "ShaderToy";
+                    }
+                    match ss.format {
+                        ShaderFormat::MilkDrop => return "MilkDrop",
+                        ShaderFormat::Wgsl => return "WGSL",
+                        ShaderFormat::GlslShaderToy => return "ShaderToy",
+                        ShaderFormat::GlslGeneric => return "ISF",
+                        _ => {}
+                    }
+                }
+
+                match format {
+                    ShaderFormat::MilkDrop => "MilkDrop",
+                    ShaderFormat::Wgsl => "WGSL",
+                    ShaderFormat::GlslGeneric => "ISF",
+                    ShaderFormat::GlslShaderToy => "ShaderToy",
+                    _ => {
+                        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                        match ext {
+                            "milk" => "MilkDrop",
+                            "wgsl" => "WGSL",
+                            "json" => "ShaderToy",
+                            "fs" => "ISF",
+                            _ => "Preset",
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -390,14 +453,30 @@ impl EffectRegistry {
         self.presets.iter().position(|p| p.name == name)
     }
 
+    pub fn is_cached(&self, index: usize) -> bool {
+        if self.presets.is_empty() {
+            return false;
+        }
+        let idx = index % self.presets.len();
+        let name = &self.presets[idx].name;
+        self.cache.iter().any(|(n, _)| n == name)
+    }
+
+    pub fn is_in_flight(&self, index: usize) -> bool {
+        if self.presets.is_empty() {
+            return false;
+        }
+        let idx = index % self.presets.len();
+        let name = &self.presets[idx].name;
+        lock_safe(&self.in_flight).contains(name)
+    }
+
     pub fn cache_capacity(&self) -> usize {
-        // Bound VRAM: every cached effect owns GPU pipelines, noise/blur/rand/
-        // feedback textures and meshes (~10-30 MB each). The naive
-        // `presets.len() / 2` cap would reach 758 for the 1516-preset corpus,
-        // letting ~700 effects accumulate (~8 GB) before any eviction — OOM.
-        // Eviction drops the effect, which releases its GPU resources, so a
-        // small fixed bound keeps VRAM flat.
-        (15usize.max(self.presets.len() / 2)).min(MAX_CACHED_EFFECTS)
+        // Bound VRAM: every cached effect owns GPU pipelines, blur/feedback
+        // textures and buffers. Keeping up to 5 cached effects (-1 previous,
+        // 0 current, +1..+3 upcoming prefetch) provides smooth transitions
+        // while minimizing GPU memory footprint.
+        self.presets.len().clamp(1, MAX_CACHED_EFFECTS)
     }
 
     pub fn replace_at(&mut self, index: usize, effect: Box<dyn VisualEffect>) {
@@ -490,21 +569,21 @@ mod tests {
         let mut registry = EffectRegistry::new();
         assert_eq!(registry.cache.len(), 0);
 
-        // Register 15 effects
-        for i in 1..=15 {
+        // Register 5 effects
+        for i in 1..=5 {
             let name = format!("effect_{}", i);
             registry.register(Box::new(DummyEffect { name }));
         }
-        assert_eq!(registry.cache.len(), 15);
+        assert_eq!(registry.cache.len(), 5);
         assert_eq!(registry.cache[0].0, "effect_1");
 
-        // Register the 16th effect - should evict the first one
+        // Register the 6th effect - should evict the first one
         registry.register(Box::new(DummyEffect {
-            name: "effect_16".to_string(),
+            name: "effect_6".to_string(),
         }));
-        assert_eq!(registry.cache.len(), 15);
+        assert_eq!(registry.cache.len(), 5);
         assert_eq!(registry.cache[0].0, "effect_2");
-        assert_eq!(registry.cache[14].0, "effect_16");
+        assert_eq!(registry.cache[4].0, "effect_6");
         assert!(!registry.cache.iter().any(|(name, _)| name == "effect_1"));
     }
 
@@ -550,30 +629,73 @@ mod tests {
     #[test]
     fn test_dynamic_cache_capacity() {
         let mut registry = EffectRegistry::new();
-        // Dynamic capacity is 15.max(presets.len() / 2)
-        // With 10 presets, capacity is 15
-        for i in 1..=10 {
+        // Dynamic capacity scales with presets up to MAX_CACHED_EFFECTS (5)
+        for i in 1..=3 {
             registry.register(Box::new(DummyEffect {
                 name: format!("effect_{}", i),
             }));
         }
-        assert_eq!(registry.cache_capacity(), 15);
+        assert_eq!(registry.cache_capacity(), 3);
 
-        // With 40 presets, capacity is 20
-        for i in 11..=40 {
+        // With 40 presets, capacity is capped at MAX_CACHED_EFFECTS (5)
+        for i in 4..=40 {
             registry.register(Box::new(DummyEffect {
                 name: format!("effect_{}", i),
             }));
         }
-        assert_eq!(registry.cache_capacity(), 20);
+        assert_eq!(registry.cache_capacity(), MAX_CACHED_EFFECTS);
 
-        // Large corpora must be capped so VRAM stays bounded (would otherwise
-        // be ~half the corpus, e.g. 758 for 1516 presets -> OOM).
+        // Large corpora must be capped so VRAM stays bounded
         for i in 41..=1500 {
             registry.register(Box::new(DummyEffect {
                 name: format!("effect_{}", i),
             }));
         }
         assert_eq!(registry.cache_capacity(), MAX_CACHED_EFFECTS);
+    }
+
+    #[test]
+    fn test_shader_type_resolution() {
+        let mut registry = EffectRegistry::new();
+        assert_eq!(registry.active_shader_type(), "Preset");
+
+        registry.register_builtin("Bars", PresetSource::BuiltInEqualiser);
+        registry.register_builtin("Spectrogram", PresetSource::BuiltInSpectrogram);
+        registry.register_external(
+            "Milk".to_string(),
+            PathBuf::from("test.milk"),
+            ShaderFormat::MilkDrop,
+            None,
+        );
+        registry.register_external(
+            "Toy".to_string(),
+            PathBuf::from("test.json"),
+            ShaderFormat::GlslShaderToy,
+            None,
+        );
+        registry.register_external(
+            "Wgsl".to_string(),
+            PathBuf::from("test.wgsl"),
+            ShaderFormat::Wgsl,
+            None,
+        );
+        registry.register_external(
+            "Isf".to_string(),
+            PathBuf::from("test.fs"),
+            ShaderFormat::GlslGeneric,
+            None,
+        );
+
+        assert_eq!(registry.shader_type_at(0), "Preset");
+        assert_eq!(registry.shader_type_at(1), "Preset");
+        assert_eq!(registry.shader_type_at(2), "MilkDrop");
+        assert_eq!(registry.shader_type_at(3), "ShaderToy");
+        assert_eq!(registry.shader_type_at(4), "WGSL");
+        assert_eq!(registry.shader_type_at(5), "ISF");
+
+        registry.activate(2);
+        assert_eq!(registry.active_shader_type(), "MilkDrop");
+        registry.activate(3);
+        assert_eq!(registry.active_shader_type(), "ShaderToy");
     }
 }

@@ -37,7 +37,7 @@ fn test_orientation_and_heartz_shaders() {
             }
         };
 
-        let preset_path = format!("presets/isf/{}", preset_name);
+        let preset_path = format!("../p-viz-preset-pack/isf/{}", preset_name);
         let path = PathBuf::from(&preset_path);
         if !path.exists() {
             println!("[{preset_name}] MISSING FILE");
@@ -60,7 +60,7 @@ fn test_orientation_and_heartz_shaders() {
             renderer.advance_readback_cycle();
         }
         if renderer.readback_pixels(&mut pixels).is_ok() {
-            for chunk in pixels.chunks_exact(4) {
+            for chunk in pixels.as_chunks::<4>().0 {
                 let r = chunk[0];
                 let g = chunk[1];
                 let b = chunk[2];
@@ -75,13 +75,17 @@ fn test_orientation_and_heartz_shaders() {
             // Check that top row (sky) has high blue channel, while bottom row has lower/darker city
             let row_stride = (config.width * 4) as usize;
             let top_row_b = pixels[0..row_stride]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| c[2] as u32)
                 .sum::<u32>()
                 / config.width;
             let bot_row_b = pixels[(config.height - 10) as usize * row_stride
                 ..(config.height - 9) as usize * row_stride]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| c[2] as u32)
                 .sum::<u32>()
                 / config.width;
@@ -95,7 +99,9 @@ fn test_orientation_and_heartz_shaders() {
         if preset_name == &"Heartz.zip" {
             // Verify Heartz renders solid hearts (high red / pink pixels)
             let solid_pink_pixels = pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|c| c[0] > 200 && c[2] > 100)
                 .count();
             println!("Heartz: Solid pink heart pixels={solid_pink_pixels}");

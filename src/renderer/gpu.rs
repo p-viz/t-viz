@@ -140,6 +140,14 @@ impl TransitionState {
     }
 }
 
+#[derive(Clone, Debug)]
+struct PendingTransition {
+    old_effect_index: usize,
+    new_effect_index: usize,
+    duration: f32,
+    mode: u32,
+}
+
 pub struct GpuRenderer {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
@@ -157,6 +165,7 @@ pub struct GpuRenderer {
     pub readback_ready_idx: Option<usize>,
     pub padded_bytes_per_row: u32,
     pub transition: Option<TransitionState>,
+    pending_transition: Option<PendingTransition>,
     pub sampler: wgpu::Sampler,
     pub effects: Arc<Mutex<Option<EffectRegistry>>>,
     pub last_successful_index: Option<usize>,
@@ -169,6 +178,7 @@ pub struct GpuRenderer {
     pub transition_pipeline: wgpu::RenderPipeline,
     pub transition_bind_group_layout: wgpu::BindGroupLayout,
     pub cached_effect_name: String,
+    pub cached_shader_type: String,
     pub query_set: Option<wgpu::QuerySet>,
     pub resolve_buffer: Option<wgpu::Buffer>,
     pub resolve_buffer_mapped: Option<wgpu::Buffer>,
@@ -308,6 +318,7 @@ impl GpuRenderer {
             readback_ready_idx: None,
             padded_bytes_per_row,
             transition: None,
+            pending_transition: None,
             sampler,
             effects: Arc::new(Mutex::new(None)),
             last_successful_index: None,
@@ -320,6 +331,7 @@ impl GpuRenderer {
             transition_pipeline,
             transition_bind_group_layout,
             cached_effect_name: String::new(),
+            cached_shader_type: String::new(),
             query_set,
             resolve_buffer,
             resolve_buffer_mapped: None,
@@ -463,7 +475,7 @@ impl GpuRenderer {
     pub fn activate_effect(&mut self, index: usize) {
         if let Some(ref mut registry) = *self.effects.lock().unwrap_or_else(|e| e.into_inner()) {
             // Clear global megabuf so the new MilkDrop preset doesn't see stale data from previous presets.
-            crate::shaders::math_expr::get_gmegabuf()
+            l_viz::milkdrop_engine::math_expr::get_gmegabuf()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clear();
@@ -790,37 +802,47 @@ impl GpuRenderer {
                                 Some(&self.feedback_target.view),
                             );
                         }
-                    } else {
-                        // If even old effect fails, trigger fallback to Equaliser Bars
-                        if let Some(eq_idx) = registry.find_by_name("Equaliser Bars")
-                            && let Ok(eq_effect) =
-                                registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
-                        {
-                            target_active_idx = Some(eq_idx);
-                            self.last_successful_index = Some(eq_idx);
-                            eq_effect.update(
-                                &self.queue,
+                    } else if !registry.presets.is_empty()
+                        && let Ok(first_effect) =
+                            registry.get_or_compile_effect(0, &self.device, &self.config)
+                    {
+                        target_active_idx = Some(0);
+                        self.last_successful_index = Some(0);
+                        first_effect.update(
+                            &self.queue,
+                            features,
+                            time_secs,
+                            dt_secs,
+                            (self.config.width, self.config.height),
+                        );
+                        first_effect.bind_textures(
+                            &self.device,
+                            at_view,
+                            at_fft_view,
+                            at_wave_view,
+                            &self.feedback_target.view,
+                            &self.intermediate_target.view,
+                        );
+                        if let Some(graph) = first_effect.render_graph() {
+                            let external_textures = [("audio".to_string(), at_view)];
+                            graph.execute_with_callback(
+                                &mut encoder,
+                                &self.render_target.view,
+                                &external_textures,
                                 features,
-                                time_secs,
-                                dt_secs,
-                                (self.config.width, self.config.height),
+                                |enc, node_name| {
+                                    if node_name == "Composite Pass" && first_effect.is_milkdrop() {
+                                        first_effect.render_blurs(enc, &self.device);
+                                    }
+                                },
                             );
-                            if let Some(graph) = eq_effect.render_graph() {
-                                let external_textures = [("audio".to_string(), at_view)];
-                                graph.execute(
-                                    &mut encoder,
-                                    &self.render_target.view,
-                                    &external_textures,
-                                    features,
-                                );
-                            } else {
-                                eq_effect.render(
-                                    &mut encoder,
-                                    &self.render_target.view,
-                                    Some(&self.intermediate_target.view),
-                                    Some(&self.feedback_target.view),
-                                );
-                            }
+                        } else {
+                            first_effect.render(
+                                &mut encoder,
+                                &self.render_target.view,
+                                Some(&self.intermediate_target.view),
+                                Some(&self.feedback_target.view),
+                            );
                         }
                     }
                 }
@@ -828,11 +850,13 @@ impl GpuRenderer {
         } else {
             let active_idx = registry.active;
             let active_name = registry.active_name().to_string();
+            let active_shader_type = registry.active_shader_type().to_string();
             let res = registry.get_or_compile_effect(active_idx, &self.device, &self.config);
             match res {
                 Ok(active_effect) => {
                     self.last_successful_index = Some(active_idx);
                     self.cached_effect_name = active_name;
+                    self.cached_shader_type = active_shader_type;
                     active_effect.update(
                         &self.queue,
                         features,
@@ -942,43 +966,57 @@ impl GpuRenderer {
                         fallback_success = true;
                     }
 
-                    // 2. If no success, fall back to "Equaliser Bars"
+                    // 2. If no success, fall back to index 0
                     if !fallback_success
-                        && let Some(eq_idx) = registry.find_by_name("Equaliser Bars")
-                        && let Ok(eq_effect) =
-                            registry.get_or_compile_effect(eq_idx, &self.device, &self.config)
+                        && !registry.presets.is_empty()
+                        && let Ok(first_effect) =
+                            registry.get_or_compile_effect(0, &self.device, &self.config)
                     {
-                        self.last_successful_index = Some(eq_idx);
-                        eq_effect.update(
+                        self.last_successful_index = Some(0);
+                        first_effect.update(
                             &self.queue,
                             features,
                             time_secs,
                             dt_secs,
                             (self.config.width, self.config.height),
                         );
-                        if let Some(graph) = eq_effect.render_graph() {
+                        first_effect.bind_textures(
+                            &self.device,
+                            at_view,
+                            at_fft_view,
+                            at_wave_view,
+                            &self.feedback_target.view,
+                            &self.intermediate_target.view,
+                        );
+                        if let Some(graph) = first_effect.render_graph() {
                             let external_textures = [("audio".to_string(), at_view)];
-                            graph.execute(
+                            graph.execute_with_callback(
                                 &mut encoder,
                                 &self.render_target.view,
                                 &external_textures,
                                 features,
+                                |enc, node_name| {
+                                    if node_name == "Composite Pass" && first_effect.is_milkdrop() {
+                                        first_effect.render_blurs(enc, &self.device);
+                                    }
+                                },
                             );
                         } else {
-                            eq_effect.render(
+                            first_effect.render(
                                 &mut encoder,
                                 &self.render_target.view,
                                 Some(&self.intermediate_target.view),
                                 Some(&self.feedback_target.view),
                             );
                         }
-                        fallback_active_idx = Some(eq_idx);
+                        fallback_active_idx = Some(0);
                         fallback_success = true;
                     }
 
                     if let Some(idx) = fallback_active_idx {
                         registry.active = idx;
                         self.cached_effect_name = registry.active_name().to_string();
+                        self.cached_shader_type = registry.active_shader_type().to_string();
                     }
 
                     // 3. If even that fails, log error
@@ -1073,7 +1111,89 @@ impl GpuRenderer {
 
         self.queue.submit(std::iter::once(encoder.finish()));
         self.submit_and_map_readback();
+        // Pump the device once per frame: staging buffers from queue writes
+        // and deferred-destroyed resources are only reclaimed during a poll.
+        // The readback cycle polls too, but only when the output pacing gate
+        // lets a frame through — skipped frames would otherwise accumulate
+        // staging (the g-viz shell hit a 2-3 GB watermark before its
+        // per-frame poll; see g-viz 5fde0d0).
+        self.device.poll(wgpu::PollType::Poll).ok();
         Ok(())
+    }
+
+    pub fn is_effect_cached(&self, index: usize) -> bool {
+        self.effects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|r| r.is_cached(index))
+    }
+
+    /// Poll a deferred transition: if the pending target is now cached,
+    /// promote it to a real `TransitionState`. Call once per frame before
+    /// `render_frame`.
+    pub fn poll_pending_transition(&mut self) -> bool {
+        let Some(pending) = self.pending_transition.clone() else {
+            return false;
+        };
+        let (cached, in_flight) = {
+            let guard = self.effects.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(ref reg) = *guard {
+                (
+                    reg.is_cached(pending.new_effect_index),
+                    reg.is_in_flight(pending.new_effect_index),
+                )
+            } else {
+                (false, false)
+            }
+        };
+        if !cached {
+            if !in_flight {
+                tracing::warn!(
+                    "Deferred transition to {} aborted (compile failed in background); remaining on current preset",
+                    pending.new_effect_index
+                );
+                self.pending_transition = None;
+            }
+            return false;
+        }
+        // Cache ready — materialize the crossfade without re-triggering prefetch.
+        self.pending_transition = None;
+        let mut t = TransitionState::new(
+            &self.device,
+            &self.config,
+            &self.sampler,
+            &self.transition_pipeline,
+            &self.transition_bind_group_layout,
+            pending.old_effect_index,
+            pending.new_effect_index,
+            pending.duration,
+            pending.mode,
+        );
+        if let Ok(mut guard) = self.effects.lock()
+            && let Some(ref mut reg) = *guard
+        {
+            if let Ok(e) =
+                reg.get_or_compile_effect(pending.new_effect_index, &self.device, &self.config)
+            {
+                t.new_is_multi_pass = e.is_multi_pass();
+            }
+            if let Ok(e) =
+                reg.get_or_compile_effect(pending.old_effect_index, &self.device, &self.config)
+            {
+                t.old_is_multi_pass = e.is_multi_pass();
+            }
+        }
+        self.transition = Some(t);
+        tracing::info!(
+            "Deferred transition to {} now ready — crossfading",
+            pending.new_effect_index
+        );
+        true
+    }
+
+    pub fn has_pending_transition(&self) -> bool {
+        self.pending_transition.is_some()
     }
 
     pub fn handle_preset_switch(
@@ -1085,44 +1205,91 @@ impl GpuRenderer {
     ) {
         if transition_duration <= 0.0 {
             self.transition = None;
-        } else {
-            let transition = TransitionState::new(
-                &self.device,
-                &self.config,
-                &self.sampler,
-                &self.transition_pipeline,
-                &self.transition_bind_group_layout,
+            self.pending_transition = None;
+            return;
+        }
+        // Non-blocking: if the target isn't cached, defer the crossfade and
+        // compile it in the background. Built-ins are cheap enough to compile
+        // inline, so only defer `File` presets.
+        let should_defer = {
+            if let Ok(guard) = self.effects.lock()
+                && let Some(reg) = guard.as_ref()
+            {
+                if reg.is_cached(new_effect_index) {
+                    false
+                } else {
+                    // Defer only for file-backed presets (MilkDrop/ShaderToy/ISF)
+                    let idx = new_effect_index % reg.presets.len().max(1);
+                    matches!(
+                        reg.presets.get(idx).map(|m| &m.source),
+                        Some(crate::vis::PresetSource::File(_, _))
+                    )
+                }
+            } else {
+                false
+            }
+        };
+        if should_defer {
+            // Kick background compile if not already in flight.
+            let effects_clone = Arc::clone(&self.effects);
+            let device_clone = Arc::clone(&self.device);
+            let config_clone = self.config.clone();
+            let transient_clone = self.transient_state.clone();
+            crate::vis::EffectRegistry::trigger_prefetch(
+                effects_clone,
+                new_effect_index,
+                device_clone,
+                config_clone,
+                transient_clone,
+            );
+            self.pending_transition = Some(PendingTransition {
                 old_effect_index,
                 new_effect_index,
-                transition_duration,
-                transition_mode,
+                duration: transition_duration,
+                mode: transition_mode,
+            });
+            tracing::info!(
+                "Transition {}->{} deferred (not yet cached) — compiling in background",
+                old_effect_index,
+                new_effect_index
             );
-            self.transition = Some(transition);
-            if let Ok(mut registry_opt) = self.effects.lock()
-                && let Some(ref mut registry) = *registry_opt
+            return;
+        }
+        self.pending_transition = None;
+        let mut transition = TransitionState::new(
+            &self.device,
+            &self.config,
+            &self.sampler,
+            &self.transition_pipeline,
+            &self.transition_bind_group_layout,
+            old_effect_index,
+            new_effect_index,
+            transition_duration,
+            transition_mode,
+        );
+        if let Ok(mut registry_opt) = self.effects.lock()
+            && let Some(ref mut registry) = *registry_opt
+        {
+            if let Ok(e) =
+                registry.get_or_compile_effect(new_effect_index, &self.device, &self.config)
             {
-                if let Ok(e) =
-                    registry.get_or_compile_effect(new_effect_index, &self.device, &self.config)
-                {
-                    self.transition.as_mut().unwrap().new_is_multi_pass = e.is_multi_pass();
-                }
-                if let Ok(e) =
-                    registry.get_or_compile_effect(old_effect_index, &self.device, &self.config)
-                {
-                    self.transition.as_mut().unwrap().old_is_multi_pass = e.is_multi_pass();
-                }
+                transition.new_is_multi_pass = e.is_multi_pass();
+            }
+            if let Ok(e) =
+                registry.get_or_compile_effect(old_effect_index, &self.device, &self.config)
+            {
+                transition.old_is_multi_pass = e.is_multi_pass();
             }
         }
+        self.transition = Some(transition);
     }
 
     /// Clear any in-progress transition (used when the effect registry changes).
     pub fn clear_transition(&mut self) -> bool {
-        if self.transition.is_some() {
-            self.transition = None;
-            true
-        } else {
-            false
-        }
+        let had = self.transition.is_some() || self.pending_transition.is_some();
+        self.transition = None;
+        self.pending_transition = None;
+        had
     }
 
     pub fn begin_readback(&self, encoder: &mut wgpu::CommandEncoder) {

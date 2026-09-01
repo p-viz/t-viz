@@ -5,8 +5,8 @@
 ### Setting Up the Development Environment
 
 1. Install a GLSL-aware text editor (VS Code with GLSL extension recommended)
-2. Create a `.glsl` file in the `presets/` directory
-3. Run `t-viz <audio_file>` and the preset will auto-load
+2. Create a `.glsl` file in your preset directory (the default is `presets/` in the working directory; the curated corpus lives in the separate [p-viz-preset-pack](https://github.com/p-viz/p-viz-preset-pack) repo — clone it and pass `--preset p-viz-preset-pack`)
+3. Run `t-viz <audio_file> --preset <your-preset-dir>` and the preset will auto-load
 
 ### Project Structure
 
@@ -28,14 +28,12 @@ t-viz/
 ├── docs/
 │   ├── DEVELOPMENT.md      # This file
 │   └── COMPATIBILITY.md    # Preset compatibility guide
-├── presets/                # Built-in and user shaders
-│   ├── *.wgsl             # Native WGSL presets
-│   ├── *.glsl             # ShaderToy GLSL presets
-│   ├── *.json             # ShaderToy JSON (multi-pass)
-│   ├── *.fs / *.vs         # ISF presets
-│   └── *.milk             # MilkDrop presets
 └── shader-errors.log       # Generated: shader incompatibility errors
 ```
+
+> Preset corpora are not stored in this repository — they live in the separate
+> `p-viz-preset-pack` repo (see README). Built-in visualizations (WGSL,
+> embedded in `src/vis/shaders/`) ship with the binary.
 
 ## Shader Development Workflow
 

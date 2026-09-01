@@ -282,7 +282,7 @@ mod tests {
 
         let n = (render_width * render_height) as usize;
         let mut pixels = vec![0u8; n * 4];
-        for chunk in pixels.chunks_exact_mut(4) {
+        for chunk in pixels.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&[255, 0, 0, 255]);
         }
 

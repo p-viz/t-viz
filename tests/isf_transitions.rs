@@ -45,11 +45,18 @@ fn test_reproduce_isf_transition_crash() {
         "z33d+.zip",
     ];
 
+    if !PathBuf::from("../p-viz-preset-pack/isf").is_dir() {
+        eprintln!(
+            "p-viz-preset-pack/isf not found — clone p-viz-preset-pack as a sibling checkout to run"
+        );
+        return;
+    }
+
     let mut renderer = pollster::block_on(GpuRenderer::new(&config)).unwrap();
     let mut registry = EffectRegistry::new();
 
     for preset_name in &isf_presets {
-        let preset_path = format!("presets/isf/{}", preset_name);
+        let preset_path = format!("../p-viz-preset-pack/isf/{}", preset_name);
         let path = PathBuf::from(&preset_path);
         assert!(path.exists(), "Preset path exists: {}", preset_path);
         let name = path.file_stem().unwrap().to_str().unwrap().to_string();
@@ -87,8 +94,23 @@ fn test_reproduce_isf_transition_crash() {
         // Start transition
         renderer.handle_preset_switch(i, next_i, 0.5, 0);
 
+        // Wait for deferred prefetch compilation to complete and transition to become active
+        let start = std::time::Instant::now();
+        while renderer.has_pending_transition() {
+            if renderer.poll_pending_transition() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "Timeout waiting for preset {} to compile in background",
+                next_i
+            );
+        }
+
         // Render frames during transition
         for frame in 0..10 {
+            renderer.poll_pending_transition();
             let res = renderer.render_frame(
                 &features,
                 (i * 10 + 5 + frame) as f32 * 0.016,

@@ -84,7 +84,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 | `--sensitivity` | string | default | FFT sensitivity: very-low, low, default, high, or numeric value |
 | `--transition-speed` | string | `random` | Crossfade speed: slow (1000ms), standard (500ms), fast (200ms), random (250-1000ms), or custom ms value |
 | `--refresh-rate` | u32 | 60 | Terminal output FPS (10–60) |
-| `--preset` | string | `presets` | Preset directory, single file, or shader file. Aliases: `--shader-dir`, `--shader` (deprecated) |
+| `--preset` | string | `presets` | Preset directory, single file, or shader file. The corpus lives in the sibling `p-viz-preset-pack` repo (not in this repository). Aliases: `--shader-dir`, `--shader` (deprecated) |
 | `--builtins` | toggle | on | Enable/disable built-in presets (Equaliser Bars, Spectrogram) |
 | `--preset-interval` | u64 | 15 | Preset auto-advance interval in seconds; `0` disables auto-advance |
 | `--dev-mode` | toggle | off | Enable hot-reload file watching and error shader display |
@@ -93,6 +93,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 | `--glitch-cuts` | toggle | off | Beat-triggered glitch effect + preset switch |
 | `--mic` | toggle | off | Microphone input capture |
 - `RUST_LOG` — controls tracing log level (e.g., `RUST_LOG=info`)
+- `T_VIZ_GPU_PER_FRAME` — GPU per-frame / geometry compute is now the default path (post 2026-08-27); `0`/`false`/`off` forces legacy CPU fallback for diagnostics. When active, MilkDrop per-frame equations run on the GPU (compute dispatch over the Q storage, binding 25) with the per_vertex block folded in, all custom geometry (shapes, custom waves, builtin wave, motion vectors) is computed by the geometry kernel, and static-structure presets skip CPU geometry entirely (fallback-only flip). See l-viz RENDER-CONTRACT.md 2.1
 - `COLORTERM` / `TERM` — auto-detect terminal capabilities (true color, unicode, braille)
 - No `tsconfig.json`, no JS/TS build chain
 - No linter/formatter config files detected (no `.rustfmt.toml`, no `clippy.toml`, no `.eslintrc`, no `biome.json`)
@@ -264,7 +265,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **Channels:** 10 iChannel bindings (iChannel0 = audio texture), feedback texture, ISF uniforms, MilkDrop Q uniforms
 ### `EffectRegistry` (`src/vis/effect_registry.rs`)
 - **Purpose:** Catalog of all registered presets with on-demand compilation and LRU caching
-- **Cache limit:** `15.max(presets.len() / 2).min(32)` — bounded to keep total GPU footprint under ~1GB (each effect owns ~10–30MB of GPU resources; see `MAX_CACHED_EFFECTS`)
+- **Cache limit:** `presets.len().clamp(1, 5)` — bounded to keep total GPU footprint minimal (see `MAX_CACHED_EFFECTS`)
 - **Prefetch:** Background thread compiles adjacent presets (previous/next in playlist sequence)
 - **Built-ins:** "Equaliser Bars" and "Spectrogram" registered first, then external presets
 ### `ShaderFormat` (`src/shaders/mod.rs`)
@@ -301,7 +302,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 - **FFT size:** Fixed at 4096 samples (`FFT_SIZE` in `src/fft/eq_bins.rs`).
 - **EQ bins:** Fixed at 512 bins (`NUM_EQ_BINS`) covering 20Hz–16kHz logarithmic.
 - **Ring buffer:** 65536 frames for cpal playback (~1.37s at 48000Hz stereo).
-- **Effect cache:** Max 32 compiled effects in LRU (capped to bound VRAM; each effect owns ~10–30MB of GPU resources). See `src/vis/effect_registry.rs::MAX_CACHED_EFFECTS`.
+- **Effect cache:** Max 5 compiled effects in LRU (capped to bound VRAM; each effect owns GPU resources). See `src/vis/effect_registry.rs::MAX_CACHED_EFFECTS`.
 ## Anti-Patterns
 ### Engine wraps AudioEngine with thin delegation (REMOVED)
 - **What happened:** `Engine` was a thin wrapper around `AudioEngine` with no additional orchestration logic.

@@ -106,7 +106,7 @@ fn init_logging(dev_mode: bool) {
 
 /// Merge config file settings with CLI args (CLI takes precedence)
 fn merge_config(cli: Cli, config: Settings) -> Cli {
-    Cli {
+    let mut out = Cli {
         config: cli.config,
         media: cli.media.or(config.media),
         sensitivity: if cli.sensitivity == 1.0 {
@@ -170,7 +170,9 @@ fn merge_config(cli: Cli, config: Settings) -> Cli {
             cli.mic
         },
         songlengths: cli.songlengths.or(config.songlengths),
-    }
+    };
+    out.preset_interval = t_viz::config::cli::clamp_preset_interval(out.preset_interval);
+    out
 }
 
 fn parse_sensitivity_value(s: &str) -> Option<f32> {

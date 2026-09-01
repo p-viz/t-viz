@@ -29,7 +29,7 @@ pub fn render_info_bar(
     preset_shuffle: bool,
     preset_name: &str,
     scroll_frame: u64,
-    _preset_section: &str,
+    preset_type: &str,
     skipped_count: u32,
     skipped_message_frames: u32,
     hot_reload_error: Option<&str>,
@@ -144,7 +144,7 @@ pub fn render_info_bar(
             );
         }
     } else if !preset_name.is_empty() || !preset_suffix.is_empty() {
-        let preset_prefix = "Preset: ";
+        let preset_prefix = preset_prefix(preset_type);
         let prefix_end = preset_prefix.len();
 
         // Suffix right-aligned: ends at separator_col - 2 (leaving 1 blank before separator)
@@ -491,9 +491,32 @@ fn format_channels(ch: u16) -> &'static str {
     }
 }
 
+/// Prefix matching the active shader type: `"ISF: "`, `"MilkDrop: "`,
+/// `"ShaderToy: "`, `"WGSL: "`, or fallback `"Preset: "`.
+pub fn preset_prefix(shader_type: &str) -> &'static str {
+    match shader_type {
+        "ISF" => "ISF: ",
+        "MilkDrop" => "MilkDrop: ",
+        "ShaderToy" => "ShaderToy: ",
+        "WGSL" => "WGSL: ",
+        _ => "Preset: ",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_preset_prefix_mapping() {
+        assert_eq!(preset_prefix("ISF"), "ISF: ");
+        assert_eq!(preset_prefix("MilkDrop"), "MilkDrop: ");
+        assert_eq!(preset_prefix("ShaderToy"), "ShaderToy: ");
+        assert_eq!(preset_prefix("WGSL"), "WGSL: ");
+        assert_eq!(preset_prefix("Preset"), "Preset: ");
+        assert_eq!(preset_prefix(""), "Preset: ");
+        assert_eq!(preset_prefix("Unknown"), "Preset: ");
+    }
 
     #[test]
     fn test_scroll_text_truncates_long_text() {

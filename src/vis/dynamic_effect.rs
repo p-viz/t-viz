@@ -1,18 +1,25 @@
+//! DynamicEffect dispatch + MilkDrop rebind path.
+//!
+//! 2026-08-28: `recreate_milkdrop_bind_groups` builds dual-phase bind group
+//! variants once per dirty epoch and reselects per frame (back-ported from
+//! g-viz 5fde0d0, VRAM watermark fix); see `NodeBgVariantCache`.
+
 use super::GeometryPipelines;
 use super::VisualEffect;
 use super::isf_effect::IsfEffect;
 use super::milkdrop_effect::MilkDropEffect;
-use super::shadertoy_effect::ShaderToyEffect;
+use super::shadertoy_effect::{ChannelClass, ShaderToyEffect};
 use super::wgsl_effect::WgslEffect;
 use crate::fft::features::AudioFeatures;
-use crate::renderer::{NodeInput, RenderConfig, RenderGraph, RenderGraphDraw};
+use crate::renderer::{NodeInput, RenderConfig, RenderGraph, RenderGraphDraw, RenderGraphNode};
+use crate::shaders::DynamicDrawCall;
+use crate::shaders::MathEngine;
 use crate::shaders::ShaderToyMetadata;
 use crate::shaders::isf::IsfMetadata;
-use crate::shaders::math_engine::DynamicDrawCall;
-use crate::shaders::math_engine::MathEngine;
 use std::sync::{Arc, Mutex};
 
 /// Holds MilkDrop noise texture resources.
+#[derive(Clone)]
 pub struct NoiseTextures {
     pub lq: (wgpu::Texture, wgpu::TextureView),
     pub mq: (wgpu::Texture, wgpu::TextureView),
@@ -49,6 +56,9 @@ pub struct MilkDropGeometryDraw {
     pub geom_draw_calls: Arc<Mutex<Vec<DynamicDrawCall>>>,
     pub geom_pipelines: Arc<GeometryPipelines>,
     pub geom_vertex_buffer: Arc<wgpu::Buffer>,
+    /// Feedback texture+sampler group for (textured) shape fills; shared
+    /// with the effect so rebinds refresh it in place.
+    pub geom_tex_bind_group: Arc<Mutex<Option<wgpu::BindGroup>>>,
 }
 
 impl RenderGraphDraw for MilkDropGeometryDraw {
@@ -60,6 +70,10 @@ impl RenderGraphDraw for MilkDropGeometryDraw {
         if draw_calls.is_empty() {
             return;
         }
+        let tex_group = self
+            .geom_tex_bind_group
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         pass.set_vertex_buffer(0, self.geom_vertex_buffer.slice(..));
 
@@ -70,6 +84,10 @@ impl RenderGraphDraw for MilkDropGeometryDraw {
             let pipeline = match draw.pipeline_type.as_str() {
                 "shape_fill" => Some(&self.geom_pipelines.shape_fill_pipeline),
                 "shape_fill_additive" => Some(&self.geom_pipelines.shape_fill_additive_pipeline),
+                "shape_fill_textured" => Some(&self.geom_pipelines.shape_fill_textured_pipeline),
+                "shape_fill_textured_additive" => {
+                    Some(&self.geom_pipelines.shape_fill_textured_additive_pipeline)
+                }
                 "line" => Some(&self.geom_pipelines.line_pipeline),
                 "line_additive" => Some(&self.geom_pipelines.line_additive_pipeline),
                 "point" => Some(&self.geom_pipelines.point_pipeline),
@@ -79,6 +97,10 @@ impl RenderGraphDraw for MilkDropGeometryDraw {
                 _ => None,
             };
             if let Some(pipe) = pipeline {
+                // Every geometry pipeline shares the feedback-texture layout.
+                if let Some(bg) = tex_group.as_ref() {
+                    pass.set_bind_group(0, bg, &[]);
+                }
                 pass.set_pipeline(pipe);
                 pass.draw(
                     draw.vertex_offset..(draw.vertex_offset + draw.vertex_count),
@@ -180,6 +202,19 @@ pub fn create_base_layout_entries(
     });
 
     if has_milkdrop {
+        // Geometry consts buffer (binding 31, 1600 floats) — shared with
+        // the per-frame warp-field alias at 35; readable by fragment warp
+        // for D-02(A) mesh-equivalent sampling.
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: crate::renderer::bindings::BINDING_GEOM_CONSTS,
+            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        });
         entries.push(wgpu::BindGroupLayoutEntry {
             binding: BINDING_MILKDROP_Q,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -234,23 +269,112 @@ pub fn create_base_layout_entries(
     entries
 }
 
-/// Recreate bind groups for ShaderToy render graph nodes.
+/// Build bind group layout entries for ShaderToy effects: the base contract
+/// bindings (uniform 0, FFT storage 1, feedback 3, sampler 24) plus ten
+/// iChannel texture/sampler pairs whose view dimensions follow each
+/// channel's JSON input kind (`texture` → D2, `cubemap` → Cube,
+/// `volume` → D3).
+pub fn create_shadertoy_layout_entries(
+    channel_dims: &[wgpu::TextureViewDimension; 10],
+) -> Vec<wgpu::BindGroupLayoutEntry> {
+    use crate::renderer::bindings::{
+        BINDING_FEEDBACK, BINDING_SAMPLER, BINDING_STORAGE, BINDING_UNIFORM, ichannel_sampler,
+        ichannel_texture,
+    };
+
+    let mut entries = vec![
+        wgpu::BindGroupLayoutEntry {
+            binding: BINDING_UNIFORM,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: BINDING_STORAGE,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: BINDING_FEEDBACK,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: BINDING_SAMPLER,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+    ];
+
+    for (n, dim) in channel_dims.iter().enumerate() {
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: ichannel_texture(n as u32),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: *dim,
+                multisampled: false,
+            },
+            count: None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: ichannel_sampler(n as u32),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        });
+    }
+
+    entries
+}
+
+/// Recreate bind groups for ShaderToy render graph nodes. Each node binds
+/// against its own pass layout (pass WGSL may declare cube/3D dimensions for
+/// a channel a sibling pass reads as plain 2D), and unbound slots get a
+/// dimension-matched dummy view.
 pub fn recreate_shadertoy_bind_groups(
     effect: &mut ShaderToyEffect,
     device: &wgpu::Device,
     audio_view: &wgpu::TextureView,
 ) {
-    let dummy_view = effect
+    let dummy_d2 = effect
         .dummy_texture()
         .as_ref()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-    let dummy_ref = dummy_view
+    let dummy_d2 = dummy_d2
         .as_ref()
         .expect("dummy texture view derived from init");
+    let dummy_cube = effect
+        .dummy_cube_texture()
+        .as_ref()
+        .map(|t| {
+            t.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::Cube),
+                ..Default::default()
+            })
+        })
+        .expect("dummy cubemap texture created in init()");
+    let dummy_volume = effect
+        .dummy_volume_texture()
+        .as_ref()
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
+        .expect("dummy volume texture created in init()");
     let sampler = effect.sampler().expect("sampler set in init()");
-    let bgl = effect
-        .bind_group_layout()
-        .expect("bind_group_layout set in init()");
     let uniform_buffer = effect
         .uniform_buffer()
         .expect("uniform_buffer set in init()");
@@ -267,6 +391,21 @@ pub fn recreate_shadertoy_bind_groups(
 
         for (i, node) in rg.nodes.iter().enumerate() {
             if let Some(pass) = pass_metadata.iter().find(|p| p.name == node.name) {
+                // This pass's own layout + channel classes decide which view
+                // dimension each slot expects.
+                let bgl = effect
+                    .pass_bind_group_layout(&pass.name)
+                    .unwrap_or_else(|| {
+                        panic!("per-pass bind group layout missing for {}", pass.name)
+                    });
+                let classes = crate::vis::shadertoy_effect::classify_pass_channels(pass);
+                let dummy_for = |n: usize| -> &wgpu::TextureView {
+                    match classes[n] {
+                        ChannelClass::Cubemap => &dummy_cube,
+                        ChannelClass::Volume => &dummy_volume,
+                        _ => dummy_d2,
+                    }
+                };
                 let mut entries = vec![
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -278,7 +417,7 @@ pub fn recreate_shadertoy_bind_groups(
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: wgpu::BindingResource::TextureView(dummy_ref),
+                        resource: wgpu::BindingResource::TextureView(dummy_d2),
                     },
                     wgpu::BindGroupEntry {
                         binding: 24,
@@ -296,13 +435,14 @@ pub fn recreate_shadertoy_bind_groups(
                         audio_view
                     } else if input.type_ == "buffer" {
                         let fp = input.filepath.as_deref().unwrap_or("");
-                        let dest_name = if fp.contains("buffer00") {
+                        let id = input.id.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+                        let dest_name = if fp.contains("buffer00") || id == "4dXGR8" {
                             Some("Buffer A")
-                        } else if fp.contains("buffer01") {
+                        } else if fp.contains("buffer01") || id == "XsXGR8" {
                             Some("Buffer B")
-                        } else if fp.contains("buffer02") {
+                        } else if fp.contains("buffer02") || id == "4sXGR8" {
                             Some("Buffer C")
-                        } else if fp.contains("buffer03") {
+                        } else if fp.contains("buffer03") || id == "XdfGR8" {
                             Some("Buffer D")
                         } else {
                             None
@@ -330,20 +470,36 @@ pub fn recreate_shadertoy_bind_groups(
                                 } else {
                                     if sw { v1 } else { v0 }
                                 }
+                            } else if let Some(v) = rg.texture_views.get(dest_name) {
+                                v
                             } else {
-                                dummy_ref
+                                dummy_for(input.channel)
                             }
                         } else {
-                            dummy_ref
+                            dummy_for(input.channel)
                         }
+                    } else if matches!(input.type_.as_str(), "texture" | "cubemap" | "volume") {
+                        // Built-in Shadertoy media: bind the embedded pack
+                        // texture allocated in init() (dummy until uploaded).
+                        // If the asset is missing, fall back to a
+                        // dimension-matched dummy for this channel slot.
+                        input
+                            .filepath
+                            .as_deref()
+                            .and_then(crate::vis::shadertoy_textures::resolve_asset)
+                            .and_then(|asset| effect.pack_view(&asset.hash))
+                            .unwrap_or_else(|| dummy_for(input.channel))
                     } else {
-                        dummy_ref
+                        dummy_for(input.channel)
                     };
                     channel_views.insert(input.channel as u32, view);
                 }
 
                 for n in 0..10 {
-                    let view = channel_views.get(&n).copied().unwrap_or(dummy_ref);
+                    let view = channel_views
+                        .get(&n)
+                        .copied()
+                        .unwrap_or_else(|| dummy_for(n as usize));
                     entries.push(wgpu::BindGroupEntry {
                         binding: (4 + n * 2),
                         resource: wgpu::BindingResource::TextureView(view),
@@ -381,6 +537,17 @@ pub fn recreate_isf_bind_groups(
     audio_view_isf_wave: &wgpu::TextureView,
     feedback_view: Option<&wgpu::TextureView>,
 ) {
+    let wants_image = effect
+        .isf_metadata
+        .inputs
+        .iter()
+        .any(|p| matches!(p.type_.as_str(), "image" | "texture"));
+    let pviz_view: Option<wgpu::TextureView> = if wants_image {
+        effect.isf_image_view().cloned()
+    } else {
+        None
+    };
+
     if effect.isf_metadata.passes.is_empty() {
         let dummy_view = effect
             .dummy_texture()
@@ -390,6 +557,7 @@ pub fn recreate_isf_bind_groups(
             .as_ref()
             .expect("dummy texture view derived from init");
         let feed_view = feedback_view.unwrap_or(dummy_ref);
+        let channel0_view: &wgpu::TextureView = pviz_view.as_ref().unwrap_or(audio_view);
 
         let bg = crate::vis::bind_group::recreate_bind_group(
             device,
@@ -406,7 +574,7 @@ pub fn recreate_isf_bind_groups(
             None,
             effect.sampler().expect("sampler set in init()"),
             effect.dummy_texture(),
-            audio_view,
+            channel0_view,
             feed_view,
             effect.name(),
         );
@@ -550,6 +718,7 @@ pub fn recreate_isf_bind_groups(
                     .any(|p| p.type_ == "audio" || p.type_ == "audioFFT");
                 let mut next_channel = if has_audio_input { 2 } else { 1 };
                 let mut mapped_first_image = false;
+                let image_fallback: &wgpu::TextureView = pviz_view.as_ref().unwrap_or(audio_view);
 
                 for param in &isf_inputs {
                     match param.type_.as_str() {
@@ -560,11 +729,11 @@ pub fn recreate_isf_bind_groups(
                                 channel_views.push((1, audio_view_isf_fft));
                             } else if !has_audio_input && !mapped_first_image {
                                 mapped_first_image = true;
-                                channel_views.push((0, audio_view));
+                                channel_views.push((0, image_fallback));
                             } else {
                                 let ch = next_channel.min(9);
                                 next_channel += 1;
-                                channel_views.push((ch, audio_view));
+                                channel_views.push((ch, image_fallback));
                             }
                         }
                         _ => {}
@@ -625,11 +794,42 @@ pub fn recreate_isf_bind_groups(
     }
 }
 
-/// Recreate bind groups for MilkDrop render graph nodes.
+/// Recreate bind groups for MilkDrop render graph nodes. `feedback_view`
+/// refreshes the geometry pipelines' texture group when provided.
+/// Cached dual-phase bind group for one render-graph node. `variants[s]`
+/// holds the bind group built while the graph's feedback phase equalled `s`
+/// — i.e. exactly what a per-frame rebuild would have produced for that
+/// phase — so a rebind only selects the matching variant (an Arc clone)
+/// instead of rebuilding ~28 entries and reallocating descriptors.
+pub struct NodeBgVariantCache {
+    pub node_name: String,
+    pub variants: [Option<wgpu::BindGroup>; 2],
+}
+
+/// True for graph nodes that receive a bind group from the rebind path
+/// (Decay/Geometry drive their own bindings or none).
+fn node_needs_bind_group(node: &RenderGraphNode) -> bool {
+    node.name != "Decay Pass" && node.name != "Geometry Pass"
+}
+
+/// Phase (swap-state bit) a node's input view depends on.
+fn node_input_phase(
+    node: &RenderGraphNode,
+    phases: &std::collections::HashMap<String, bool>,
+) -> bool {
+    match node.inputs.first() {
+        Some(NodeInput::Texture(name)) | Some(NodeInput::Feedback(name)) => {
+            *phases.get(name).unwrap_or(&false)
+        }
+        _ => false,
+    }
+}
+
 pub fn recreate_milkdrop_bind_groups(
     effect: &mut MilkDropEffect,
     device: &wgpu::Device,
     audio_view: &wgpu::TextureView,
+    feedback_view: Option<&wgpu::TextureView>,
 ) {
     let dummy_view = effect
         .dummy_texture()
@@ -650,6 +850,32 @@ pub fn recreate_milkdrop_bind_groups(
         .expect("storage_buffer set in init()");
     let md_buf = effect.milkdrop_uniform_buffer();
 
+    // Geometry pipelines' feedback-texture group (textured shape fills).
+    // Rebuilt every rebind: the stage alternates its feedback/intermediate
+    // targets post-render, so the passed view changes identity per frame
+    // (two tiny entries — not worth a variant cache keyed on a foreign
+    // ping-pong).
+    if let (Some(tex_bgl), Some(feedback_view)) = (effect.geom_tex_bgl(), feedback_view) {
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Geom Tex BG (rebind)"),
+            layout: tex_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(feedback_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 24,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        *effect
+            .geom_tex_bind_group_handle()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(group);
+    }
+
     let noise_lq = effect.noise_textures().as_ref().map(|nt| &nt.lq.1);
     let noise_mq = effect.noise_textures().as_ref().map(|nt| &nt.mq.1);
     let noise_hq = effect.noise_textures().as_ref().map(|nt| &nt.hq.1);
@@ -667,18 +893,37 @@ pub fn recreate_milkdrop_bind_groups(
         .first()
         .and_then(|o| o.as_ref().map(|(_, v)| v));
 
-    // Create bind groups in an immutable-borrow scope
-    let new_bgs: Vec<(usize, Option<wgpu::BindGroup>)> = {
-        let rg = effect.render_graph();
-        let swapped: std::collections::HashMap<String, bool> = rg.feedback_swapped.borrow().clone();
-        let mut bgs = Vec::new();
+    // Dual-phase cache. `phases` is the current swap snapshot; `inverted`
+    // flips every entry so the two builds cover both phase states.
+    let rg = effect.render_graph();
+    let needs_bg: Vec<usize> = rg
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| node_needs_bind_group(n))
+        .map(|(i, _)| i)
+        .collect();
+    let phases: std::collections::HashMap<String, bool> = rg.feedback_swapped.borrow().clone();
+    let inverted: std::collections::HashMap<String, bool> =
+        phases.iter().map(|(k, v)| (k.clone(), !v)).collect();
 
-        for (i, node) in rg.nodes.iter().enumerate() {
-            if node.name == "Decay Pass" || node.name == "Geometry Pass" {
-                bgs.push((i, None));
-                continue;
-            }
+    let cache_hit = !effect.bind_group_cache_dirty()
+        && effect.node_bg_cache().len() == needs_bg.len()
+        && needs_bg
+            .iter()
+            .zip(effect.node_bg_cache().iter())
+            .all(|(i, c)| rg.nodes[*i].name == c.node_name)
+        && effect
+            .node_bg_cache()
+            .iter()
+            .all(|c| c.variants.iter().all(|v| v.is_some()))
+        && effect.blur_bg_variants().iter().all(|v| v.is_some())
+        && effect.blur_fixed_bgs().iter().all(|v| v.is_some());
 
+    if !cache_hit {
+        let build_node_bg = |node: &RenderGraphNode,
+                             phase: &std::collections::HashMap<String, bool>|
+         -> wgpu::BindGroup {
             let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -697,7 +942,7 @@ pub fn recreate_milkdrop_bind_groups(
                     _ => String::new(),
                 };
                 if let Some((v0, v1)) = rg.feedback_texture_views.get(&tex_name) {
-                    let sw = *swapped.get(&tex_name).unwrap_or(&false);
+                    let sw = *phase.get(&tex_name).unwrap_or(&false);
                     if is_fb {
                         if sw { v0 } else { v1 }
                     } else {
@@ -730,6 +975,13 @@ pub fn recreate_milkdrop_bind_groups(
                 entries.push(wgpu::BindGroupEntry {
                     binding: 26,
                     resource: hue_buf.as_entire_binding(),
+                });
+            }
+
+            if let Some(consts_buf) = effect.geom_consts_buffer() {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 31,
+                    resource: consts_buf.as_entire_binding(),
                 });
             }
 
@@ -767,19 +1019,67 @@ pub fn recreate_milkdrop_bind_groups(
                 });
             }
 
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(&format!("{} Bind Group", node.name)),
                 layout: bgl,
                 entries: &entries,
-            });
-            bgs.push((i, Some(bg)));
-        }
-        bgs
-    };
+            })
+        };
 
-    let rg = effect.render_graph_mut();
-    for (i, bg) in new_bgs {
-        rg.nodes[i].bind_group = bg;
+        let mut cache = Vec::with_capacity(needs_bg.len());
+        for &i in &needs_bg {
+            let node = &rg.nodes[i];
+            let cur = node_input_phase(node, &phases);
+            let mut variants: [Option<wgpu::BindGroup>; 2] = [None, None];
+            variants[cur as usize] = Some(build_node_bg(node, &phases));
+            variants[!cur as usize] = Some(build_node_bg(node, &inverted));
+            cache.push(NodeBgVariantCache {
+                node_name: node.name.clone(),
+                variants,
+            });
+        }
+
+        // Blur chain: blur1's source ping-pongs between the graph's feedback
+        // textures with the phase (swapped → views.0); blur2/blur3 sample
+        // fixed blur-chain textures.
+        let mut blur_variants: [Option<wgpu::BindGroup>; 2] = [None, None];
+        if let Some((v0, v1)) = rg.feedback_texture_views.get("feedback") {
+            blur_variants[true as usize] = Some(effect.build_blur_bind_group(device, v0));
+            blur_variants[false as usize] = Some(effect.build_blur_bind_group(device, v1));
+        }
+        let blur_fixed: [Option<wgpu::BindGroup>; 2] = [
+            blur_views[0].map(|v| effect.build_blur_bind_group(device, v)),
+            blur_views[1].map(|v| effect.build_blur_bind_group(device, v)),
+        ];
+
+        effect.set_node_bg_cache(cache);
+        effect.set_blur_bg_cache(blur_variants, blur_fixed);
+        effect.record_bg_cache_rebuild();
+        effect.set_bind_group_cache_dirty(false);
+    }
+
+    // Assign the current-phase variant to each bind-group-needing node
+    // (Arc clones — no GPU object creation on this path).
+    let assignments: Vec<(usize, Option<wgpu::BindGroup>)> = {
+        let rg = effect.render_graph();
+        let mut out = Vec::with_capacity(effect.node_bg_cache().len());
+        for c in effect.node_bg_cache() {
+            let Some((idx, node)) = rg
+                .nodes
+                .iter()
+                .enumerate()
+                .find(|(_, n)| n.name == c.node_name)
+            else {
+                continue;
+            };
+            let sw = node_input_phase(node, &phases) as usize;
+            out.push((idx, c.variants[sw].clone()));
+        }
+        out
+    };
+    let rg_mut = effect.render_graph_mut();
+    for (i, bg) in assignments {
+        rg_mut.nodes[i].bind_group = bg;
     }
 }
 
@@ -844,6 +1144,10 @@ macro_rules! delegate_visual_effect {
 impl VisualEffect for DynamicEffect {
     fn name(&self) -> &str {
         delegate_visual_effect!(self, name)
+    }
+
+    fn shader_type(&self) -> &'static str {
+        delegate_visual_effect!(self, shader_type)
     }
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {

@@ -5,6 +5,28 @@ pub struct ShaderToyInput {
     pub type_: String,
     pub id: Option<serde_json::Value>,
     pub filepath: Option<String>,
+    #[serde(default)]
+    pub sampler: Option<serde_json::Value>,
+}
+
+impl ShaderToyInput {
+    /// True for inputs fed from the host's live audio FFT texture
+    /// (`music` = uploaded file, `musicstream` = SoundCloud shader piped
+    /// through our audio, `mic` = microphone capture).
+    pub fn is_audio(&self) -> bool {
+        self.type_ == "music" || self.type_ == "musicstream" || self.type_ == "mic"
+    }
+
+    /// The sampler block's `vflip` flag ("true"/"false" strings in Shadertoy
+    /// JSON). Defaults to false like Shadertoy's own default.
+    pub fn vflip(&self) -> bool {
+        self.sampler
+            .as_ref()
+            .and_then(|s| s.get("vflip"))
+            .and_then(|v| v.as_str())
+            .map(|v| v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

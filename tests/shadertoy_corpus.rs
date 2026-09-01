@@ -793,6 +793,7 @@ fn compute_pixel_diff(pixels_a: &[u8], pixels_b: &[u8]) -> usize {
 }
 
 #[test]
+#[ignore = "requires a GPU adapter; run explicitly: cargo test --test shadertoy_corpus test_all_shadertoy_presets_render_and_classify -- --ignored"]
 fn test_all_shadertoy_presets_render_and_classify() {
     use t_viz::vis::effect_trait::VisualEffect;
 

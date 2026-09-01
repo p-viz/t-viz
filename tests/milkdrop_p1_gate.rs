@@ -3,6 +3,7 @@
 //! effect; without the flag it must not. Exercises the real
 //! `load_shader_as_effect` path (loader → WGSL generation → effect init).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use t_viz::renderer::RenderConfig;
 use t_viz::shaders::load_shader_as_effect;
 use t_viz::vis::dynamic_effect::DynamicEffect;
@@ -63,26 +64,40 @@ fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
 /// The two tests toggle the same process env var; serialize them so parallel
 /// test threads can't race the flag between set_var and load.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static FILE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn load_with_flag(flag: &str, dev: &wgpu::Device) -> Result<DynamicEffect, String> {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: single-threaded test; no other readers of this var.
+    // SAFETY: serialized by ENV_LOCK.
+    let prev = std::env::var("T_VIZ_GPU_PER_FRAME").ok();
     unsafe { std::env::set_var("T_VIZ_GPU_PER_FRAME", flag) };
 
+    let count = FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join("t-viz-p1-gate");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("p1_gate.milk");
+    let path = dir.join(format!("p1_gate_{}_{}_{}.milk", std::process::id(), flag, count));
     std::fs::write(&path, PRESET).unwrap();
 
     let mut source = t_viz::shaders::read_shader_source(&path)?;
-    load_shader_as_effect(&mut source, dev, &render_config())
+    let result = load_shader_as_effect(&mut source, dev, &render_config());
+    let _ = std::fs::remove_file(&path);
+
+    match prev {
+        Some(v) => unsafe { std::env::set_var("T_VIZ_GPU_PER_FRAME", v) },
+        None => unsafe { std::env::remove_var("T_VIZ_GPU_PER_FRAME") },
+    }
+
+    result
 }
 
 #[test]
 fn p1_compute_pipeline_active_when_flag_on() {
     use t_viz::vis::effect_trait::VisualEffect;
 
-    let (dev, q) = device().expect("GPU adapter for P1 flag gate");
+    let Some((dev, q)) = device() else {
+        eprintln!("SKIPPED p1_compute_pipeline_active_when_flag_on: no GPU adapter available");
+        return;
+    };
     let mut effect = load_with_flag("1", &dev).expect("milkdrop preset loads");
     let DynamicEffect::MilkDrop(milk) = &mut effect else {
         panic!("expected MilkDrop effect variant");
@@ -110,7 +125,10 @@ fn p1_compute_pipeline_active_when_flag_on() {
 
 #[test]
 fn p1_compute_pipeline_inactive_when_flag_off() {
-    let (dev, _q) = device().expect("GPU adapter for P1 flag gate");
+    let Some((dev, _q)) = device() else {
+        eprintln!("SKIPPED p1_compute_pipeline_inactive_when_flag_off: no GPU adapter available");
+        return;
+    };
     let effect = load_with_flag("0", &dev).expect("milkdrop preset loads");
     let DynamicEffect::MilkDrop(milk) = &effect else {
         panic!("expected MilkDrop effect variant");

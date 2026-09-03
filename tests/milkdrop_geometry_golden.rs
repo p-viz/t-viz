@@ -56,9 +56,6 @@ fn gpu_shape_vertices_match_cpu() {
     use l_viz::EngineAudio;
     use l_viz::MathEngine;
 
-    // Unsafe: single-threaded test toggling a process env var.
-    unsafe { std::env::set_var("T_VIZ_GPU_PER_FRAME", "1") };
-
     let preset_src = "\
 [preset00]
 fRating=3.000000

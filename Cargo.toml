@@ -48,5 +48,5 @@ l-viz = { git = "https://github.com/p-viz/l-viz", branch = "main" }
 opt-level = 3
 
 #Commented out for PR to main prior to crates.io upload
-#[patch."https://github.com/p-viz/l-viz"]
-#l-viz = { path = "../l-viz/crates/l-viz" }
+[patch."https://github.com/p-viz/l-viz"]
+l-viz = { path = "../l-viz/crates/l-viz" }

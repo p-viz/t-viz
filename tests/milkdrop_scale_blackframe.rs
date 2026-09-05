@@ -22,6 +22,13 @@ use t_viz::vis::EffectRegistry;
 
 const PRESET_PATH: &str = "../p-viz-preset-pack/milkdrop/MilkDrop2077.0009.milk";
 const FRAMES: usize = 180;
+
+fn frame_count() -> usize {
+    std::env::var("T_VIZ_FRAMES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(FRAMES)
+}
 const BEAT_PERIOD: usize = 45;
 
 /// Control A: comp paints the whole screen red — the render graph and readback
@@ -199,9 +206,10 @@ fn run_resolution_preset(preset_source: Option<&str>, width: u32, height: u32) -
     gpu.set_effect_registry(registry);
 
     let mut pixels = vec![0u8; (width * height * 4) as usize];
-    let mut stats = Vec::with_capacity(FRAMES);
+    let frames = frame_count();
+    let mut stats = Vec::with_capacity(frames);
     let (mut bass_att, mut mid_att, mut treble_att) = (0.5f32, 0.5f32, 0.5f32);
-    for frame in 0..FRAMES {
+    for frame in 0..frames {
         let features = pulse_features(frame, &mut bass_att, &mut mid_att, &mut treble_att);
         let dt = 1.0 / 60.0;
         let time = frame as f32 * dt;
@@ -480,6 +488,94 @@ fn milkdrop2077_stage_dump_v1() {
                 red_dom as f32 * 100.0 / total as f32,
             );
         }
+
+        // Geometry plan (binding 30) + vertex stream (binding 29) readback.
+        eprintln!(
+            "  geometry_gpu_authoritative={}",
+            milk.geometry_gpu_authoritative()
+        );
+        if let Some((vbuf, pbuf)) = milk.geometry_debug_buffers() {
+            let plan_u32s = 1 + 8 * 4;
+            let pstage = dev.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("diag plan stage"),
+                size: (plan_u32s * 4) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let stream_f32s = 4096usize;
+            let vstage = dev.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("diag stream stage"),
+                size: (stream_f32s * 4) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc =
+                dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            enc.copy_buffer_to_buffer(&pbuf, 0, &pstage, 0, (plan_u32s * 4) as u64);
+            enc.copy_buffer_to_buffer(&vbuf, 0, &vstage, 0, (stream_f32s * 4) as u64);
+            q.submit(std::iter::once(enc.finish()));
+            let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+
+            pstage.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+            let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+            {
+                let view = pstage.slice(..).get_mapped_range().expect("map plan");
+                let plan: Vec<u32> = bytemuck::cast_slice(&view).to_vec();
+                let n = (plan[0] as usize).min(8);
+                eprintln!("  plan entries={}", plan[0]);
+                for e in 0..n {
+                    let b = 1 + e * 4;
+                    eprintln!(
+                        "    [{e}] slot={} inst={} base={} count={}",
+                        plan[b],
+                        plan[b + 1],
+                        plan[b + 2],
+                        plan[b + 3]
+                    );
+                }
+            }
+            pstage.unmap();
+
+            vstage.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+            let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+            {
+                let view = vstage.slice(..).get_mapped_range().expect("map stream");
+                let floats: Vec<f32> = bytemuck::cast_slice(&view).to_vec();
+                let verts = stream_f32s / 8;
+                eprintln!("  stream (first {verts} verts, [x,y,r,g,b,a,u,v]):");
+                for v in [
+                    0usize, 1, 32, 95, 96, 161, 162, 163, 200, 257, 258, 323, 324,
+                ] {
+                    if v < verts {
+                        let b = v * 8;
+                        eprintln!(
+                            "    v{v:<4} pos=({:+.3},{:+.3}) rgba=({:+.2},{:+.2},{:+.2},{:+.2})",
+                            floats[b],
+                            floats[b + 1],
+                            floats[b + 2],
+                            floats[b + 3],
+                            floats[b + 4],
+                            floats[b + 5],
+                        );
+                    }
+                }
+            }
+            vstage.unmap();
+
+            for (i, dc) in milk
+                .geometry_draw_calls_snapshot()
+                .iter()
+                .enumerate()
+                .take(8)
+            {
+                eprintln!(
+                    "  draw[{i}] {} off={} count={}",
+                    dc.pipeline_type, dc.vertex_offset, dc.vertex_count
+                );
+            }
+        } else {
+            eprintln!("  no geometry debug buffers (GPU compute inactive?)");
+        }
     }
 }
 
@@ -699,6 +795,8 @@ comp_11=`ret = lerp(GetBlur2(d_uv),GetPixel(d_uv),0.4);
         let _pixels = vec![0u8; (w * h * 4) as usize];
         let (mut ba, mut ma, mut ta) = (0.5f32, 0.5f32, 0.5f32);
         let mut last_active = 0.0f32;
+        let mut last_green = 0.0f32;
+        let mut last_red = 0.0f32;
         for frame in 0..90 {
             let features = pulse_features(frame, &mut ba, &mut ma, &mut ta);
             let dt = 1.0f32 / 60.0;
@@ -748,19 +846,33 @@ comp_11=`ret = lerp(GetBlur2(d_uv),GetPixel(d_uv),0.4);
                 let _ = dev.poll(wgpu::PollType::wait_indefinitely());
                 let view = buf.slice(..).get_mapped_range().expect("map");
                 let mut active = 0usize;
+                let mut green_dom = 0usize;
+                let mut red_dom = 0usize;
                 let total = (w * h) as usize;
                 for px in 0..total {
                     let i = (px / w as usize) * padded as usize + (px % w as usize) * 4;
-                    if view[i].max(view[i + 1]).max(view[i + 2]) > 20 {
+                    let (vr, vg, vb) = (view[i] as u16, view[i + 1] as u16, view[i + 2] as u16);
+                    let m = vr.max(vg).max(vb);
+                    if m > 20 {
                         active += 1;
+                    }
+                    if vg > vr + 20 && vg > vb + 20 && vg > 100 {
+                        green_dom += 1;
+                    }
+                    if vr > vg + 20 && vr > vb + 20 && vr > 100 {
+                        red_dom += 1;
                     }
                 }
                 drop(view);
                 buf.unmap();
                 last_active = active as f32 * 100.0 / total as f32;
+                last_green = green_dom as f32 * 100.0 / total as f32;
+                last_red = red_dom as f32 * 100.0 / total as f32;
             }
         }
-        eprintln!("  probe {label:<14} final active%={last_active:.2}");
+        eprintln!(
+            "  probe {label:<26} active%={last_active:>6.2} green%={last_green:>6.2} red%={last_red:>6.2}"
+        );
     }
 }
 

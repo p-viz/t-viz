@@ -640,6 +640,21 @@ impl MilkDropEffect {
             && self.geometry_custom_covered
     }
 
+    /// Diagnostics (tests): handles for reading back the geometry vertex
+    /// stream (binding 29) and draw plan (binding 30) buffers.
+    pub fn geometry_debug_buffers(&self) -> Option<(wgpu::Buffer, wgpu::Buffer)> {
+        let plan = self.geometry_buffers.as_ref().map(|g| g.plan.clone())?;
+        let verts = self.geom_vertex_buffer.as_ref().map(|b| (**b).clone())?;
+        Some((verts, plan))
+    }
+
+    /// Diagnostics (tests): the current geometry draw-call list (CPU-authored
+    /// or flip-synthesized) — the ranges the render graph's Geometry Pass
+    /// draws from the binding-29 stream.
+    pub fn geometry_draw_calls_snapshot(&self) -> Vec<DynamicDrawCall> {
+        self.geom_draw_calls.clone()
+    }
+
     /// Introspection (tests/diagnostics): the geometry compute WGSL source.
     pub fn geometry_wgsl_source(&self) -> Option<&str> {
         self.geometry_compute_wgsl
@@ -1476,14 +1491,17 @@ impl VisualEffect for MilkDropEffect {
                 size: 65536 * 8 * 4,
                 usage: wgpu::BufferUsages::VERTEX
                     | wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::COPY_DST,
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }));
             self.geom_vertex_buffer = Some(geom_vertex_buf.clone());
             let plan_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(&format!("{} Geom Plan", self.name)),
                 size: (MAX_GEOM_PLAN_U32S * 4) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             });
             // consts_buf was created above (shared with the per-frame
@@ -2383,7 +2401,10 @@ impl VisualEffect for MilkDropEffect {
             && self.geometry_structure_static
             && self.geometry_custom_covered;
         let mut flipped = false;
-        let mut plan: Vec<u32> = Vec::new();
+        // Entry-count header first — build_geometry_plan's convention. The
+        // kernel reads n_entries from plan[0]; without this, plan[0] += 1
+        // mutates the first entry's slot and every kernel read shifts.
+        let mut plan: Vec<u32> = vec![0];
         if flip_possible && self.projected_flip_vertex_count(resolution) <= 65536 {
             let mut cursor = 0u32;
             for sh in &self.baked_shapes {

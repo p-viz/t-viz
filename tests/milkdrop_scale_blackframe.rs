@@ -139,6 +139,12 @@ fn pulse_features(
     f.mid = mid;
     f.treble = treble;
     f.total_energy = bass + mid + treble;
+    // The MilkDrop path (uniforms + EngineAudio) reads the _rel bands, so
+    // mirror the synthetic pulse into them; otherwise audio gates see zeros.
+    f.bass_rel = bass;
+    f.mid_rel = mid;
+    f.treble_rel = treble;
+    f.total_energy_rel = bass + mid + treble;
     for (i, bin) in f.bins.iter_mut().enumerate() {
         *bin = if i < 128 {
             0.25 + 0.55 * bass / 2.5

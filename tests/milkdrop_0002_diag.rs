@@ -93,13 +93,15 @@ fn diag_0002_cpu_motion_and_loader_path() {
         params.clone(),
     );
     // Steady audio: bass/mid/treb mid-level, constant waveform.
-    let mut features = EngineAudio::default();
-    features.bass = 0.5;
-    features.mid = 0.4;
-    features.treble = 0.3;
-    features.bass_rel = 0.5;
-    features.mid_rel = 0.4;
-    features.treble_rel = 0.3;
+    let mut features = EngineAudio {
+        bass: 0.5,
+        mid: 0.4,
+        treble: 0.3,
+        bass_rel: 0.5,
+        mid_rel: 0.4,
+        treble_rel: 0.3,
+        ..Default::default()
+    };
     for i in 0..512 {
         features.milkdrop_bins_l[i] = 0.3;
         features.milkdrop_bins_r[i] = 0.3;
@@ -304,10 +306,10 @@ fn diag_0002_center_variant() {
             if frame == 119 {
                 last_active = active as f32 * 100.0 / (480 * 320) as f32;
             }
-        } else if let Err(e) = gpu.readback_pixels(&mut pixels) {
-            if !matches!(e, GpuError::NotReady) {
-                panic!("readback: {e}");
-            }
+        } else if let Err(e) = gpu.readback_pixels(&mut pixels)
+            && !matches!(e, GpuError::NotReady)
+        {
+            panic!("readback: {e}");
         }
         gpu.advance_readback_cycle();
     }
@@ -523,8 +525,8 @@ fn diag_0002_stream_readback() {
             }
         }
         for (name, tex) in dumps {
-            let (tw, th) = if name.starts_with("blur") {
-                let lvl: u32 = name[4..].parse().unwrap_or(1);
+            let (tw, th) = if let Some(suffix) = name.strip_prefix("blur") {
+                let lvl: u32 = suffix.parse().unwrap_or(1);
                 ((w >> lvl).max(1), (h >> lvl).max(1))
             } else {
                 (w, h)

@@ -422,8 +422,7 @@ fn milkdrop2077_stage_dump_v1() {
         }
         for (i, bt) in milk.blur_textures().iter().enumerate() {
             if let Some((tex, _)) = bt {
-                let bw = (w >> (i + 1)).max(1);
-                let bh = (h >> (i + 1)).max(1);
+                let (bw, bh) = t_viz::renderer::texture::projectm_blur_sizes(w, h)[i];
                 dumps.push((format!("blur{}", i + 1), tex.clone(), bw, bh));
             }
         }
@@ -922,6 +921,19 @@ fn milkdrop2077_resolution_histogram() {
     let v1b = load_preset_with_append(
         "\nshape_3_per_frame22=a = 1.0;\nshape_3_per_frame23=x = 0.5;\nshape_3_per_frame24=y = 0.5;\nshape_3_per_frame25=rad = 0.4;\nshape_3_per_frame26=r = 0.0; g = 1.0; b = 0.0;\nshape_3_per_frame27=r2 = 0.0; g2 = 1.0; b2 = 0.0; a2 = 1.0;\n",
     );
+    // V1c: V1 geometry + q4-gated a2 forced open, ORIGINAL sin colors. If
+    // V1c flashes colorfully while V1 stays black, the V1 black is purely
+    // the transparent ring (a2 = above(q4-gated) = 0 under a starved beat
+    // detector), not the solarize hue window.
+    let v1c = load_preset_with_append(
+        "\nshape_3_per_frame22=a = 1.0;\nshape_3_per_frame23=x = 0.5;\nshape_3_per_frame24=y = 0.5;\nshape_3_per_frame25=rad = 0.4;\nshape_3_per_frame26=a2 = 1.0;\n",
+    );
+    // V1d: like V1c but q1 sweeps slowly (bypasses the vol_-explosion hue
+    // flicker) so every hue phase gets screen time. If the chain is healthy,
+    // flashes should be rich and multicolored like the pm captures.
+    let v1d = load_preset_with_append(
+        "\nshape_3_per_frame22=a = 1.0;\nshape_3_per_frame23=x = 0.5;\nshape_3_per_frame24=y = 0.5;\nshape_3_per_frame25=rad = 0.35;\nshape_3_per_frame26=a2 = 1.0;\nper_frame_300=q1 = 20.0 + time*2.0;\n",
+    );
     let v2 = load_preset_with_append("\nper_frame_300=q3 = 5.0;\nper_frame_301=q4 = 990.0;\n");
     let cases: Vec<(&str, Option<String>, u32, u32)> = vec![
         ("control-red 120x80", Some(CONTROL_RED.to_string()), 120, 80),
@@ -951,6 +963,15 @@ fn milkdrop2077_resolution_histogram() {
         ),
         ("milk2077 V1 forced-donut 120x80", Some(v1), 120, 80),
         ("milk2077 V1b green-donut 480x320", Some(v1b), 480, 320),
+        ("milk2077 V1c a2-open 480x320", Some(v1c.clone()), 480, 320),
+        ("milk2077 V1c a2-open 1280x720", Some(v1c), 1280, 720),
+        (
+            "milk2077 V1d hue-sweep 480x320",
+            Some(v1d.clone()),
+            480,
+            320,
+        ),
+        ("milk2077 V1d hue-sweep 1280x720", Some(v1d), 1280, 720),
         ("milk2077 V2 forced-q 480x320", Some(v2.clone()), 480, 320),
         ("milk2077 V2 forced-q 1280x720", Some(v2), 1280, 720),
         ("milk2077 scale 1 (120x80)", None, 120, 80),

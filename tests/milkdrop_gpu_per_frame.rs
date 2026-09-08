@@ -38,9 +38,13 @@ const DT: f32 = 1.0 / 60.0;
 const FRAMES: usize = 8;
 
 fn fixture() -> (String, String, Option<String>, Vec<(String, f32)>) {
-    let init = "q1 = 0.25; q2 = 1.5;";
+    // Init assigns q's (baked as every-frame resets), a per-frame-
+    // accumulated user var (state_init must carry the init value, not zero)
+    // and an init-only constant (baked as a literal for per-frame reads).
+    let init = "q1 = 0.25; q2 = 1.5; perst = 1.0; myconst = 3.25;";
     let frame = "\
 q1 = q1 + bass * 0.1 + 0.02;
+q10 = myconst;
 zoom = zoom + 0.001 * sin(time * 3);
 rot = rot * 0.99 + 0.0005;
 megabuf[7] = megabuf[7] + 0.5;\nwarp = if(above(q2, 1.0), warp * 0.98 + megabuf(7) * 0.001, 0.5);
@@ -156,6 +160,27 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
     assert!(
         wgsl.contains("var q1 = 0.25;") && wgsl.contains("var q2 = 1.5;"),
         "expected per_frame_init Q reset literals"
+    );
+    // Init-only user vars bake as literals for per-frame reads (0009's
+    // bd_maxbpm class); per-frame-accumulated vars take init into state_init.
+    assert!(
+        wgsl.contains("var myconst = 3.25;"),
+        "expected init-only user var baked literal"
+    );
+    assert!(
+        !module.state_vars.contains(&"myconst".to_string()),
+        "init-only vars must not consume state slots: {:?}",
+        module.state_vars
+    );
+    let perst_slot = module
+        .state_vars
+        .iter()
+        .position(|v| v == "perst")
+        .expect("perst state slot");
+    assert!(
+        (module.state_init[perst_slot] - 1.0).abs() < 1e-6,
+        "perst state_init must carry the init value, got {}",
+        module.state_init[perst_slot]
     );
     assert!(
         wgsl.contains("fn _per_vertex_run("),

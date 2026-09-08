@@ -527,7 +527,8 @@ fn diag_0002_stream_readback() {
         for (name, tex) in dumps {
             let (tw, th) = if let Some(suffix) = name.strip_prefix("blur") {
                 let lvl: u32 = suffix.parse().unwrap_or(1);
-                ((w >> lvl).max(1), (h >> lvl).max(1))
+                let sizes = t_viz::renderer::texture::projectm_blur_sizes(w, h);
+                sizes[(lvl.clamp(1, 3) - 1) as usize]
             } else {
                 (w, h)
             };

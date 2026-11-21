@@ -6,6 +6,7 @@ use t_viz::shaders::ShaderFormat;
 use t_viz::vis::effect_registry::EffectRegistry;
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn test_orientation_and_heartz_shaders() {
     let config = RenderConfig {
         width: 1920,

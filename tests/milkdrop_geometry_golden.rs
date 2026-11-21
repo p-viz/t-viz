@@ -56,9 +56,6 @@ fn gpu_shape_vertices_match_cpu() {
     use l_viz::EngineAudio;
     use l_viz::MathEngine;
 
-    // Unsafe: single-threaded test toggling a process env var.
-    unsafe { std::env::set_var("T_VIZ_GPU_PER_FRAME", "1") };
-
     let preset_src = "\
 [preset00]
 fRating=3.000000
@@ -67,7 +64,7 @@ shapecode_0_enabled=1
 shapecode_0_sides=5
 shapecode_0_num_inst=2
 shapecode_0_x=0.4
-shapecode_0_y=0.5
+shapecode_0_y=0.3
 shapecode_0_rad=0.15
 shapecode_0_r=1.0
 shapecode_0_g=0.2
@@ -88,6 +85,7 @@ wavecode_0_samples=16
 wavecode_0_scaling=1.5
 wavecode_0_smoothing=0.5
 wave_0_per_frame1=sw = sw + 0.05;
+wave_0_init1=sw = 0.3;
 wave_0_per_point1=x = value1;
 wave_0_per_point2=y = value2 + sw;
 mv_a=0.5
@@ -122,7 +120,10 @@ wavecode_1_enabled=0
     for (k, v) in &preset.q_vars {
         params.insert(k.clone(), *v);
     }
-    let empty: [Vec<String>; 4] = [vec![], vec![], vec![], vec![]];
+    // NOTE: shape init equations are passed for real (not `&empty`): the
+    // GPU state buffer is seeded from init snapshots, so masking init here
+    // would hide init-path divergence. Same for wave init (see the
+    // `wave_0_init1` fixture line).
     let mut engine = MathEngine::new(
         &preset.per_frame_init_eqs,
         &preset.per_frame_eqs,
@@ -130,9 +131,35 @@ wavecode_1_enabled=0
         &preset.custom_wave_init_eqs,
         &preset.custom_wave_per_frame_eqs,
         &preset.custom_wave_per_point_eqs,
-        &empty,
+        &preset.custom_shape_init_eqs,
         &preset.custom_shape_per_frame_eqs,
         params.clone(),
+    );
+    // Geometry state init snapshot while the engine is fresh (post-init
+    // context, 0 frames run) — same resolution the production loader uses.
+    let mut shape_programs: [Option<String>; 4] = [None, None, None, None];
+    for (i, eqs) in preset.custom_shape_per_frame_eqs.iter().enumerate() {
+        if !eqs.is_empty() {
+            shape_programs[i] = Some(eqs.join("\n"));
+        }
+    }
+    let mut wave_programs: [Option<l_viz::WavePrograms>; 4] = Default::default();
+    for (i, slot) in wave_programs.iter_mut().enumerate() {
+        let pf = preset.custom_wave_per_frame_eqs[i].join("\n");
+        let pp = preset.custom_wave_per_point_eqs[i].join("\n");
+        if !pf.is_empty() || !pp.is_empty() {
+            *slot = Some(l_viz::WavePrograms {
+                per_frame: pf,
+                per_point: pp,
+            });
+        }
+    }
+    let geo_info = l_viz::render_milkdrop_geometry_wgsl(&shape_programs, &wave_programs, &params)
+        .expect("geometry layout");
+    let geom_state_init = t_viz::shaders::loader::resolve_geometry_state_init(
+        &engine,
+        &geo_info.state_layout,
+        geo_info.state_slots,
     );
     // Ramped stereo waveform so the smoothing/normalization math is actually
     // exercised (constant input would hide coefficient errors).
@@ -372,6 +399,7 @@ wavecode_1_enabled=0
         mapped_at_creation: false,
     });
     let mb_size = (l_viz::milkdrop_engine::nseel2::MEGABUF_SLOTS * 4) as u64;
+    let gm_size = (l_viz::milkdrop_engine::nseel2::GMEGABUF_TOTAL_SLOTS * 4) as u64;
     let mb_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 mb"),
         size: mb_size,
@@ -380,7 +408,7 @@ wavecode_1_enabled=0
     });
     let gm_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 gm"),
-        size: mb_size,
+        size: gm_size,
         usage: wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     });
@@ -513,6 +541,8 @@ wavecode_1_enabled=0
     consts[2] = 1.0;
     consts[3] = W as f32;
     consts[4] = H as f32;
+    consts[5] = 1.0;
+    consts[6] = 1.0;
     consts[16] = 0.0; // nwavemode
     consts[17] = 1.0; // wave_r
     consts[18] = 1.0; // wave_g
@@ -542,6 +572,10 @@ wavecode_1_enabled=0
     }
     gqueue.write_buffer(&consts_buf, 0, bytemuck::cast_slice(&consts));
     gqueue.write_buffer(&plan_buf, 0, bytemuck::cast_slice(&plan));
+    // Geometry state init (init snapshots, resolved while the engine was
+    // fresh) — without this the kernel starts user vars at zero while the
+    // CPU starts them at init values.
+    gqueue.write_buffer(&state_buf, 0, bytemuck::cast_slice(&geom_state_init));
     // Wave audio upload — same ramp the CPU engine reads.
     let mut wave_data = [0.0f32; 2048];
     wave_data[1024..1536].copy_from_slice(&features.waveform_l);

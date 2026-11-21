@@ -93,7 +93,7 @@ GPU-accelerated terminal audio visualizer. Plays local audio files (MP3, FLAC, W
 | `--glitch-cuts` | toggle | off | Beat-triggered glitch effect + preset switch |
 | `--mic` | toggle | off | Microphone input capture |
 - `RUST_LOG` — controls tracing log level (e.g., `RUST_LOG=info`)
-- `T_VIZ_GPU_PER_FRAME` — GPU per-frame / geometry compute is now the default path (post 2026-08-27); `0`/`false`/`off` forces legacy CPU fallback for diagnostics. When active, MilkDrop per-frame equations run on the GPU (compute dispatch over the Q storage, binding 25) with the per_vertex block folded in, all custom geometry (shapes, custom waves, builtin wave, motion vectors) is computed by the geometry kernel, and static-structure presets skip CPU geometry entirely (fallback-only flip). See l-viz RENDER-CONTRACT.md 2.1
+- GPU MilkDrop math — unconditional (post 2026-08-30; the `T_VIZ_GPU_PER_FRAME` env-var gate is retired). MilkDrop per-frame equations run on the GPU (compute dispatch over the Q storage, binding 25) with the per_vertex block folded in, all custom geometry (shapes, custom waves, builtin wave, motion vectors) is computed by the geometry kernel, and static-structure presets skip CPU geometry entirely (fallback-only flip). The CPU MathEngine remains the dual-path fallback for structure-mutating/uncovered presets (22% of the pack, see l-viz flip_census) and the parity oracle. See l-viz RENDER-CONTRACT.md 2.1 / 8
 - `COLORTERM` / `TERM` — auto-detect terminal capabilities (true color, unicode, braille)
 - No `tsconfig.json`, no JS/TS build chain
 - No linter/formatter config files detected (no `.rustfmt.toml`, no `clippy.toml`, no `.eslintrc`, no `biome.json`)

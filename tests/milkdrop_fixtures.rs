@@ -164,7 +164,8 @@ fn milkdrop_fixtures_per_pixel_absent_when_not_defined() {
 /// t-viz's own parser must route fixture fields to the right slots.
 #[test]
 fn milkdrop_fixtures_t_viz_parser_routing() {
-    // per_pixel routing (D-02): separate from per_vertex.
+    // per_pixel routing (§13.1): per_pixel_* keys populate both per_pixel_eqs
+    // and per_vertex_eqs so the 32x24 warp displacement field evaluates them.
     let preset = parse_milk_file(&Path::new(FIXTURES_DIR).join("per-pixel.milk")).unwrap();
     assert!(!preset.per_pixel_eqs.is_empty(), "per_pixel_eqs empty");
     assert!(
@@ -172,9 +173,9 @@ fn milkdrop_fixtures_t_viz_parser_routing() {
         "per_pixel eq should reference zoom, got: {}",
         preset.per_pixel_eqs[0]
     );
-    assert!(
-        preset.per_vertex_eqs.is_empty(),
-        "per_vertex must stay empty when only per_pixel_* keys are used"
+    assert_eq!(
+        preset.per_vertex_eqs, preset.per_pixel_eqs,
+        "per_pixel_* equations must route into per_vertex_eqs for the warp field"
     );
 
     // per_frame_init + megabuf equations land in per_frame_init_eqs.

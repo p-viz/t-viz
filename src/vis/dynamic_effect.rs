@@ -131,13 +131,15 @@ pub struct MilkDropBorderDraw {
 impl RenderGraphDraw for MilkDropBorderDraw {
     fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, _features: &AudioFeatures) {
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        pass.draw(0..24, 0..1);
+        // 24 vertices for outer border (ob_*) + 24 vertices for inner border (ib_*).
+        pass.draw(0..48, 0..1);
     }
 }
 
 /// Build the shared bind group layout entries for all effect types.
 /// Returns a Vec of BindGroupLayoutEntry with bindings 0, 1, 3, 24
-/// plus optional bindings 2 (ISF) and 25 (MilkDrop) and iChannels 4-23.
+/// plus optional bindings 2 (ISF) and 25 (MilkDrop), 27/28 megabuf
+/// (MilkDrop) and iChannels 4-23.
 pub fn create_base_layout_entries(
     include_milkdrop_ichannels: bool,
     has_isf: bool,
@@ -225,6 +227,26 @@ pub fn create_base_layout_entries(
             },
             count: None,
         });
+        // Megabuf bindings (contract 27/28): fragment-stage read-only view
+        // of the compute passes' buffers, so the per-pixel pass observes
+        // post-per-frame values. Declared here so every MilkDrop fragment
+        // pipeline (warp, per-pixel, composite) shares one layout; shaders
+        // that don't reference them simply ignore the bindings.
+        for binding in [
+            crate::renderer::bindings::BINDING_MEGABUF,
+            crate::renderer::bindings::BINDING_GMEGABUF,
+        ] {
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            });
+        }
         entries.push(wgpu::BindGroupLayoutEntry {
             binding: BINDING_HUE,
             visibility: wgpu::ShaderStages::VERTEX,
@@ -839,6 +861,12 @@ pub fn recreate_milkdrop_bind_groups(
         .as_ref()
         .expect("dummy texture view derived from init");
     let sampler = effect.sampler().expect("sampler set in init()");
+    let repeat_sampler = effect.repeat_sampler().unwrap_or(sampler);
+    let main_sampler = if effect.tex_wrap() {
+        repeat_sampler
+    } else {
+        sampler
+    };
     let bgl = effect
         .bind_group_layout()
         .expect("bind_group_layout set in init()");
@@ -866,7 +894,7 @@ pub fn recreate_milkdrop_bind_groups(
                 },
                 wgpu::BindGroupEntry {
                     binding: 24,
-                    resource: wgpu::BindingResource::Sampler(sampler),
+                    resource: wgpu::BindingResource::Sampler(main_sampler),
                 },
             ],
         });
@@ -961,7 +989,7 @@ pub fn recreate_milkdrop_bind_groups(
             });
             entries.push(wgpu::BindGroupEntry {
                 binding: 24,
-                resource: wgpu::BindingResource::Sampler(sampler),
+                resource: wgpu::BindingResource::Sampler(main_sampler),
             });
 
             if let Some(buf) = md_buf {
@@ -982,6 +1010,21 @@ pub fn recreate_milkdrop_bind_groups(
                 entries.push(wgpu::BindGroupEntry {
                     binding: 31,
                     resource: consts_buf.as_entire_binding(),
+                });
+            }
+
+            // Megabuf bindings (contract 27/28): the compute passes'
+            // buffers, read-only in this stage. Required by the shared
+            // layout — the per-pixel pass reads post-per-frame values
+            // through them.
+            if let Some((mb_buf, gm_buf)) = effect.megabuf_buffers() {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: crate::renderer::bindings::BINDING_MEGABUF,
+                    resource: mb_buf.as_entire_binding(),
+                });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: crate::renderer::bindings::BINDING_GMEGABUF,
+                    resource: gm_buf.as_entire_binding(),
                 });
             }
 
@@ -1009,13 +1052,18 @@ pub fn recreate_milkdrop_bind_groups(
                     9 => effect.texpack_texture_view().unwrap_or(dummy_ref),
                     _ => dummy_ref,
                 };
+                let chan_sampler = if (5..=7).contains(&n) {
+                    sampler
+                } else {
+                    repeat_sampler
+                };
                 entries.push(wgpu::BindGroupEntry {
                     binding: (4 + n * 2) as u32,
                     resource: wgpu::BindingResource::TextureView(view),
                 });
                 entries.push(wgpu::BindGroupEntry {
                     binding: (4 + n * 2 + 1) as u32,
-                    resource: wgpu::BindingResource::Sampler(sampler),
+                    resource: wgpu::BindingResource::Sampler(chan_sampler),
                 });
             }
 

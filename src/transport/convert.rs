@@ -30,15 +30,13 @@ pub fn quantize_color(r: u8, g: u8, b: u8, caps: &Capabilities) -> Color {
 
 /// Downsamples the GPU render target pixels to the terminal character grid.
 ///
-/// Uses active-pixel-aware downsampling to preserve thin waveform lines at any
-/// render scale. The intensity of each grid cell is computed as:
-///
-///   `effective_luminance × min(1.0, active_count / REFERENCE_PIXELS)`
-///
-/// where `effective_luminance` is the perceptual luminance of the active-pixel
-/// average, with a floor applied to ensure dim-luminance colors (e.g. pure blue)
-/// produce visible characters. The perceptual luminance restores the gradation
-/// that max-channel intensity flattens (notably in the spectrogram).
+/// Near-black pixels (max channel <= 20) are treated as background and excluded
+/// from the per-cell average, so thin bright lines and shapes on dark backgrounds
+/// keep their full color and intensity at any render scale instead of being
+/// averaged away into mud. Cell intensity is the perceptual luminance of the
+/// active-pixel average, with a floor of 96 so dim-luminance colors (e.g. pure
+/// blue) still produce visible characters. The perceptual luminance restores the
+/// gradation that max-channel intensity flattens (notably in the spectrogram).
 pub fn pixels_to_grid(
     pixels: &[u8],
     render_width: u32,
@@ -53,16 +51,13 @@ pub fn pixels_to_grid(
 
     let gw = grid.width() as usize;
     let gh = grid.height() as usize;
-    let reference_pixels = 2.0;
     let total_cells = gw * gh;
     let rw = render_width as usize;
     let rh = render_height as usize;
 
-    // Pre-compute region bounds
-    let _py_starts: Vec<usize> = (0..gh).map(|gy| gy * rh / gh).collect();
-    let _py_ends: Vec<usize> = (0..gh).map(|gy| (gy + 1) * rh / gh).collect();
-    let _px_starts: Vec<usize> = (0..gw).map(|gx| gx * rw / gw).collect();
-    let _px_ends: Vec<usize> = (0..gw).map(|gx| (gx + 1) * rw / gw).collect();
+    if pixels.len() < rw * rh * 4 {
+        return;
+    }
 
     // Allocate accumulators: each cell needs (r_sum, g_sum, b_sum, count)
     let mut cell_r = vec![0u32; total_cells];
@@ -108,13 +103,12 @@ pub fn pixels_to_grid(
                     let act_intensity = r_act.max(g_act).max(b_act);
                     let luminance = 0.299 * r_act + 0.587 * g_act + 0.114 * b_act;
 
-                    let coverage = (active_count as f32 / reference_pixels).min(1.0);
                     let effective = if act_intensity > 20.0 && luminance < 96.0_f32 {
                         96.0_f32
                     } else {
                         luminance
                     };
-                    let intensity = (effective * coverage) as u8;
+                    let intensity = effective as u8;
 
                     (r_act as u8, g_act as u8, b_act as u8, intensity)
                 } else {
@@ -150,7 +144,7 @@ mod tests {
         // Cell 0: filled with pure red (255, 0, 0).
         // Cell 1: filled with pure green (0, 255, 0).
         // Cell 2: filled with pure blue (0, 0, 255).
-        // The render resolution is 3x2. Each cell has 1x2 pixels (so coverage = 2/2 = 100%).
+        // The render resolution is 3x2. Each cell has 1x2 pixels.
         let render_width = 3;
         let render_height = 2;
         let mut grid = CharGrid::new(3, 1);
@@ -301,6 +295,59 @@ mod tests {
         }
         // Every cell must be pure red
         for cell in grid.cells() {
+            assert_eq!(cell.fg, Color::Rgb { r: 255, g: 0, b: 0 });
+        }
+    }
+
+    #[test]
+    fn test_pixels_to_grid_short_buffer_returns_early() {
+        let caps = Capabilities {
+            supports_true_color: true,
+            supports_unicode: true,
+            supports_braille: false,
+            terminal_kind: crate::transport::capabilities::TerminalKind::Unknown,
+        };
+        let glyph_renderer = GlyphRenderer::new(&caps);
+        let mut grid = CharGrid::new(4, 4);
+        pixels_to_grid(&[0u8, 1, 2, 3], 8, 8, &mut grid, &caps, &glyph_renderer);
+        for cell in grid.cells() {
+            assert_eq!(cell.character, ' ');
+        }
+    }
+
+    #[test]
+    fn test_pixels_to_grid_thin_line_full_intensity() {
+        let caps = Capabilities {
+            supports_true_color: true,
+            supports_unicode: true,
+            supports_braille: false,
+            terminal_kind: crate::transport::capabilities::TerminalKind::Unknown,
+        };
+        let glyph_renderer = GlyphRenderer::new(&caps);
+
+        // One active pixel per cell (a 1px bright red line on an 8x2 render over
+        // an 8x1 grid) must render at the full floored intensity ('▃'), not dimmed.
+        let render_width = 8;
+        let render_height = 2;
+        let mut grid = CharGrid::new(8, 1);
+
+        let mut pixels = vec![0u8; (render_width * render_height * 4) as usize];
+        for px in 0..render_width as usize {
+            let idx = ((render_height as usize - 1) * render_width as usize + px) * 4;
+            pixels[idx..idx + 4].copy_from_slice(&[255, 0, 0, 255]);
+        }
+
+        pixels_to_grid(
+            &pixels,
+            render_width,
+            render_height,
+            &mut grid,
+            &caps,
+            &glyph_renderer,
+        );
+
+        for cell in grid.cells() {
+            assert_eq!(cell.character, '▃');
             assert_eq!(cell.fg, Color::Rgb { r: 255, g: 0, b: 0 });
         }
     }

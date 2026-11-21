@@ -46,6 +46,7 @@ fn render_config() -> RenderConfig {
 }
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn pack_hidden_error_presets_compile_init_render() {
     let (device, queue) = match pollster::block_on(async {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {

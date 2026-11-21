@@ -14,6 +14,7 @@ use std::path::Path;
 const PRESET: &str = "../p-viz-preset-pack/milkdrop/martin - polar lights.milk";
 
 #[test]
+#[ignore = "requires local preset pack"]
 fn per_pixel_megabuf_reads_are_live() {
     let path = Path::new(PRESET);
     if !path.is_file() {
@@ -47,6 +48,7 @@ fn per_pixel_megabuf_reads_are_live() {
 }
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn per_pixel_megabuf_preset_renders() {
     use t_viz::renderer::{GpuError, GpuRenderer, RenderConfig, TransitionSpeed};
     use t_viz::shaders::ShaderFormat;
@@ -186,6 +188,7 @@ fn render_variant(src: &str) -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "requires a GPU adapter"]
 fn per_pixel_megabuf_reads_drive_warp() {
     let a = render_variant(&variant_source("0.75"));
     let b = render_variant(&variant_source("0.0"));

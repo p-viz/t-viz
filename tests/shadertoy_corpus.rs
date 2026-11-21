@@ -6,6 +6,7 @@ use t_viz::shaders::loader::{RenderConfig, load_shader_as_effect, read_shader_so
 use t_viz::vis::effect_registry::EffectRegistry;
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn test_all_shadertoy_presets_diagnostics() {
     let (device, _queue, _has_gpu) = pollster::block_on(async {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -123,6 +124,7 @@ fn test_all_shadertoy_presets_diagnostics() {
 }
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn test_render_karmadeezy_and_boringuna() {
     use t_viz::vis::effect_trait::VisualEffect;
     let (device, queue, has_gpu) = pollster::block_on(async {
@@ -259,6 +261,7 @@ fn test_render_karmadeezy_and_boringuna() {
 }
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn test_debug_single_shader() {
     use t_viz::vis::effect_trait::VisualEffect;
 
@@ -458,6 +461,7 @@ fn test_debug_single_shader() {
 }
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn test_shadertoy_transitions_karmadeezy_boringuna() {
     use t_viz::fft::bands::BandEnergy;
     use t_viz::fft::features::AudioFeatures;
@@ -552,6 +556,7 @@ fn test_shadertoy_transitions_karmadeezy_boringuna() {
 }
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn test_problematic_15_shaders() {
     let (device, queue, has_gpu) = pollster::block_on(async {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {

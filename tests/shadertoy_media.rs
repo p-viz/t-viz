@@ -96,6 +96,7 @@ fn request_gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
 
 /// Full GPU round-trip: init allocates, update uploads, frames render.
 #[test]
+#[ignore = "requires a GPU adapter"]
 fn media_preset_renders_non_black_on_gpu() {
     let Some((device, queue)) = request_gpu() else {
         eprintln!("SKIPPED media_preset_renders_non_black_on_gpu: no GPU adapter");

@@ -259,6 +259,7 @@ fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
 /// final target, the graph's feedback A/B textures, and blur1/2/3. The first
 /// all-black texture in the chain localizes the bug.
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn milkdrop2077_stage_dump_v1() {
     use t_viz::renderer::texture::copy_texture_to_readback_buffer;
     use t_viz::renderer::texture::{create_readback_buffer, create_render_texture};
@@ -588,6 +589,7 @@ fn milkdrop2077_stage_dump_v1() {
 /// but with the composite replaced by single-term visualizers. Whichever term
 /// comes back black identifies the broken composite binding.
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn milkdrop2077_comp_binding_probe() {
     if std::env::var("T_VIZ_PROBE").is_err() {
         return; // opt-in: needs GPU + pack
@@ -882,6 +884,7 @@ comp_11=`ret = lerp(GetBlur2(d_uv),GetPixel(d_uv),0.4);
 }
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn milkdrop2077_resolution_histogram() {
     if !std::path::Path::new(PRESET_PATH).exists() {
         eprintln!("SKIPPED: preset pack not found at {PRESET_PATH}");

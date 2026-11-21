@@ -74,6 +74,7 @@ fn load_effect(dev: &wgpu::Device) -> Result<DynamicEffect, String> {
 }
 
 #[test]
+#[ignore = "requires a GPU adapter"]
 fn p1_compute_pipeline_active() {
     use t_viz::vis::effect_trait::VisualEffect;
 

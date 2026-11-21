@@ -16,6 +16,7 @@ use t_viz::vis::effect_trait::VisualEffect;
 const PRESET: &str = "../p-viz-preset-pack/milkdrop/61 hog rot nothing works.milk";
 
 #[test]
+#[ignore = "requires GPU and local preset pack"]
 fn geometry_state_init_reaches_effect() {
     let path = Path::new(PRESET);
     if !path.is_file() {

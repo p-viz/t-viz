@@ -399,6 +399,7 @@ wavecode_1_enabled=0
         mapped_at_creation: false,
     });
     let mb_size = (l_viz::milkdrop_engine::nseel2::MEGABUF_SLOTS * 4) as u64;
+    let gm_size = (l_viz::milkdrop_engine::nseel2::GMEGABUF_TOTAL_SLOTS * 4) as u64;
     let mb_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 mb"),
         size: mb_size,
@@ -407,7 +408,7 @@ wavecode_1_enabled=0
     });
     let gm_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 gm"),
-        size: mb_size,
+        size: gm_size,
         usage: wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     });
@@ -541,7 +542,7 @@ wavecode_1_enabled=0
     consts[3] = W as f32;
     consts[4] = H as f32;
     consts[5] = 1.0;
-    consts[6] = W as f32 / H as f32;
+    consts[6] = 1.0;
     consts[16] = 0.0; // nwavemode
     consts[17] = 1.0; // wave_r
     consts[18] = 1.0; // wave_g

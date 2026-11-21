@@ -567,7 +567,7 @@ fn generate_milkdrop_compute_modules(
     // (binding 34) so non-standard variables carry across frames like the
     // CPU engine's context scope.
     let mut per_frame = None;
-    if !preset.per_frame_eqs.is_empty() {
+    if !preset.per_frame_eqs.is_empty() || !preset.per_vertex_eqs.is_empty() {
         let per_vertex_src = if preset.per_vertex_eqs.is_empty() {
             None
         } else {

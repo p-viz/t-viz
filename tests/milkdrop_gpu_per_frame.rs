@@ -353,6 +353,7 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
     // with an empty map; GPU buffers start zeroed). Sized from the same
     // nseel2 constant the CPU engine clamps indices with.
     let mb_size = (l_viz::milkdrop_engine::nseel2::MEGABUF_SLOTS * 4) as u64;
+    let gm_size = (l_viz::milkdrop_engine::nseel2::GMEGABUF_TOTAL_SLOTS * 4) as u64;
     let mb_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("golden megabuf"),
         size: mb_size,
@@ -361,7 +362,7 @@ fn gpu_per_frame_matches_cpu_over_q_block() {
     });
     let gm_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("golden gmegabuf"),
-        size: mb_size,
+        size: gm_size,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });

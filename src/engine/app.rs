@@ -834,6 +834,11 @@ impl VisualizerApp {
                 }
                 KeyEvent::PresetShuffle => {
                     self.state.toggle_preset_shuffle();
+                    Self::trigger_prefetch_for_current(
+                        &self.gpu_renderer,
+                        &self.state,
+                        &self.transient_state,
+                    );
                 }
                 KeyEvent::PresetLock => {
                     self.state.cycle_preset_repeat();

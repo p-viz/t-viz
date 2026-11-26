@@ -130,7 +130,8 @@ impl TransitionState {
     }
 
     pub fn tick(&mut self, dt: f32) -> bool {
-        self.elapsed += dt;
+        // Clamp per-frame step so a brief hitch never skips the transition in one frame.
+        self.elapsed += dt.clamp(0.0, 0.05);
         self.progress = (self.elapsed / self.duration).min(1.0);
         self.elapsed >= self.duration
     }
@@ -251,6 +252,9 @@ impl GpuRenderer {
                 trace: wgpu::Trace::default(),
             })
             .await?;
+        device.on_uncaptured_error(Arc::new(|err| {
+            tracing::error!("wgpu uncaptured error: {err}");
+        }));
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 

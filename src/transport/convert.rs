@@ -45,12 +45,39 @@ pub fn pixels_to_grid(
     caps: &Capabilities,
     glyph_renderer: &GlyphRenderer,
 ) {
+    let rows = grid.height();
+    pixels_to_grid_rows(
+        pixels,
+        render_width,
+        render_height,
+        grid,
+        rows,
+        caps,
+        glyph_renderer,
+    );
+}
+
+/// Downsamples the GPU render target pixels into the top `max_rows` rows of
+/// `grid` (clamped to `grid.height()`). Pass `grid.height() - 1` when the
+/// bottom row is reserved for the info bar so no part of the visual is cut off.
+pub fn pixels_to_grid_rows(
+    pixels: &[u8],
+    render_width: u32,
+    render_height: u32,
+    grid: &mut CharGrid,
+    max_rows: u32,
+    caps: &Capabilities,
+    glyph_renderer: &GlyphRenderer,
+) {
     if pixels.is_empty() || render_width == 0 || render_height == 0 {
         return;
     }
 
     let gw = grid.width() as usize;
-    let gh = grid.height() as usize;
+    let gh = (max_rows.min(grid.height())) as usize;
+    if gw == 0 || gh == 0 {
+        return;
+    }
     let total_cells = gw * gh;
     let rw = render_width as usize;
     let rh = render_height as usize;
@@ -349,6 +376,42 @@ mod tests {
         for cell in grid.cells() {
             assert_eq!(cell.character, '▃');
             assert_eq!(cell.fg, Color::Rgb { r: 255, g: 0, b: 0 });
+        }
+    }
+
+    #[test]
+    fn test_pixels_to_grid_rows_preserves_bottom_row_for_info_bar() {
+        let caps = Capabilities {
+            supports_true_color: true,
+            supports_unicode: true,
+            supports_braille: false,
+            terminal_kind: crate::transport::capabilities::TerminalKind::Unknown,
+        };
+        let glyph_renderer = GlyphRenderer::new(&caps);
+
+        // 4x4 render target with bright red pixels ONLY on the bottom pixel row.
+        // Mapping into max_rows = 3 of a 4x4 grid must place the bottom render row
+        // onto grid row 2 (visible above the info bar) and leave row 3 untouched.
+        let mut grid = CharGrid::new(4, 4);
+        let mut pixels = vec![0u8; 4 * 4 * 4];
+        for px in 0..4usize {
+            let idx = (3 * 4 + px) * 4;
+            pixels[idx..idx + 4].copy_from_slice(&[255, 0, 0, 255]);
+        }
+
+        pixels_to_grid_rows(&pixels, 4, 4, &mut grid, 3, &caps, &glyph_renderer);
+
+        for x in 0..4usize {
+            assert_ne!(
+                grid.cells()[2 * 4 + x].character,
+                ' ',
+                "bottom pixel row should map into row 2"
+            );
+            assert_eq!(
+                grid.cells()[3 * 4 + x].character,
+                ' ',
+                "reserved bottom info-bar row must stay empty"
+            );
         }
     }
 }

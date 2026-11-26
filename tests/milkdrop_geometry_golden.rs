@@ -438,7 +438,7 @@ wavecode_1_enabled=0
     });
     let wave_data_buf = gdev.create_buffer(&wgpu::BufferDescriptor {
         label: Some("p3 wave data"),
-        size: 2048 * 4,
+        size: 12288 * 4,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });

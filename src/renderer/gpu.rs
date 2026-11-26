@@ -130,7 +130,8 @@ impl TransitionState {
     }
 
     pub fn tick(&mut self, dt: f32) -> bool {
-        self.elapsed += dt;
+        // Clamp per-frame step so a brief hitch never skips the transition in one frame.
+        self.elapsed += dt.clamp(0.0, 0.05);
         self.progress = (self.elapsed / self.duration).min(1.0);
         self.elapsed >= self.duration
     }
@@ -242,11 +243,18 @@ impl GpuRenderer {
                 label: Some("Visualizer Device"),
                 required_features,
                 required_limits: wgpu::Limits::default(),
-                memory_hints: wgpu::MemoryHints::Performance,
+                // Limit sub-allocated block sizes to 16 MB..64 MB (matching g-viz)
+                // to prevent wgpu-hal's Performance hint from reserving 256 MB+ blocks.
+                memory_hints: wgpu::MemoryHints::Manual {
+                    suballocated_device_memory_block_size: (16 * 1024 * 1024)..(64 * 1024 * 1024),
+                },
                 experimental_features: wgpu::ExperimentalFeatures::default(),
                 trace: wgpu::Trace::default(),
             })
             .await?;
+        device.on_uncaptured_error(Arc::new(|err| {
+            tracing::error!("wgpu uncaptured error: {err}");
+        }));
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 

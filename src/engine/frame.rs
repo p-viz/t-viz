@@ -623,11 +623,19 @@ impl VisualizerApp {
             }
 
             if readback_ok {
-                convert::pixels_to_grid(
+                let info_bar_visible =
+                    self.state.ui.info_mode != crate::engine::state::InfoBarMode::Hidden;
+                let effect_rows = if info_bar_visible && self.transport.grid.height() > 1 {
+                    self.transport.grid.height() - 1
+                } else {
+                    self.transport.grid.height()
+                };
+                convert::pixels_to_grid_rows(
                     &self.pixel_buffer,
                     self.gpu_renderer.config.width,
                     self.gpu_renderer.config.height,
                     &mut self.transport.grid,
+                    effect_rows,
                     &self.transport.capabilities,
                     &self.transport.glyph_renderer,
                 );

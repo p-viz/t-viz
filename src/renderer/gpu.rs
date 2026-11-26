@@ -242,7 +242,11 @@ impl GpuRenderer {
                 label: Some("Visualizer Device"),
                 required_features,
                 required_limits: wgpu::Limits::default(),
-                memory_hints: wgpu::MemoryHints::Performance,
+                // Limit sub-allocated block sizes to 16 MB..64 MB (matching g-viz)
+                // to prevent wgpu-hal's Performance hint from reserving 256 MB+ blocks.
+                memory_hints: wgpu::MemoryHints::Manual {
+                    suballocated_device_memory_block_size: (16 * 1024 * 1024)..(64 * 1024 * 1024),
+                },
                 experimental_features: wgpu::ExperimentalFeatures::default(),
                 trace: wgpu::Trace::default(),
             })

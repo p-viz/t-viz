@@ -21,7 +21,6 @@ use crate::vis::dynamic_effect::{
 use crate::vis::{GeometryPipelines, MilkDropPipelines, bind_group};
 use bytemuck::Zeroable;
 use bytemuck::cast_slice;
-use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
@@ -55,6 +54,12 @@ struct BakedShapeDraw {
     border: bool,
     thick: bool,
 }
+
+type SharedNoiseCache = (wgpu::Device, NoiseTextures, bool);
+type SharedRandCache = (wgpu::Device, Vec<(wgpu::Texture, wgpu::TextureView)>, bool);
+
+static SHARED_NOISE_TEXTURES: Mutex<Option<SharedNoiseCache>> = Mutex::new(None);
+static SHARED_RAND_TEXTURES: Mutex<Option<SharedRandCache>> = Mutex::new(None);
 
 /// Baked custom-wave draw structure (flip mode).
 #[derive(Clone, Copy)]
@@ -113,7 +118,6 @@ pub struct MilkDropEffect {
     composite_bind_group: Option<wgpu::BindGroup>,
     warp_wgsl_source: Option<String>,
     composite_wgsl_source: Option<String>,
-    per_pixel_wgsl_source: Option<String>,
     milkdrop_decay_factor: Arc<std::sync::atomic::AtomicU32>,
     milkdrop_geom_draw_calls: Arc<Mutex<Vec<DynamicDrawCall>>>,
     milkdrop_warp_vertex_count: Arc<std::sync::atomic::AtomicU32>,
@@ -536,7 +540,7 @@ impl MilkDropEffect {
         math_engine: MathEngine,
         warp_wgsl_source: Option<String>,
         composite_wgsl_source: Option<String>,
-        per_pixel_wgsl_source: Option<String>,
+        _per_pixel_wgsl_source: Option<String>,
         has_custom_warp: bool,
     ) -> Self {
         Self {
@@ -566,7 +570,6 @@ impl MilkDropEffect {
             composite_bind_group: None,
             warp_wgsl_source,
             composite_wgsl_source,
-            per_pixel_wgsl_source,
             milkdrop_decay_factor: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
             milkdrop_geom_draw_calls: Arc::new(Mutex::new(Vec::new())),
             milkdrop_warp_vertex_count: Arc::new(std::sync::atomic::AtomicU32::new(0)),
@@ -1252,111 +1255,46 @@ impl MilkDropEffect {
             *slot = Some((tex, view));
         }
 
-        let vs_src = r#"
-            struct VertexOutput {
-                @builtin(position) position: vec4<f32>,
-                @location(0) uv: vec2<f32>,
-            };
-            @vertex
-            fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOutput {
-                let x = f32(i32(idx) & 1) * 4.0 - 1.0;
-                let y = f32(i32(idx) & 2) * 2.0 - 1.0;
-                let uv = vec2<f32>(x * 0.5 + 0.5, -y * 0.5 + 0.5);
-                return VertexOutput(vec4<f32>(x, y, 0.0, 1.0), uv);
-            }
-        "#;
-        let vs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Blur VS"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(vs_src)),
-        });
-        let fs_src = r#"
-            @group(0) @binding(3) var blur_src: texture_2d<f32>;
-            @group(0) @binding(24) var blur_smp: sampler;
-
-            @fragment
-            fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
-                var offsets: array<vec2<f32>, 25> = array<vec2<f32>, 25>(
-                    vec2<f32>(-2.0, -2.0), vec2<f32>(-1.0, -2.0), vec2<f32>(0.0, -2.0), vec2<f32>(1.0, -2.0), vec2<f32>(2.0, -2.0),
-                    vec2<f32>(-2.0, -1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(2.0, -1.0),
-                    vec2<f32>(-2.0,  0.0), vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0), vec2<f32>(2.0,  0.0),
-                    vec2<f32>(-2.0,  1.0), vec2<f32>(-1.0,  1.0), vec2<f32>(0.0,  1.0), vec2<f32>(1.0,  1.0), vec2<f32>(2.0,  1.0),
-                    vec2<f32>(-2.0,  2.0), vec2<f32>(-1.0,  2.0), vec2<f32>(0.0,  2.0), vec2<f32>(1.0,  2.0), vec2<f32>(2.0,  2.0)
-                );
-                var weights: array<f32, 25> = array<f32, 25>(
-                    0.003765, 0.015019, 0.023792, 0.015019, 0.003765,
-                    0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
-                    0.023792, 0.094907, 0.150342, 0.094907, 0.023792,
-                    0.015019, 0.059912, 0.094907, 0.059912, 0.015019,
-                    0.003765, 0.015019, 0.023792, 0.015019, 0.003765
-                );
-                let tex_size = vec2<f32>(textureDimensions(blur_src, 0));
-                var color: vec4<f32> = vec4<f32>(0.0, 0.0, 0.0, 0.0);
-                for (var i: u32 = 0u; i < 25u; i = i + 1u) {
-                    let offset = offsets[i] / tex_size;
-                    color = color + textureSampleLevel(blur_src, blur_smp, uv + offset, 0.0) * weights[i];
-                }
-                return color;
-            }
-        "#;
-        let fs = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Blur FS"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Owned(fs_src.to_string())),
-        });
-        self.blur_pipeline = Some(
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Blur Pipeline"),
-                layout: Some(pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &vs,
-                    entry_point: Some("vs_main"),
-                    buffers: &[],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &fs,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: config.texture_format,
-                        blend: Some(wgpu::BlendState::REPLACE),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            }),
-        );
+        self.blur_pipeline = Some(MilkDropPipelines::shared_blur_pipeline(
+            device,
+            config.texture_format,
+            pipeline_layout,
+        ));
     }
 
     fn init_rand_textures(&mut self, device: &wgpu::Device) {
-        let mut textures = Vec::with_capacity(16);
-        for n in 0..16 {
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(&format!("{} Rand{:02} Texture", self.name, n)),
-                size: wgpu::Extent3d {
-                    width: 64,
-                    height: 64,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-            textures.push(Some((tex, view)));
+        let mut guard = SHARED_RAND_TEXTURES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let needs_create = !matches!(guard.as_ref(), Some((dev, _, _)) if dev == device);
+        if needs_create {
+            let mut textures = Vec::with_capacity(16);
+            for n in 0..16 {
+                let tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(&format!("Rand{:02} Texture", n)),
+                    size: wgpu::Extent3d {
+                        width: 64,
+                        height: 64,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+                textures.push((tex, view));
+            }
+            *guard = Some((device.clone(), textures, false));
         }
-        self.rand_textures = textures;
+        if let Some((_, ref shared, _)) = *guard {
+            self.rand_textures = shared
+                .iter()
+                .map(|(t, v)| Some((t.clone(), v.clone())))
+                .collect();
+        }
     }
 }
 
@@ -1371,12 +1309,7 @@ impl VisualEffect for MilkDropEffect {
 
     fn init(&mut self, device: &wgpu::Device, config: &RenderConfig) {
         self.device = Some(device.clone());
-        let layout_entries =
-            crate::vis::dynamic_effect::create_base_layout_entries(true, false, true);
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some(&format!("{} BGL", self.name)),
-            entries: &layout_entries,
-        });
+        let (bgl, pipeline_layout) = MilkDropPipelines::shared_layout(device);
         self.bind_group_layout = Some(bgl);
 
         self.uniform_buffer = Some(
@@ -1666,10 +1599,12 @@ impl VisualEffect for MilkDropEffect {
                     mapped_at_creation: false,
                 })
             };
-            // wave_data layout (f32 x 2048): [bins_l][bins_r][wave_l][wave_r]
+            // wave_data layout (f32 x 12288 = 48 KB):
+            //   [0..2048):     host-uploaded audio ([bins_l][bins_r][wave_l][wave_r])
+            //   [2048..10752): compute scratch space for wave/builtin-wave arrays
             let wave_data_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(&format!("{} Wave Data", self.name)),
-                size: 2048 * 4,
+                size: 12288 * 4,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -1895,9 +1830,10 @@ impl VisualEffect for MilkDropEffect {
                 })));
         }
 
-        let (geom_pipes, geom_tex_bgl) = GeometryPipelines::new(device, config.texture_format);
+        let (geom_pipes, geom_tex_bgl) =
+            GeometryPipelines::get_or_create(device, config.texture_format);
         self.geom_tex_bgl = Some(geom_tex_bgl);
-        self.geom_pipelines = Some(Arc::new(geom_pipes));
+        self.geom_pipelines = Some(geom_pipes);
 
         let dummy_border = vec![0.0f32; 288];
         self.border_vertex_buffer = Some(Arc::new(device.create_buffer_init(
@@ -1908,72 +1844,83 @@ impl VisualEffect for MilkDropEffect {
             },
         )));
 
-        let lq_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(&format!("{} Noise LQ Texture", self.name)),
-            size: wgpu::Extent3d {
-                width: 256,
-                height: 256,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let mq_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(&format!("{} Noise MQ Texture", self.name)),
-            size: wgpu::Extent3d {
-                width: 256,
-                height: 256,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let hq_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(&format!("{} Noise HQ Texture", self.name)),
-            size: wgpu::Extent3d {
-                width: 256,
-                height: 256,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let vol_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(&format!("{} Noise Vol Atlas Texture", self.name)),
-            size: wgpu::Extent3d {
-                width: 1024,
-                height: 32,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let lq_view = lq_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let mq_view = mq_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let hq_view = hq_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let vol_view = vol_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        self.noise_textures = Some(NoiseTextures {
-            lq: (lq_tex, lq_view),
-            mq: (mq_tex, mq_view),
-            hq: (hq_tex, hq_view),
-            vol_hq: (vol_tex, vol_view),
-        });
+        let mut noise_guard = SHARED_NOISE_TEXTURES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let needs_noise = !matches!(noise_guard.as_ref(), Some((dev, _, _)) if dev == device);
+        if needs_noise {
+            let lq_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Noise LQ Texture"),
+                size: wgpu::Extent3d {
+                    width: 256,
+                    height: 256,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let mq_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Noise MQ Texture"),
+                size: wgpu::Extent3d {
+                    width: 256,
+                    height: 256,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let hq_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Noise HQ Texture"),
+                size: wgpu::Extent3d {
+                    width: 256,
+                    height: 256,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let vol_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Noise Vol Atlas Texture"),
+                size: wgpu::Extent3d {
+                    width: 1024,
+                    height: 32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let lq_view = lq_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let mq_view = mq_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let hq_view = hq_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let vol_view = vol_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            *noise_guard = Some((
+                device.clone(),
+                NoiseTextures {
+                    lq: (lq_tex, lq_view),
+                    mq: (mq_tex, mq_view),
+                    hq: (hq_tex, hq_view),
+                    vol_hq: (vol_tex, vol_view),
+                },
+                false,
+            ));
+        }
+        self.noise_textures = noise_guard.as_ref().map(|(_, nt, _)| nt.clone());
 
         self.dummy_texture = Some(crate::vis::bind_group::create_dummy_ichannel_texture(
             device,
@@ -2083,16 +2030,6 @@ impl VisualEffect for MilkDropEffect {
         self.warp_bind_group = Some(warp_bg);
         self.composite_bind_group = Some(comp_bg);
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(&format!("{} Pipeline Layout", self.name)),
-            bind_group_layouts: &[Some(
-                self.bind_group_layout
-                    .as_ref()
-                    .expect("bind_group_layout set in init()"),
-            )],
-            immediate_size: 0,
-        });
-
         self.milkdrop_pipelines = Some(MilkDropPipelines::new(
             device,
             config.texture_format,
@@ -2103,7 +2040,9 @@ impl VisualEffect for MilkDropEffect {
             self.composite_wgsl_source
                 .as_ref()
                 .expect("composite_wgsl_source set in init()"),
-            self.per_pixel_wgsl_source.as_deref(),
+            // `per_pixel_*` equations now route through the per-frame compute
+            // warp field; skip compiling the unused legacy fragment pipeline.
+            None,
         ));
 
         self.generate_composite_grid_mesh(device, config);
@@ -2294,7 +2233,19 @@ impl VisualEffect for MilkDropEffect {
                     },
                 );
             }
-            if let Some(ref nt) = self.noise_textures {
+            let should_upload_noise = {
+                let mut guard = SHARED_NOISE_TEXTURES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                match guard.as_mut() {
+                    Some((_, _, uploaded)) if !*uploaded => {
+                        *uploaded = true;
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if should_upload_noise && let Some(ref nt) = self.noise_textures {
                 Self::write_static_noise_2d(queue, &nt.lq.0, 256, 256, 0x4E4F_4953_455F_4C51);
                 Self::write_static_noise_2d(queue, &nt.mq.0, 256, 32, 0x4E4F_4953_455F_4D51);
                 Self::write_static_noise_2d(queue, &nt.hq.0, 256, 8, 0x4E4F_4953_455F_4851);
@@ -2306,9 +2257,23 @@ impl VisualEffect for MilkDropEffect {
                     0x4E4F_4953_455F_564C,
                 );
             }
-            for (slot, entry) in self.rand_textures.iter().enumerate() {
-                if let Some((tex, _)) = entry {
-                    Self::write_static_rand_texture(queue, tex, 64, slot as u64);
+            let should_upload_rand = {
+                let mut guard = SHARED_RAND_TEXTURES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                match guard.as_mut() {
+                    Some((_, _, uploaded)) if !*uploaded => {
+                        *uploaded = true;
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if should_upload_rand {
+                for (slot, entry) in self.rand_textures.iter().enumerate() {
+                    if let Some((tex, _)) = entry {
+                        Self::write_static_rand_texture(queue, tex, 64, slot as u64);
+                    }
                 }
             }
             if let Some((_, ref gm_buf)) = self.megabuf_buffers {

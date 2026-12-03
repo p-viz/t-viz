@@ -4,14 +4,18 @@ pub mod glyphs;
 pub mod grid;
 pub mod info_bar;
 pub mod output;
+pub mod retro_bar;
 
 pub use capabilities::{Capabilities, TerminalKind, capabilities_string};
 pub use convert::pixels_to_grid;
 pub use glyphs::GlyphRenderer;
 pub use grid::CharCell;
 pub use grid::CharGrid;
-pub use info_bar::render_info_bar;
+pub use info_bar::{
+    render_help_overlay, render_info_bar, render_status_popup, render_volume_popup,
+};
 pub use output::should_render;
+pub use retro_bar::{render_retro_scroller, retro_bar_height};
 
 use std::time::{Duration, Instant};
 

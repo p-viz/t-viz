@@ -339,7 +339,8 @@ impl VisualizerApp {
                         );
                     }
                 }
-            } else if let Ok(content) = std::fs::read_to_string(&preset_path) {
+            } else if let Ok(bytes) = std::fs::read(&preset_path) {
+                let content = String::from_utf8_lossy(&bytes);
                 let format = crate::shaders::loader::detect_format(&preset_path, &content);
                 let is_isf = crate::shaders::isf::extract_isf_block(&content).is_some();
                 let diag = match format {
@@ -480,8 +481,8 @@ impl VisualizerApp {
 
         state.preset.total_presets = gpu_renderer.effect_count();
 
-        // Initialize beat cut controller
-        let beat_cut_mode = if cli.glitch_cuts.is_on() {
+        // Initialize beat cut controller (--retro overrides default hard cuts with glitch cuts)
+        let beat_cut_mode = if cli.retro || cli.glitch_cuts.is_on() {
             BeatCutMode::GlitchCut
         } else if cli.hard_cuts.is_on() {
             BeatCutMode::HardCut
@@ -489,6 +490,12 @@ impl VisualizerApp {
             BeatCutMode::Off
         };
         state.beat_cuts = BeatCutController::new(beat_cut_mode);
+
+        if cli.retro {
+            state.ui.retro_mode = true;
+            state.ui.retro_intro_remaining = crate::transport::retro_bar::RETRO_INTRO_GLITCH_SECS;
+            tracing::info!("Retro demoscene mode active");
+        }
 
         // Initialize glitch effect if needed
         if beat_cut_mode == BeatCutMode::GlitchCut {
@@ -713,21 +720,30 @@ impl VisualizerApp {
                         self.state.transition(AppState::Playing);
                     }
                 }
-                KeyEvent::Stop => {
-                    if self.state.core.is_loopback || self.state.core.is_mic {
-                        self.audio.stop();
-                        if self.state.core.is_loopback {
-                            self.state.core.is_loopback = false;
-                        } else {
-                            self.state.core.is_mic = false;
-                        }
-                        self.state.core.is_demo = true;
-                        self.state.ui.demo_message_frames_remaining = 60;
-                        tracing::info!("Live input stopped — switching to demo mode");
-                    } else {
-                        self.audio.stop();
-                        self.state.transition(AppState::Loading);
-                    }
+                KeyEvent::ToggleMute => {
+                    let (muted, vol) = self.audio.toggle_mute();
+                    self.state.ui.volume_hud_remaining = 1.5;
+                    self.state.ui.sensitivity_hud_remaining = 0.0;
+                    tracing::info!(
+                        "Audio {}: {:.0}%",
+                        if muted { "muted" } else { "unmuted" },
+                        vol * 100.0
+                    );
+                }
+                KeyEvent::ToggleHelp => {
+                    self.state.ui.toggle_help();
+                }
+                KeyEvent::Dismiss => {
+                    self.state.ui.show_help = false;
+                }
+                KeyEvent::CycleSensitivity => {
+                    let (next_val, label) = next_sensitivity_preset(self.cli.sensitivity);
+                    self.cli.sensitivity = next_val;
+                    self.state.ui.sensitivity_hud_label =
+                        format!("FFT Sensitivity: {label} ({next_val:.1}x)");
+                    self.state.ui.sensitivity_hud_remaining = 1.5;
+                    self.state.ui.volume_hud_remaining = 0.0;
+                    tracing::info!("FFT sensitivity set to {} ({:.1}x)", label, next_val);
                 }
                 KeyEvent::Quit => {
                     self.state.transition(AppState::Quitting);
@@ -740,6 +756,11 @@ impl VisualizerApp {
                         let seek_delta = Duration::from_secs(5);
                         let new_pos = self.state.core.elapsed.saturating_add(seek_delta);
                         match self.audio.seek(new_pos) {
+                            Err(crate::audio::seek::SeekError::UnsupportedSeek) => {
+                                tracing::debug!(
+                                    "Seek forward ignored: format does not support seeking"
+                                );
+                            }
                             Err(e) => {
                                 tracing::error!("Seek forward failed: {}", e);
                             }
@@ -760,12 +781,17 @@ impl VisualizerApp {
                     } else {
                         let seek_delta = Duration::from_secs(5);
                         if self.state.core.elapsed < seek_delta {
-                            tracing::error!(
-                                "Seek backward failed: seek position before start of track"
+                            tracing::debug!(
+                                "Seek backward ignored: seek position before start of track"
                             );
                         } else {
                             let new_pos = self.state.core.elapsed - seek_delta;
                             match self.audio.seek(new_pos) {
+                                Err(crate::audio::seek::SeekError::UnsupportedSeek) => {
+                                    tracing::debug!(
+                                        "Seek backward ignored: format does not support seeking"
+                                    );
+                                }
                                 Err(e) => {
                                     tracing::error!("Seek backward failed: {}", e);
                                 }
@@ -815,10 +841,14 @@ impl VisualizerApp {
                 }
                 KeyEvent::VolumeUp => {
                     let new_vol = self.audio.volume_up();
+                    self.state.ui.volume_hud_remaining = 1.5;
+                    self.state.ui.sensitivity_hud_remaining = 0.0;
                     tracing::info!("Volume up: {:.0}%", new_vol * 100.0);
                 }
                 KeyEvent::VolumeDown => {
                     let new_vol = self.audio.volume_down();
+                    self.state.ui.volume_hud_remaining = 1.5;
+                    self.state.ui.sensitivity_hud_remaining = 0.0;
                     tracing::info!("Volume down: {:.0}%", new_vol * 100.0);
                 }
                 KeyEvent::ToggleInfo => {
@@ -936,13 +966,21 @@ impl VisualizerApp {
 
         // Auto-advance presets — also clamped live for safety (e.g. config hot-edit)
         // Non-blocking: if the next preset isn't cached, defer and compile it in
-        // the background instead of freezing the render thread.
+        // Keep preset auto-advance and beat cuts paused until the --retro
+        // startup intro decrunch completes so the first preset gets its full interval.
+        if self.state.ui.retro_intro_remaining > 0.0 {
+            self.state.preset.last_preset_advance = Instant::now();
+        }
+
+        // Check preset auto-advance timer; if the next preset isn't cached yet,
+        // wait until prefetch finishes rather than freezing the render thread.
         let preset_interval = Duration::from_secs(crate::config::cli::clamp_preset_interval(
             self.cli.preset_interval,
         ));
         let has_pending =
             self.pending_preset.is_some() || self.gpu_renderer.has_pending_transition();
         if !has_pending
+            && self.state.ui.retro_intro_remaining <= 0.0
             && self.state.core.app_state == AppState::Playing
             && preset_interval.as_secs() > 0
             && self.state.preset.preset_repeat_mode != PresetRepeatMode::Off
@@ -995,8 +1033,11 @@ impl VisualizerApp {
             }
         }
 
-        // Beat-detection cuts
-        if self.state.beat_cuts.mode != BeatCutMode::Off {
+        // Beat-detection cuts (disabled while preset lock / auto-advance Off or retro intro is active)
+        if self.state.beat_cuts.mode != BeatCutMode::Off
+            && self.state.ui.retro_intro_remaining <= 0.0
+            && self.state.preset.preset_repeat_mode != PresetRepeatMode::Off
+        {
             let is_beat = self.audio_analysis.last_beat;
             if let Some((preset, mode)) = self.state.beat_cuts.tick(
                 Duration::from_secs_f32(dt),
@@ -1015,6 +1056,9 @@ impl VisualizerApp {
                     &self.transient_state,
                 );
             }
+        } else if self.state.preset.preset_repeat_mode == PresetRepeatMode::Off {
+            self.state.beat_cuts.glitch_timer = None;
+            self.state.beat_cuts.pending_preset = None;
         }
 
         // Auto-advance track
@@ -1043,9 +1087,35 @@ impl VisualizerApp {
     }
 }
 
+/// Cycle FFT sensitivity through the four named presets:
+/// Very Low (0.1) -> Low (0.5) -> Default (1.0) -> High (2.0) -> Very Low.
+fn next_sensitivity_preset(current: f32) -> (f32, &'static str) {
+    const PRESETS: [(f32, &str); 4] = [
+        (0.1, "Very Low"),
+        (0.5, "Low"),
+        (1.0, "Default"),
+        (2.0, "High"),
+    ];
+    for &(val, label) in &PRESETS {
+        if val > current + 0.05 {
+            return (val, label);
+        }
+    }
+    PRESETS[0]
+}
+
 #[cfg(test)]
 mod tests {
-    use super::unix_epoch_to_utc_date;
+    use super::{next_sensitivity_preset, unix_epoch_to_utc_date};
+
+    #[test]
+    fn test_next_sensitivity_preset_cycles() {
+        assert_eq!(next_sensitivity_preset(0.1), (0.5, "Low"));
+        assert_eq!(next_sensitivity_preset(0.5), (1.0, "Default"));
+        assert_eq!(next_sensitivity_preset(1.0), (2.0, "High"));
+        assert_eq!(next_sensitivity_preset(2.0), (0.1, "Very Low"));
+        assert_eq!(next_sensitivity_preset(0.0), (0.1, "Very Low"));
+    }
 
     #[test]
     fn test_unix_epoch_to_utc_date_epoch() {

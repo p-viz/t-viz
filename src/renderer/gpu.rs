@@ -222,7 +222,7 @@ impl GpuRenderer {
         );
 
         let profiling_enabled = config.enable_profiling;
-        let required_features = if profiling_enabled
+        let mut required_features = if profiling_enabled
             && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY)
             && adapter
                 .features()
@@ -237,6 +237,12 @@ impl GpuRenderer {
             }
             wgpu::Features::empty()
         };
+        if adapter
+            .features()
+            .contains(wgpu::Features::FLOAT32_FILTERABLE)
+        {
+            required_features |= wgpu::Features::FLOAT32_FILTERABLE;
+        }
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {

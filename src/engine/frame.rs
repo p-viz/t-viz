@@ -10,7 +10,10 @@ use crate::fft::features::AudioFeatures;
 use crate::renderer::{GpuError, GpuRenderer};
 use crate::transport::convert;
 use crate::transport::output;
-use crate::transport::render_info_bar;
+use crate::transport::{
+    render_help_overlay, render_info_bar, render_retro_scroller, render_status_popup,
+    render_volume_popup, retro_bar_height,
+};
 use crate::vis::EffectRegistry;
 
 /// Context for a single frame of processing.
@@ -37,6 +40,19 @@ pub fn process_frame(ctx: FrameContext) -> bool {
         app.state.advance_time(ctx.delta);
     }
     app.shader_time += dt;
+    if app.state.ui.retro_mode {
+        app.state.ui.retro_time += dt;
+        if app.state.ui.retro_intro_remaining > 0.0 {
+            app.state.ui.retro_intro_remaining = (app.state.ui.retro_intro_remaining - dt).max(0.0);
+        }
+    }
+    if app.state.ui.volume_hud_remaining > 0.0 {
+        app.state.ui.volume_hud_remaining = (app.state.ui.volume_hud_remaining - dt).max(0.0);
+    }
+    if app.state.ui.sensitivity_hud_remaining > 0.0 {
+        app.state.ui.sensitivity_hud_remaining =
+            (app.state.ui.sensitivity_hud_remaining - dt).max(0.0);
+    }
 
     if app.state.preset.skipped_message_frames_remaining > 0 {
         app.state.preset.skipped_message_frames_remaining = app
@@ -71,9 +87,27 @@ pub fn process_frame(ctx: FrameContext) -> bool {
         let frame_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let mut rendered_new_frame = false;
             if let Some(ref features) = features {
+                // Smooth live audio bands for retro VU wing meters (`--retro-4`).
+                let raw_lvls = [
+                    features.bass,
+                    features.mid,
+                    features.treble,
+                    features.total_energy,
+                ];
+                let decay = (dt * 7.0).min(1.0);
+                for i in 0..4 {
+                    let prev = app.state.ui.retro_audio_levels[i];
+                    let target = raw_lvls[i].clamp(0.0, 1.5);
+                    app.state.ui.retro_audio_levels[i] = if target > prev {
+                        target
+                    } else {
+                        prev + (target - prev) * decay
+                    };
+                }
                 // Set glitch render flag before render_frame so it's included in the same encoder
-                app.gpu_renderer.pending_glitch_render =
-                    app.state.beat_cuts.glitch_timer.is_some() || show_glitch_paused;
+                app.gpu_renderer.pending_glitch_render = app.state.beat_cuts.glitch_timer.is_some()
+                    || show_glitch_paused
+                    || app.state.ui.retro_intro_remaining > 0.0;
                 rendered_new_frame = app.render_frame(features, dt);
             }
             app.downsample_and_output(rendered_new_frame, hot_reload_error);
@@ -623,13 +657,17 @@ impl VisualizerApp {
             }
 
             if readback_ok {
-                let info_bar_visible =
-                    self.state.ui.info_mode != crate::engine::state::InfoBarMode::Hidden;
-                let effect_rows = if info_bar_visible && self.transport.grid.height() > 1 {
-                    self.transport.grid.height() - 1
+                let grid_h = self.transport.grid.height();
+                let bar_rows = if self.state.ui.retro_mode {
+                    retro_bar_height(grid_h, self.state.ui.info_mode)
+                } else if self.state.ui.info_mode != crate::engine::state::InfoBarMode::Hidden
+                    && grid_h > 1
+                {
+                    1
                 } else {
-                    self.transport.grid.height()
+                    0
                 };
+                let effect_rows = grid_h.saturating_sub(bar_rows).max(1);
                 convert::pixels_to_grid_rows(
                     &self.pixel_buffer,
                     self.gpu_renderer.config.width,
@@ -685,32 +723,71 @@ impl VisualizerApp {
                 } else {
                     None
                 };
-                render_info_bar(
-                    &mut self.transport.grid,
-                    filename,
-                    play_state,
-                    self.state.core.elapsed,
-                    self.state.playlist.track_duration,
-                    self.state.ui.info_mode,
-                    self.state.playlist.track_format.as_ref(),
-                    self.state.playlist.track_meta.as_ref(),
-                    self.state.playlist.shuffle,
-                    self.state.playlist.repeat_mode,
-                    self.state.preset.preset_repeat_mode,
-                    self.state.preset.preset_shuffle,
-                    active_preset_name,
-                    self.state.ui.info_scroll,
-                    active_shader_type,
-                    self.state.preset.skipped_presets_count,
-                    self.state.preset.skipped_message_frames_remaining,
-                    hot_reload_error.as_deref(),
-                    preset_skipped_reason.as_deref(),
-                    self.state.core.is_loopback,
-                    self.state.core.is_mic,
-                    self.state.core.is_demo,
-                    self.state.ui.demo_message_frames_remaining,
-                    self.audio.volume(),
-                );
+                if self.state.ui.retro_mode {
+                    let is_decrunching = self.state.beat_cuts.glitch_timer.is_some()
+                        || (self.state.core.app_state == crate::engine::state::AppState::Paused
+                            && self.state.beat_cuts.mode
+                                == crate::engine::beat_cuts::BeatCutMode::GlitchCut);
+                    render_retro_scroller(
+                        &mut self.transport.grid,
+                        filename,
+                        play_state,
+                        self.state.core.elapsed,
+                        self.state.playlist.track_duration,
+                        self.state.ui.info_mode,
+                        self.state.playlist.track_meta.as_ref(),
+                        self.state.playlist.shuffle,
+                        self.state.playlist.repeat_mode,
+                        self.gpu_renderer.cached_effect_name.as_str(),
+                        self.gpu_renderer.cached_shader_type.as_str(),
+                        self.state.preset.preset_shuffle,
+                        self.state.preset.preset_repeat_mode,
+                        self.state.core.is_loopback,
+                        self.state.core.is_mic,
+                        self.state.core.is_demo,
+                        is_decrunching,
+                        self.state.ui.retro_time,
+                        self.state.ui.retro_audio_levels,
+                    );
+                } else {
+                    render_info_bar(
+                        &mut self.transport.grid,
+                        filename,
+                        play_state,
+                        self.state.core.elapsed,
+                        self.state.playlist.track_duration,
+                        self.state.ui.info_mode,
+                        self.state.playlist.track_format.as_ref(),
+                        self.state.playlist.track_meta.as_ref(),
+                        self.state.playlist.shuffle,
+                        self.state.playlist.repeat_mode,
+                        self.state.preset.preset_repeat_mode,
+                        self.state.preset.preset_shuffle,
+                        active_preset_name,
+                        self.state.ui.info_scroll,
+                        active_shader_type,
+                        self.state.preset.skipped_presets_count,
+                        self.state.preset.skipped_message_frames_remaining,
+                        hot_reload_error.as_deref(),
+                        preset_skipped_reason.as_deref(),
+                        self.state.core.is_loopback,
+                        self.state.core.is_mic,
+                        self.state.core.is_demo,
+                        self.state.ui.demo_message_frames_remaining,
+                        self.audio.volume(),
+                    );
+                }
+                if self.state.ui.show_help {
+                    render_help_overlay(&mut self.transport.grid);
+                } else if self.state.ui.volume_hud_remaining > 0.0 {
+                    render_volume_popup(&mut self.transport.grid, self.audio.volume(), bar_rows);
+                } else if self.state.ui.sensitivity_hud_remaining > 0.0 {
+                    render_status_popup(
+                        &mut self.transport.grid,
+                        &self.state.ui.sensitivity_hud_label,
+                        bar_rows,
+                    );
+                }
                 let _ = output::write_grid(
                     &self.transport.grid,
                     Some(&self.transport.previous_grid),

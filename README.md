@@ -5,37 +5,42 @@ GPU-accelerated audio visualization in your terminal. Play local audio files and
 ## Features
 
 - **Audio Playback** — Load and play MP3, FLAC, WAV, OGG, AAC, MP4, and M4A with seek support
-- **Retro Audio Playback** — Load and play Amiga MOD, XM, S3M, IT and C64 SID including HVSC database support with seek support.
-- **Loopback Capture** — When no audio file is specified, captures and visualizes system-wide audio output (Spotify, YouTube, games, etc.)
-- **Real-Time FFT** — Perceptual frequency bands (bass/mid/treble) with beat detection
-- **GPU Effects** — 3 built-in WGSL shader effects via wgpu 29: Equaliser Bars, Spectrogram, Glitch
-- **Terminal Rendering** — Character grid output with Unicode glyphs and color quantization
-- **Shader Ecosystem** — Load native WGSL (.wgsl), ShaderToy GLSL (.glsl), ISF (.fs/.vs), MilkDrop (.milk), and ShaderToy JSON (.json) presets
-- **Multi-Pass Rendering** — ShaderToy Buffers A-D and ISF multi-pass via RenderGraph pipeline
-- **Keyboard Controls** — Play/pause, seek, volume, shuffle, repeat, preset switching, and quit.
+- **Retro Audio Playback** — Load and play Amiga MOD, XM, S3M, IT (with seek support) and C64 SID with HVSC `Songlengths` database support
+- **Loopback & Mic Capture** — Captures and visualizes system-wide audio output (Spotify, YouTube, games, etc.) when no audio file is specified, or live microphone input with `--mic`
+- **Real-Time FFT** — 4096-pt stereo FFT with perceptual frequency bands (bass/mid/treble), beat detection, and live sensitivity cycling (`f`)
+- **GPU Effects** — Built-in WGSL shader effects via `wgpu 30` and [`l-viz`](https://crates.io/crates/l-viz): Equaliser Bars, Spectrogram, and Glitch
+- **Terminal Rendering** — Character grid output with Unicode glyphs, color quantization, transient volume/FFT HUD pills, help overlay (`h`), and optional `--retro` Amiga demoscene copper bar deck
+- **Shader Ecosystem** — Load native WGSL (`.wgsl`), ShaderToy GLSL/JSON (`.glsl`, `.json`, `.zip`), ISF 2.0 (`.fs`), and MilkDrop (`.milk`) presets
+- **Multi-Pass Rendering** — ShaderToy linear float Buffers A–D and full multi-pass ISF 2.0 (persistent float targets & custom pass dimensions) via the RenderGraph pipeline
+- **Keyboard Controls** — Play/pause, seek, volume/mute, live FFT sensitivity, shuffle, repeat, preset switching/lock, info bar, help overlay, and quit
 
 ## Controls
 
 | Key | Action |
 |-----|--------|
-| `p` | Play/Pause |
-| `b` / `n` / Media Prev/Next | Previous / Next track |
-| `[` / `]` | Seek backward / forward 5s |
-| `-` / `=` / Media Vol Down/Up | Volume down / Volume up (5% step) |
-| `r` | Music repeat (repeat all/repeat 1) |
+| `Space` / `p` | Play / Pause |
+| `b` / `n` | Previous / Next track |
+| `[` / `]` | Seek backward / forward 5s (non-SID formats) |
+| `-` / `_` | Volume down (5% step) |
+| `=` / `+` | Volume up (5% step) |
+| `m` | Mute / Unmute |
+| `f` | Cycle live FFT sensitivity (`Very Low` / `Low` / `Default` / `High`) |
+| `r` | Music repeat (`Off` / `All` / `One`) |
 | `s` | Music shuffle |
 | `{` / `}` | Previous / Next preset |
-| `R` | Preset repeat/lock |
+| `R` | Preset repeat / lock (disables auto-advance & beat cuts) |
 | `S` | Preset shuffle |
+| `i` | Toggle info / retro bar |
+| `h` / `?` | Toggle controls help overlay (`Esc` to close) |
 | `q` / `Ctrl+C` | Quit |
 
 ## Usage
 
-```
-cargo run --release              # Loopback capture (system audio)
-cargo run --release --media ~/music/track.mp3
-cargo run --release --media ~/music/track.mp3 --preset my-shader.glsl
-cargo run --release --media ~/music/track.mp3 --preset ./shaders
+```bash
+cargo run --release                                            # Loopback capture (system audio)
+cargo run --release -- --media ~/music/track.mp3
+cargo run --release -- --media ~/music/track.mp3 --preset my-shader.glsl
+cargo run --release -- --media ~/music/track.mp3 --preset ./shaders --retro
 ```
 
 ## CLI Reference
@@ -44,17 +49,19 @@ cargo run --release --media ~/music/track.mp3 --preset ./shaders
 |-----|------|---------|-------------|
 | `--media` | Path | optional | Audio file, folder, or `.m3u` playlist |
 | `--config` | Path | optional | Path to a TOML config file |
-| `--sensitivity` | string | default | FFT sensitivity: very-low, low, default, high, or numeric value |
-| `--transition-speed` | string | random | Crossfade speed: slow (1000ms), standard (500ms), fast (200ms), random (250-1000ms), or custom ms value |
+| `--sensitivity` | string | default | FFT sensitivity: `very-low`, `low`, `default`, `high`, or numeric value |
+| `--transition-speed` | string | random | Crossfade speed: `slow` (1000ms), `standard` (500ms), `fast` (200ms), `random` (250–1000ms), or custom ms value |
 | `--refresh-rate` | u32 | 60 | Terminal output FPS (10–60) |
 | `--preset` | path | `presets` | Preset directory, single file, or shader file; aliases `--shader-dir`, `--shader` |
 | `--builtins` | toggle | on | Enable/disable built-in presets (Equaliser Bars, Spectrogram) |
-| `--preset-interval` | u64 | 15 | Preset auto-advance interval in seconds (0 = disabled) |
+| `--preset-interval` | u64 | 15 | Preset auto-advance interval in seconds (`0` = disabled) |
 | `--dev-mode` | toggle | off | Enable hot-reload file watching and error shader display |
-| `--scale` | u32 | 4 | Resolution scale multiplier (1–8) |
+| `--scale` | u32 | 1 | Resolution scale multiplier (1–8; super-sampling before TUI downsampling) |
 | `--hard-cuts` | toggle | on | Beat-triggered instant preset switches |
-| `--glitch-cuts` | toggle | off | Beat-triggered glitch effect + preset switch |
-| `--mic` | toggle | off | Microphone input capture |
+| `--glitch-cuts` | toggle | off | Beat-triggered glitch effect (750–1250ms) + instant preset switch |
+| `--songlengths` | Path | optional | Path to HVSC `Songlengths.md5` / `Songlengths.txt` for C64 SID durations |
+| `--retro` | flag | off | Retro demoscene mode: glitch beat-cuts, startup decrunch greets, flush Neon Sunset copper raster bars, mirrored live VU meters, starfield, and rotating text effects |
+| `--mic` | toggle | off | Microphone input capture instead of loopback |
 
 ## Requirements
 
@@ -83,6 +90,10 @@ t-viz --media ~/music/track.mp3 --preset p-viz-preset-pack
 ```
 
 Built-in visualizations (Equaliser Bars, Spectrogram) are always available. See the [Compatibility Guide](docs/COMPATIBILITY.md) for supported features and the [Development Guide](docs/DEVELOPMENT.md) for writing custom shaders.
+
+### Render Scale & Super-Sampling
+
+By default (`--scale 1`), `t-viz` renders shaders directly at the terminal character grid resolution (aspect-corrected), which matches the TUI aesthetic and minimizes GPU load and VRAM usage. Passing `--scale 2` through `--scale 8` renders at a higher internal resolution before downsampling to the character grid, which can slightly smooth fine lines and thin MilkDrop waveforms at the cost of higher GPU fill-rate and VRAM.
 
 ## License
 

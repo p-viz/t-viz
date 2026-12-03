@@ -29,7 +29,8 @@ pub struct BeatCutController {
 }
 
 const COOLDOWN_DURATION: Duration = Duration::from_secs(30);
-const GLITCH_DURATION: Duration = Duration::from_millis(400);
+const GLITCH_MIN_MS: u64 = 750;
+const GLITCH_MAX_MS: u64 = 1250;
 
 impl BeatCutController {
     pub fn new(mode: BeatCutMode) -> Self {
@@ -100,7 +101,8 @@ impl BeatCutController {
                     return Some((preset, BeatCutMode::HardCut));
                 }
                 BeatCutMode::GlitchCut => {
-                    self.glitch_timer = Some(GLITCH_DURATION);
+                    let glitch_ms = rand::thread_rng().gen_range(GLITCH_MIN_MS..=GLITCH_MAX_MS);
+                    self.glitch_timer = Some(Duration::from_millis(glitch_ms));
                     self.pending_preset = Some(preset);
                     return None;
                 }
@@ -175,7 +177,12 @@ mod tests {
         ctrl.window_target = Duration::from_secs(60);
         let result = ctrl.tick(Duration::ZERO, true, 10);
         assert!(result.is_none());
-        assert!(ctrl.glitch_timer.is_some());
+        let timer = ctrl.glitch_timer.expect("glitch_timer set");
+        assert!(
+            timer >= Duration::from_millis(GLITCH_MIN_MS)
+                && timer <= Duration::from_millis(GLITCH_MAX_MS),
+            "glitch timer should be in {GLITCH_MIN_MS}..={GLITCH_MAX_MS}ms, got {timer:?}"
+        );
         assert!(ctrl.pending_preset.is_some());
     }
 

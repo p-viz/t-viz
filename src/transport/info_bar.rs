@@ -491,6 +491,357 @@ pub fn preset_prefix(shader_type: &str) -> &'static str {
     }
 }
 
+const HELP_ROWS: &[(&str, &str)] = &[
+    ("Space / p", "Play / Pause"),
+    ("n / b", "Next / Previous Track"),
+    ("[ / ]", "Seek -5s / +5s (non-SID)"),
+    ("- / =", "Volume Down / Up"),
+    ("m", "Mute / Unmute"),
+    ("s / r", "Audio Shuffle / Repeat"),
+    ("{ / }", "Previous / Next Preset"),
+    ("S / R", "Preset Shuffle / Lock"),
+    ("i", "Toggle Info Bar"),
+    ("f", "Cycle FFT Sensitivity"),
+    ("h / ?", "Toggle Help (Esc to close)"),
+    ("q / Ctrl-C", "Quit"),
+];
+
+/// Render a centered modal keyboard-controls help overlay on top of `grid`.
+pub fn render_help_overlay(grid: &mut CharGrid) {
+    let gw = grid.width() as usize;
+    let gh = grid.height() as usize;
+    if gw < 24 || gh < 6 {
+        return;
+    }
+
+    let box_w = 46usize.min(gw);
+    let box_h = (HELP_ROWS.len() + 4).min(gh);
+    let left = (gw - box_w) / 2;
+    let top = (gh - box_h) / 2;
+
+    // Neon Sunset 5-color default palette:
+    // #f7f529 (title), #f79729 (descriptions), #f746d0 (keys),
+    // #c400ff (footer hint), #6721ff (border)
+    let bg = Color::Rgb {
+        r: 16,
+        g: 14,
+        b: 24,
+    };
+    let border_fg = Color::Rgb {
+        r: 103,
+        g: 33,
+        b: 255,
+    };
+    let title_fg = Color::Rgb {
+        r: 247,
+        g: 245,
+        b: 41,
+    };
+    let key_fg = Color::Rgb {
+        r: 247,
+        g: 70,
+        b: 208,
+    };
+    let desc_fg = Color::Rgb {
+        r: 247,
+        g: 151,
+        b: 41,
+    };
+    let footer_fg = Color::Rgb {
+        r: 196,
+        g: 0,
+        b: 255,
+    };
+
+    let put = |grid: &mut CharGrid, x: usize, y: usize, ch: char, fg: Color| {
+        if x < gw && y < gh {
+            grid.set_cell(
+                x as u32,
+                y as u32,
+                CharCell {
+                    character: ch,
+                    fg,
+                    bg,
+                },
+            );
+        }
+    };
+
+    // Fill background and draw border
+    for dy in 0..box_h {
+        let y = top + dy;
+        for dx in 0..box_w {
+            let x = left + dx;
+            let ch = if dy == 0 && dx == 0 {
+                '┌'
+            } else if dy == 0 && dx == box_w - 1 {
+                '┐'
+            } else if dy == box_h - 1 && dx == 0 {
+                '└'
+            } else if dy == box_h - 1 && dx == box_w - 1 {
+                '┘'
+            } else if dy == 0 || dy == box_h - 1 {
+                '─'
+            } else if dx == 0 || dx == box_w - 1 {
+                '│'
+            } else {
+                ' '
+            };
+            let fg = if ch == ' ' { desc_fg } else { border_fg };
+            put(grid, x, y, ch, fg);
+        }
+    }
+
+    // Centered title on top border
+    let title = " t-viz Controls ";
+    if box_w > title.len() + 2 {
+        let tx = left + (box_w - title.len()) / 2;
+        for (i, ch) in title.chars().enumerate() {
+            put(grid, tx + i, top, ch, title_fg);
+        }
+    }
+
+    // Key/description rows
+    let inner_max_x = left + box_w - 2;
+    let key_col = left + 2;
+    let desc_col = left + 15;
+    let max_entries = box_h.saturating_sub(4);
+    for (idx, (keys, desc)) in HELP_ROWS.iter().take(max_entries).enumerate() {
+        let y = top + 2 + idx;
+        for (i, ch) in keys.chars().enumerate() {
+            if key_col + i >= desc_col.saturating_sub(1) || key_col + i > inner_max_x {
+                break;
+            }
+            put(grid, key_col + i, y, ch, key_fg);
+        }
+        for (i, ch) in desc.chars().enumerate() {
+            if desc_col + i > inner_max_x {
+                break;
+            }
+            put(grid, desc_col + i, y, ch, desc_fg);
+        }
+    }
+
+    // Footer hint on bottom border
+    let footer = " Press h or Esc to close ";
+    if box_w > footer.len() + 2 {
+        let fx = left + (box_w - footer.len()) / 2;
+        for (i, ch) in footer.chars().enumerate() {
+            put(grid, fx + i, top + box_h - 1, ch, footer_fg);
+        }
+    }
+}
+
+/// Render a centered, g-viz-aligned transient Volume pop-up pill just above the
+/// bottom info/retro bar (`bar_rows`).
+pub fn render_volume_popup(grid: &mut CharGrid, volume: f32, bar_rows: u32) {
+    let gw = grid.width() as usize;
+    let gh = grid.height() as usize;
+    let bar_h = bar_rows as usize;
+    if gw < 28 || gh < bar_h + 5 {
+        return;
+    }
+
+    let pct = (volume.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let bar_str = format_volume_bar(volume);
+    let pct_str = if pct == 0 {
+        "MUTE".to_string()
+    } else {
+        format!("{pct:>3}%")
+    };
+    let inner_len = " Volume: ".len() + VOL_BAR_WIDTH + 2 + pct_str.len() + 1;
+    let box_w = (inner_len + 2).min(gw);
+    let box_h = 3usize;
+    let left = (gw - box_w) / 2;
+    let top = gh.saturating_sub(bar_h + box_h + 1);
+
+    let bg = Color::Rgb {
+        r: 16,
+        g: 14,
+        b: 24,
+    };
+    let border_fg = Color::Rgb {
+        r: 103,
+        g: 33,
+        b: 255,
+    };
+    let label_fg = Color::Rgb {
+        r: 247,
+        g: 151,
+        b: 41,
+    };
+    let fill_fg = Color::Rgb {
+        r: 247,
+        g: 245,
+        b: 41,
+    };
+    let empty_fg = Color::Rgb {
+        r: 68,
+        g: 52,
+        b: 108,
+    };
+    let pct_fg = Color::Rgb {
+        r: 247,
+        g: 70,
+        b: 208,
+    };
+
+    draw_popup_box(grid, left, top, box_w, box_h, bg, border_fg);
+
+    let row = top + 1;
+    let mut x = left + 2;
+    let max_x = left + box_w - 2;
+    for ch in "Volume: ".chars() {
+        if x > max_x {
+            break;
+        }
+        grid.set_cell(
+            x as u32,
+            row as u32,
+            CharCell {
+                character: ch,
+                fg: label_fg,
+                bg,
+            },
+        );
+        x += 1;
+    }
+    for ch in bar_str.chars() {
+        if x > max_x {
+            break;
+        }
+        let fg = if ch == '█' { fill_fg } else { empty_fg };
+        grid.set_cell(
+            x as u32,
+            row as u32,
+            CharCell {
+                character: ch,
+                fg,
+                bg,
+            },
+        );
+        x += 1;
+    }
+    x += 2;
+    for ch in pct_str.chars() {
+        if x > max_x {
+            break;
+        }
+        grid.set_cell(
+            x as u32,
+            row as u32,
+            CharCell {
+                character: ch,
+                fg: pct_fg,
+                bg,
+            },
+        );
+        x += 1;
+    }
+}
+
+/// Render a centered transient status pop-up pill (e.g. live FFT sensitivity)
+/// just above the bottom info/retro bar (`bar_rows`).
+pub fn render_status_popup(grid: &mut CharGrid, message: &str, bar_rows: u32) {
+    let gw = grid.width() as usize;
+    let gh = grid.height() as usize;
+    let bar_h = bar_rows as usize;
+    if gw < 24 || gh < bar_h + 5 || message.is_empty() {
+        return;
+    }
+
+    let chars: Vec<char> = message.chars().collect();
+    let box_w = (chars.len() + 4).min(gw);
+    let box_h = 3usize;
+    let left = (gw - box_w) / 2;
+    let top = gh.saturating_sub(bar_h + box_h + 1);
+
+    let bg = Color::Rgb {
+        r: 16,
+        g: 14,
+        b: 24,
+    };
+    let border_fg = Color::Rgb {
+        r: 103,
+        g: 33,
+        b: 255,
+    };
+    let text_fg = Color::Rgb {
+        r: 247,
+        g: 245,
+        b: 41,
+    };
+
+    draw_popup_box(grid, left, top, box_w, box_h, bg, border_fg);
+
+    let row = top + 1;
+    let max_x = left + box_w - 2;
+    for (i, ch) in chars.into_iter().enumerate() {
+        let x = left + 2 + i;
+        if x > max_x {
+            break;
+        }
+        grid.set_cell(
+            x as u32,
+            row as u32,
+            CharCell {
+                character: ch,
+                fg: text_fg,
+                bg,
+            },
+        );
+    }
+}
+
+fn draw_popup_box(
+    grid: &mut CharGrid,
+    left: usize,
+    top: usize,
+    box_w: usize,
+    box_h: usize,
+    bg: Color,
+    border_fg: Color,
+) {
+    let gw = grid.width() as usize;
+    let gh = grid.height() as usize;
+    for dy in 0..box_h {
+        let y = top + dy;
+        if y >= gh {
+            break;
+        }
+        for dx in 0..box_w {
+            let x = left + dx;
+            if x >= gw {
+                break;
+            }
+            let ch = if dy == 0 && dx == 0 {
+                '┌'
+            } else if dy == 0 && dx == box_w - 1 {
+                '┐'
+            } else if dy == box_h - 1 && dx == 0 {
+                '└'
+            } else if dy == box_h - 1 && dx == box_w - 1 {
+                '┘'
+            } else if dy == 0 || dy == box_h - 1 {
+                '─'
+            } else if dx == 0 || dx == box_w - 1 {
+                '│'
+            } else {
+                ' '
+            };
+            grid.set_cell(
+                x as u32,
+                y as u32,
+                CharCell {
+                    character: ch,
+                    fg: border_fg,
+                    bg,
+                },
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

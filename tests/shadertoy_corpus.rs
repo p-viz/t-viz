@@ -1328,3 +1328,84 @@ fn test_all_shadertoy_presets_render_and_classify() {
     std::fs::write(report_path, &md).expect("write report file");
     println!("\nWrote detailed markdown report to: {}", report_path);
 }
+
+#[test]
+#[ignore = "requires GPU and local preset pack"]
+fn test_ompuco_fft_clock_system_animates() {
+    let path = Path::new("../p-viz-preset-pack/shadertoy/ompuco - FFT Clock System.zip");
+    if !path.exists() {
+        eprintln!("Skipping: {} not found", path.display());
+        return;
+    }
+    let config = RenderConfig {
+        width: 320,
+        height: 180,
+        grid_width: 80,
+        grid_height: 24,
+        texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        transition_speed: t_viz::renderer::TransitionSpeed::Standard,
+        grid_refresh_rate: 60,
+        enable_profiling: false,
+    };
+    let mut renderer = match pollster::block_on(GpuRenderer::new(&config)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Skipping (no GPU): {e:?}");
+            return;
+        }
+    };
+    let mut registry = EffectRegistry::new();
+    registry.register_external(
+        "ompuco - FFT Clock System".to_string(),
+        path.to_path_buf(),
+        ShaderFormat::GlslShaderToy,
+        None,
+    );
+    renderer.set_effect_registry(registry);
+
+    // Drive active FFT bins above Buffer A's 0.4 threshold so clocks advance.
+    let mut features = AudioFeatures::default();
+    for i in 0..512 {
+        let v = 0.65 + 0.30 * ((i as f32 * 0.05).sin().abs());
+        features.bins[i] = v;
+        features.linear_bins_l[i] = v;
+        features.linear_bins_r[i] = v;
+    }
+
+    let mut pixels = vec![0u8; (config.width * config.height * 4) as usize];
+    let mut first_snap: Option<Vec<u8>> = None;
+    let mut last_snap: Option<Vec<u8>> = None;
+    for frame in 0..25 {
+        let t = frame as f32 * 0.05;
+        let _ = renderer.render_frame(&features, t, 0.05, false);
+        renderer.advance_readback_cycle();
+        if renderer.readback_pixels(&mut pixels).is_ok() && frame >= 3 {
+            if first_snap.is_none() {
+                first_snap = Some(pixels.clone());
+            }
+            last_snap = Some(pixels.clone());
+        }
+    }
+
+    let a = first_snap.expect("first readback");
+    let b = last_snap.expect("last readback");
+    let max_rgb = b
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|px| px[0].max(px[1]).max(px[2]))
+        .max()
+        .unwrap_or(0);
+    let max_diff = a
+        .iter()
+        .zip(b.iter())
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0);
+    println!("ompuco - FFT Clock System: max_rgb={max_rgb}, max_diff={max_diff}");
+    assert!(max_rgb > 10, "clocks should render non-black");
+    assert!(
+        max_diff > 15,
+        "clocks should animate across frames (got max_diff={max_diff})"
+    );
+}

@@ -63,8 +63,8 @@ pub struct Cli {
     #[arg(long, default_value = "off", value_parser = parse_toggle)]
     pub dev_mode: Toggle,
 
-    /// Resolution scale multiplier (1-8, default: 4). Higher values improve visual fidelity of fine lines/shapes but increase GPU load.
-    #[arg(long, default_value = "4")]
+    /// Resolution scale multiplier (1-8, default: 1). Higher values super-sample before TUI downsampling at increased GPU/VRAM cost.
+    #[arg(long, default_value = "1")]
     pub scale: u32,
 
     /// Enable hard cuts: beat-triggered instant preset switches (mutually exclusive with --glitch-cuts).
@@ -82,6 +82,10 @@ pub struct Cli {
     /// Path to a Songlengths.md5 / Songlengths.txt file for C64 SID duration lookup.
     #[arg(long)]
     pub songlengths: Option<String>,
+
+    /// Retro demoscene mode: glitch beat-cuts, startup decrunch greets, copper raster bars, mirrored VU meters, and rotating text effects.
+    #[arg(long, default_value_t = false)]
+    pub retro: bool,
 }
 
 /// Production clamp for preset auto-advance: 0 = disabled, 1 = smoke-test

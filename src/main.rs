@@ -149,7 +149,7 @@ fn merge_config(cli: Cli, config: Settings) -> Cli {
         } else {
             cli.dev_mode
         },
-        scale: if cli.scale == 4 {
+        scale: if cli.scale == 1 {
             config.scale.unwrap_or(cli.scale)
         } else {
             cli.scale
@@ -170,6 +170,7 @@ fn merge_config(cli: Cli, config: Settings) -> Cli {
             cli.mic
         },
         songlengths: cli.songlengths.or(config.songlengths),
+        retro: cli.retro || config.retro.unwrap_or(false),
     };
     out.preset_interval = t_viz::config::cli::clamp_preset_interval(out.preset_interval);
     out

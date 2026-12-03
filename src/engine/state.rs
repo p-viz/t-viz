@@ -293,12 +293,20 @@ impl PresetState {
     }
 }
 
-/// UI display state: info bar mode, scroll position, demo message timer.
+/// UI display state: info bar mode, scroll position, demo message timer, help overlay, retro bar, HUD popups.
 #[derive(Clone)]
 pub struct UIState {
     pub info_mode: InfoBarMode,
     pub info_scroll: u64,
     pub demo_message_frames_remaining: u32,
+    pub show_help: bool,
+    pub retro_mode: bool,
+    pub retro_intro_remaining: f32,
+    pub retro_time: f32,
+    pub volume_hud_remaining: f32,
+    pub sensitivity_hud_remaining: f32,
+    pub sensitivity_hud_label: String,
+    pub retro_audio_levels: [f32; 4],
 }
 
 impl Default for UIState {
@@ -307,6 +315,14 @@ impl Default for UIState {
             info_mode: InfoBarMode::Minimal,
             info_scroll: 0,
             demo_message_frames_remaining: 0,
+            show_help: false,
+            retro_mode: false,
+            retro_intro_remaining: 0.0,
+            retro_time: 0.0,
+            volume_hud_remaining: 0.0,
+            sensitivity_hud_remaining: 0.0,
+            sensitivity_hud_label: String::new(),
+            retro_audio_levels: [0.0; 4],
         }
     }
 }
@@ -318,6 +334,11 @@ impl UIState {
             InfoBarMode::Hidden => InfoBarMode::Minimal,
         };
         tracing::info!("Info bar mode: {:?}", self.info_mode);
+    }
+
+    pub fn toggle_help(&mut self) {
+        self.show_help = !self.show_help;
+        tracing::info!("Help overlay: {}", self.show_help);
     }
 }
 

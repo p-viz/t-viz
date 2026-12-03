@@ -49,6 +49,7 @@ pub struct Settings {
     pub glitch_cuts: Option<Toggle>,
     pub mic: Option<Toggle>,
     pub songlengths: Option<String>,
+    pub retro: Option<bool>,
 }
 
 impl Settings {

@@ -5,7 +5,6 @@ use std::time::Duration;
 #[derive(Debug, PartialEq)]
 pub enum KeyEvent {
     PlayPause,
-    Stop,
     Quit,
     SeekForward,
     SeekBackward,
@@ -13,7 +12,11 @@ pub enum KeyEvent {
     PreviousTrack,
     VolumeUp,
     VolumeDown,
+    ToggleMute,
     ToggleInfo,
+    ToggleHelp,
+    Dismiss,
+    CycleSensitivity,
     ToggleShuffle,
     ToggleRepeat,
     PresetLock,
@@ -72,35 +75,34 @@ impl KeyboardInput {
     /// In essence quit, info and audio commands will use lowercase characters and preset commands will use uppercase characters
     /// Special character may differ by keyoard layout, this system is UK layout so [ becomes { which is what the mappings follow
     /// Key mappings:
-    /// - 'p' → PlayPause
-    /// - '-' / '_' → VolumeDown
-    /// - '=' / '+' → VolumeUp
+    /// - 'Space' / 'p' → PlayPause
+    /// - '-' / '_' → VolumeDown, '=' / '+' → VolumeUp, 'm' → ToggleMute
     /// - 'r' → ToggleRepeat, 'R' → PresetRepeat
     /// - 's' → ToggleShuffle, 'S' → PresetShuffle
     /// - '[' → SeekBackward, '{' → PresetPrev
     /// - ']' → SeekForward, '}' → PresetNext
-    /// - 'n' → NextTrack
-    /// - 'b' → PreviousTrack
-    /// - 'q' → Quit, 'Ctrl-c' → Quit
+    /// - 'n' → NextTrack, 'b' → PreviousTrack
+    /// - 'i' → ToggleInfo, 'h' / '?' → ToggleHelp, 'Esc' → Dismiss
+    /// - 'q' / 'Ctrl-c' → Quit
     fn map_key(&self, code: KeyCode, modifiers: KeyModifiers) -> Option<KeyEvent> {
         match (code, modifiers) {
-            // PlayPause for audio
+            // PlayPause for audio (Space primary, 'p' alias)
+            (KeyCode::Char(' '), KeyModifiers::NONE) => Some(KeyEvent::PlayPause),
             (KeyCode::Char('p'), KeyModifiers::NONE) => Some(KeyEvent::PlayPause),
 
-            // Volume controls (- / _ -> VolumeDown, = / + -> VolumeUp)
+            // Volume & mute controls (- / _ -> VolumeDown, = / + -> VolumeUp, m -> ToggleMute)
             (KeyCode::Char('-'), KeyModifiers::NONE) => Some(KeyEvent::VolumeDown),
             (KeyCode::Char('_'), _) => Some(KeyEvent::VolumeDown),
             (KeyCode::Char('='), KeyModifiers::NONE) => Some(KeyEvent::VolumeUp),
             (KeyCode::Char('+'), _) => Some(KeyEvent::VolumeUp),
+            (KeyCode::Char('m'), KeyModifiers::NONE) => Some(KeyEvent::ToggleMute),
 
             // Audio shuffle (PRES-03) — remapped from 'z' to 's'
             (KeyCode::Char('s'), KeyModifiers::NONE) => Some(KeyEvent::ToggleShuffle),
             // Quit mapped to q and ctrl-c
             (KeyCode::Char('q'), KeyModifiers::NONE) => Some(KeyEvent::Quit),
             (KeyCode::Char('c'), KeyModifiers::CONTROL) => Some(KeyEvent::Quit),
-            // Seek controls (AUDIO-04) keeping Right and Left for now but expect to remove on the future to reduce number of controls
-            (KeyCode::Right, KeyModifiers::NONE) => Some(KeyEvent::SeekForward),
-            (KeyCode::Left, KeyModifiers::NONE) => Some(KeyEvent::SeekBackward),
+            // Seek controls (AUDIO-04): '[' / ']' only (matching g-viz)
             (KeyCode::Char(']'), KeyModifiers::NONE) => Some(KeyEvent::SeekForward),
             (KeyCode::Char('['), KeyModifiers::NONE) => Some(KeyEvent::SeekBackward),
             // Playlist navigation (PLAY-03)
@@ -108,6 +110,12 @@ impl KeyboardInput {
             (KeyCode::Char('b'), KeyModifiers::NONE) => Some(KeyEvent::PreviousTrack),
             // Info bar toggle (INFO-02) i
             (KeyCode::Char('i'), KeyModifiers::NONE) => Some(KeyEvent::ToggleInfo),
+            // Help overlay toggle h / ? and Esc dismiss
+            (KeyCode::Char('h'), KeyModifiers::NONE) => Some(KeyEvent::ToggleHelp),
+            (KeyCode::Char('?'), _) => Some(KeyEvent::ToggleHelp),
+            (KeyCode::Esc, KeyModifiers::NONE) => Some(KeyEvent::Dismiss),
+            // Live FFT sensitivity cycle (Very Low -> Low -> Default -> High)
+            (KeyCode::Char('f'), KeyModifiers::NONE) => Some(KeyEvent::CycleSensitivity),
             // Repeat cycle (REPEAT-01)
             (KeyCode::Char('r'), KeyModifiers::NONE) => Some(KeyEvent::ToggleRepeat),
             // Preset lock (PRES-02) R
@@ -178,14 +186,16 @@ mod tests {
     fn test_key_event_types_exist() {
         assert!(matches!(KeyEvent::Quit, KeyEvent::Quit));
         assert!(matches!(KeyEvent::PlayPause, KeyEvent::PlayPause));
-        assert!(matches!(KeyEvent::Stop, KeyEvent::Stop));
         assert!(matches!(KeyEvent::SeekForward, KeyEvent::SeekForward));
         assert!(matches!(KeyEvent::SeekBackward, KeyEvent::SeekBackward));
         assert!(matches!(KeyEvent::NextTrack, KeyEvent::NextTrack));
         assert!(matches!(KeyEvent::PreviousTrack, KeyEvent::PreviousTrack));
         assert!(matches!(KeyEvent::VolumeUp, KeyEvent::VolumeUp));
         assert!(matches!(KeyEvent::VolumeDown, KeyEvent::VolumeDown));
+        assert!(matches!(KeyEvent::ToggleMute, KeyEvent::ToggleMute));
         assert!(matches!(KeyEvent::ToggleInfo, KeyEvent::ToggleInfo));
+        assert!(matches!(KeyEvent::ToggleHelp, KeyEvent::ToggleHelp));
+        assert!(matches!(KeyEvent::Dismiss, KeyEvent::Dismiss));
         assert!(matches!(KeyEvent::ToggleShuffle, KeyEvent::ToggleShuffle));
         assert!(matches!(KeyEvent::ToggleRepeat, KeyEvent::ToggleRepeat));
         assert!(matches!(KeyEvent::PresetLock, KeyEvent::PresetLock));
@@ -198,9 +208,40 @@ mod tests {
     fn test_map_key_play_pause() {
         let input = KeyboardInput::new();
         assert_eq!(
+            input.map_key(KeyCode::Char(' '), KeyModifiers::NONE),
+            Some(KeyEvent::PlayPause)
+        );
+        assert_eq!(
             input.map_key(KeyCode::Char('p'), KeyModifiers::NONE),
             Some(KeyEvent::PlayPause)
         );
+    }
+
+    #[test]
+    fn test_map_key_mute_help_and_arrows_removed() {
+        let input = KeyboardInput::new();
+        assert_eq!(
+            input.map_key(KeyCode::Char('m'), KeyModifiers::NONE),
+            Some(KeyEvent::ToggleMute)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Char('h'), KeyModifiers::NONE),
+            Some(KeyEvent::ToggleHelp)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Char('?'), KeyModifiers::SHIFT),
+            Some(KeyEvent::ToggleHelp)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Esc, KeyModifiers::NONE),
+            Some(KeyEvent::Dismiss)
+        );
+        assert_eq!(
+            input.map_key(KeyCode::Char('f'), KeyModifiers::NONE),
+            Some(KeyEvent::CycleSensitivity)
+        );
+        assert_eq!(input.map_key(KeyCode::Left, KeyModifiers::NONE), None);
+        assert_eq!(input.map_key(KeyCode::Right, KeyModifiers::NONE), None);
     }
 
     #[test]

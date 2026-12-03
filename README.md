@@ -66,8 +66,37 @@ cargo run --release -- --media ~/music/track.mp3 --preset ./shaders --retro
 ## Requirements
 
 - **Terminal**: Windows Terminal, WezTerm, or any modern terminal with GPU/cursor rendering support
-- **GPU**: Vulkan 1.1+ / DirectX 12 compatible graphics hardware
+- **GPU**: Vulkan 1.1+ / DirectX 12 / OpenGL 3.3+ compatible graphics hardware
 - **Rust**: Latest stable toolchain
+
+### WSL3 / WSLg Support
+
+`t-viz` runs on WSL3/WSLg with hardware GPU acceleration via Mesa's `d3d12` OpenGL driver and WSLg's PulseAudio bridge:
+
+- **GPU acceleration:** Stock Ubuntu `mesa-vulkan-drivers` does not include a hardware Vulkan ICD for WSL (so Vulkan falls back to `llvmpipe`). Launch with Mesa's D3D12 driver to use your host GPU via OpenGL/GLES:
+  ```bash
+  GALLIUM_DRIVER=d3d12 t-viz --media ~/music/track.mp3 --preset p-viz-preset-pack
+  ```
+  (You can also pass `WGPU_BACKEND=gl` explicitly.) Add your user to `video` and `render` (`sudo usermod -aG video,render $USER`, then `wsl --shutdown` from Windows) to silence `/dev/dri` permission warnings. Because OpenGL shares a single context lock across threads, background prefetch runs CPU-only on `Backend::Gl` and GL pipeline compilation runs on the main thread — heavy MilkDrop presets may show a brief micro-pause right before a transition.
+- **Audio playback & mic capture:** `cpal` uses ALSA on Linux. Route ALSA `default` to WSLg's PulseAudio server (`PULSE_SERVER=unix:/mnt/wslg/PulseServer`) rather than a local PipeWire `Dummy Output`:
+  ```bash
+  sudo apt remove pipewire-alsa   # if installed — prevents ALSA routing to PipeWire Dummy Output
+  sudo apt install libasound2-plugins pulseaudio-utils
+  ```
+  Create `~/.asoundrc` if ALSA has no `default` PCM:
+  ```alsa
+  pcm.!default {
+      type pulse
+      hint {
+          show on
+          description "Default ALSA Output (currently PulseAudio Sound Server)"
+      }
+  }
+  ctl.!default {
+      type pulse
+  }
+  ```
+- **Loopback audio:** Windows host system audio loopback is not bridged into WSLg. Use local file playback (`--media`) or microphone capture (`--mic on`), or run `t-viz` natively on Windows/Linux for system loopback.
 
 ## Architecture
 

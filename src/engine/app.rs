@@ -598,7 +598,7 @@ impl VisualizerApp {
                 .unwrap_or_else(|e| e.into_inner());
             if let Some(ref reg) = *guard {
                 (
-                    reg.is_cached(pending.target),
+                    reg.is_ready_for_switch(pending.target),
                     reg.is_in_flight(pending.target),
                 )
             } else {

@@ -149,11 +149,45 @@ struct PendingTransition {
     mode: u32,
 }
 
+#[cfg(target_os = "linux")]
+fn pin_loaded_gl_driver_libs() {
+    use std::ffi::{CStr, c_char, c_int, c_void};
+
+    // Standard Linux/glibc dlopen flags (from <dlfcn.h>).
+    const RTLD_LAZY: c_int = 0x00001;
+    const RTLD_NOLOAD: c_int = 0x00004;
+    const RTLD_NODELETE: c_int = 0x01000;
+
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+    }
+
+    // On WSLg with Mesa's `d3d12` Gallium driver, the D3D12/UMD libraries
+    // register pthread TLS destructors. Because `t-viz` runs on a spawned
+    // thread (`visualizer-main`) and `wgpu-hal` dynamically loads/unloads
+    // `libEGL.so.1`, `dlclose` on teardown can unmap those DSOs before glibc
+    // runs thread-exit TLS destructors, causing a SIGSEGV on exit. Promoting
+    // already-loaded EGL/D3D12 DSOs to `RTLD_NODELETE` prevents unmapping
+    // while remaining a no-op for libraries that are not loaded.
+    const LIBS: &[&CStr] = &[
+        c"libEGL.so.1",
+        c"libEGL_mesa.so.0",
+        c"libd3d12.so",
+        c"libd3d12core.so",
+        c"libdxcore.so",
+        c"libnvwgf2umx.so",
+    ];
+
+    for lib in LIBS {
+        // SAFETY: `RTLD_NOLOAD | RTLD_NODELETE` only marks an already-loaded
+        // shared object as non-unmappable and never loads new code.
+        unsafe {
+            let _ = dlopen(lib.as_ptr(), RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE);
+        }
+    }
+}
+
 pub struct GpuRenderer {
-    pub instance: wgpu::Instance,
-    pub adapter: wgpu::Adapter,
-    pub device: Arc<wgpu::Device>,
-    pub queue: Arc<wgpu::Queue>,
     pub config: RenderConfig,
     pub render_target: RenderTexture,
     pub feedback_target: RenderTexture,
@@ -186,22 +220,22 @@ pub struct GpuRenderer {
     pub timestamp_period: f32,
     pub frame_query_index: u32,
     pub profiling_enabled: bool,
+    // Drop GPU resources before queue/device/adapter/instance so EGL/Vulkan
+    // teardown runs in valid dependency order.
+    pub queue: Arc<wgpu::Queue>,
+    pub device: Arc<wgpu::Device>,
+    pub adapter: wgpu::Adapter,
+    pub instance: wgpu::Instance,
 }
 
 impl GpuRenderer {
     pub async fn new(config: &RenderConfig) -> Result<Self, GpuError> {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         #[cfg(target_os = "linux")]
-        let flags = wgpu::InstanceFlags::default() | wgpu::InstanceFlags::DISCARD_HAL_LABELS;
-        #[cfg(not(target_os = "linux"))]
-        let flags = wgpu::InstanceFlags::default();
-
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            flags,
-            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
-            backend_options: wgpu::BackendOptions::default(),
-            display: None,
-        });
+        {
+            desc.flags |= wgpu::InstanceFlags::DISCARD_HAL_LABELS;
+        }
+        let instance = wgpu::Instance::new(desc);
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -214,6 +248,10 @@ impl GpuRenderer {
             .map_err(|_| GpuError::NoAdapter)?;
 
         let info = adapter.get_info();
+        #[cfg(target_os = "linux")]
+        if info.backend == wgpu::Backend::Gl {
+            pin_loaded_gl_driver_libs();
+        }
         tracing::info!(
             "Using GPU adapter: {} ({:?}) on backend {:?}",
             info.name,
@@ -244,11 +282,17 @@ impl GpuRenderer {
             required_features |= wgpu::Features::FLOAT32_FILTERABLE;
         }
 
+        let required_limits = if info.backend == wgpu::Backend::Gl {
+            adapter.limits()
+        } else {
+            wgpu::Limits::default()
+        };
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Visualizer Device"),
                 required_features,
-                required_limits: wgpu::Limits::default(),
+                required_limits,
                 // Limit sub-allocated block sizes to 16 MB..64 MB (matching g-viz)
                 // to prevent wgpu-hal's Performance hint from reserving 256 MB+ blocks.
                 memory_hints: wgpu::MemoryHints::Manual {
@@ -355,7 +399,12 @@ impl GpuRenderer {
         })
     }
 
-    pub fn set_effect_registry(&mut self, registry: EffectRegistry) {
+    pub fn supports_background_gpu_compile(&self) -> bool {
+        self.adapter.get_info().backend != wgpu::Backend::Gl
+    }
+
+    pub fn set_effect_registry(&mut self, mut registry: EffectRegistry) {
+        registry.set_background_gpu_compile(self.supports_background_gpu_compile());
         *self.effects.lock().unwrap_or_else(|e| e.into_inner()) = Some(registry);
     }
 
@@ -1140,28 +1189,28 @@ impl GpuRenderer {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .is_some_and(|r| r.is_cached(index))
+            .is_some_and(|r| r.is_ready_for_switch(index))
     }
 
-    /// Poll a deferred transition: if the pending target is now cached,
+    /// Poll a deferred transition: if the pending target is now ready,
     /// promote it to a real `TransitionState`. Call once per frame before
     /// `render_frame`.
     pub fn poll_pending_transition(&mut self) -> bool {
         let Some(pending) = self.pending_transition.clone() else {
             return false;
         };
-        let (cached, in_flight) = {
+        let (ready, in_flight) = {
             let guard = self.effects.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ref reg) = *guard {
                 (
-                    reg.is_cached(pending.new_effect_index),
+                    reg.is_ready_for_switch(pending.new_effect_index),
                     reg.is_in_flight(pending.new_effect_index),
                 )
             } else {
                 (false, false)
             }
         };
-        if !cached {
+        if !ready {
             if !in_flight {
                 tracing::warn!(
                     "Deferred transition to {} aborted (compile failed in background); remaining on current preset",
@@ -1171,8 +1220,36 @@ impl GpuRenderer {
             }
             return false;
         }
-        // Cache ready — materialize the crossfade without re-triggering prefetch.
+        // Cache/CPU-prep ready — materialize the crossfade without re-triggering prefetch.
         self.pending_transition = None;
+        let (new_is_multi_pass, old_is_multi_pass) = {
+            if let Ok(mut guard) = self.effects.lock()
+                && let Some(ref mut reg) = *guard
+            {
+                let new_mp = match reg.get_or_compile_effect(
+                    pending.new_effect_index,
+                    &self.device,
+                    &self.config,
+                ) {
+                    Ok(e) => e.is_multi_pass(),
+                    Err(e) => {
+                        tracing::warn!(
+                            "Deferred transition to {} aborted (main-thread GPU compile failed: {}); remaining on current preset",
+                            pending.new_effect_index,
+                            e
+                        );
+                        return false;
+                    }
+                };
+                let old_mp = reg
+                    .get_or_compile_effect(pending.old_effect_index, &self.device, &self.config)
+                    .map(|e| e.is_multi_pass())
+                    .unwrap_or(false);
+                (new_mp, old_mp)
+            } else {
+                (false, false)
+            }
+        };
         let mut t = TransitionState::new(
             &self.device,
             &self.config,
@@ -1184,20 +1261,8 @@ impl GpuRenderer {
             pending.duration,
             pending.mode,
         );
-        if let Ok(mut guard) = self.effects.lock()
-            && let Some(ref mut reg) = *guard
-        {
-            if let Ok(e) =
-                reg.get_or_compile_effect(pending.new_effect_index, &self.device, &self.config)
-            {
-                t.new_is_multi_pass = e.is_multi_pass();
-            }
-            if let Ok(e) =
-                reg.get_or_compile_effect(pending.old_effect_index, &self.device, &self.config)
-            {
-                t.old_is_multi_pass = e.is_multi_pass();
-            }
-        }
+        t.new_is_multi_pass = new_is_multi_pass;
+        t.old_is_multi_pass = old_is_multi_pass;
         self.transition = Some(t);
         tracing::info!(
             "Deferred transition to {} now ready — crossfading",
@@ -1229,7 +1294,7 @@ impl GpuRenderer {
             if let Ok(guard) = self.effects.lock()
                 && let Some(reg) = guard.as_ref()
             {
-                if reg.is_cached(new_effect_index) {
+                if reg.is_ready_for_switch(new_effect_index) {
                     false
                 } else {
                     // Defer only for file-backed presets (MilkDrop/ShaderToy/ISF)

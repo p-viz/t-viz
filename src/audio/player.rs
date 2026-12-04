@@ -205,12 +205,12 @@ impl AudioPlayer {
         );
 
         // Linux: use PulseAudio/PipeWire monitor source via parec.
-        // On WSL2, loopback is unsupported due to virtualization limitations.
+        // On WSL, Windows host loopback is unsupported due to virtualization limitations.
         #[cfg(target_os = "linux")]
         {
             if Self::is_wsl() {
                 Err(PlayerError::Config(
-                    "Loopback capture is not supported on WSL2 due to virtualization limitations. \
+                    "Loopback capture is not supported on WSL due to virtualization limitations. \
                      Please run t-viz natively on Windows or native Linux, or use microphone input (--mic)."
                         .to_string(),
                 ))

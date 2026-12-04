@@ -71,6 +71,15 @@ struct PendingPresetSwitch {
     mode: u32,
 }
 
+/// Deferred audio source held back while `--retro` plays the Fairlight startup
+/// intro sound + decrunch greets, then started right as the first preset kicks in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingRetroAudio {
+    Playlist,
+    Mic,
+    Loopback,
+}
+
 pub struct VisualizerApp {
     pub(crate) cli: Cli,
     pub(crate) keyboard: KeyboardInput,
@@ -87,6 +96,7 @@ pub struct VisualizerApp {
     _watcher_thread: Option<std::thread::JoinHandle<()>>,
     pub(crate) shader_time: f32,
     pending_preset: Option<PendingPresetSwitch>,
+    pending_retro_audio: Option<PendingRetroAudio>,
 }
 
 impl Drop for VisualizerApp {
@@ -125,7 +135,10 @@ impl VisualizerApp {
         let preset_interval = Duration::from_secs(clamped);
         state.preset.preset_interval = preset_interval;
 
-        // Load from --media flag, start mic input, start loopback by default, or fall back to demo mode
+        // Load from --media flag, start mic input, start loopback by default, or fall back to demo mode.
+        // In `--retro` mode we validate/queue the source up front so bad paths fail fast,
+        // then defer starting it until the Fairlight intro sound + decrunch finishes.
+        let mut pending_retro_audio: Option<PendingRetroAudio> = None;
         if let Some(ref path) = cli.media {
             if cli.mic.is_on() {
                 tracing::warn!("--mic ignored: --media takes precedence");
@@ -147,8 +160,12 @@ impl VisualizerApp {
                     .into());
                 }
                 state.set_playlist(files);
-                let first = state.playlist.playlist[0].clone();
-                load_and_play_track(&mut state, &mut audio, &first, false)?;
+                if cli.retro {
+                    pending_retro_audio = Some(PendingRetroAudio::Playlist);
+                } else {
+                    let first = state.playlist.playlist[0].clone();
+                    load_and_play_track(&mut state, &mut audio, &first, false)?;
+                }
             } else {
                 let ext = path
                     .extension()
@@ -166,17 +183,26 @@ impl VisualizerApp {
                         .into());
                     }
                     state.set_playlist(files);
-                    let first = state.playlist.playlist[0].clone();
-                    load_and_play_track(&mut state, &mut audio, &first, false)?;
+                    if cli.retro {
+                        pending_retro_audio = Some(PendingRetroAudio::Playlist);
+                    } else {
+                        let first = state.playlist.playlist[0].clone();
+                        load_and_play_track(&mut state, &mut audio, &first, false)?;
+                    }
                 } else {
                     let file_path = path.to_string_lossy().to_string();
                     state.set_playlist(vec![file_path.clone()]);
-                    load_and_play_track(&mut state, &mut audio, &file_path, false)?;
+                    if cli.retro {
+                        pending_retro_audio = Some(PendingRetroAudio::Playlist);
+                    } else {
+                        load_and_play_track(&mut state, &mut audio, &file_path, false)?;
+                    }
                 }
             }
         } else if cli.mic.is_on() {
-            // Mic input capture
-            if let Err(e) = audio.start_mic_input() {
+            if cli.retro {
+                pending_retro_audio = Some(PendingRetroAudio::Mic);
+            } else if let Err(e) = audio.start_mic_input() {
                 tracing::error!("Failed to start mic input: {}", e);
                 state.transition(AppState::Playing);
                 state.core.is_mic = false;
@@ -188,6 +214,8 @@ impl VisualizerApp {
                 state.core.is_mic = true;
                 tracing::info!("Mic input started");
             }
+        } else if cli.retro {
+            pending_retro_audio = Some(PendingRetroAudio::Loopback);
         } else {
             // Default: loopback capture
             if let Err(e) = audio.start_loopback() {
@@ -494,6 +522,7 @@ impl VisualizerApp {
         if cli.retro {
             state.ui.retro_mode = true;
             state.ui.retro_intro_remaining = crate::transport::retro_bar::RETRO_INTRO_GLITCH_SECS;
+            state.transition(AppState::Playing);
             tracing::info!("Retro demoscene mode active");
         }
 
@@ -502,6 +531,34 @@ impl VisualizerApp {
             let mut glitch_effect = crate::vis::glitch::GlitchCutEffect::new();
             glitch_effect.init(&gpu_renderer.device, &gpu_renderer.config);
             gpu_renderer.set_glitch_cut_effect(Box::new(glitch_effect));
+        }
+
+        // Start the embedded Fairlight intro MOD right after GPU/preset init so audio
+        // and the startup decrunch greets begin in lock-step at t=0.
+        if cli.retro {
+            match audio.load_tracker_bytes(
+                crate::transport::retro_bar::FAIRLIGHT_INTRO_MOD,
+                Some("mod"),
+                "fairlight.mod",
+            ) {
+                Ok(fmt) => {
+                    if let Some(dur) = duration_from_format(&fmt) {
+                        let secs = dur.as_secs_f32();
+                        if secs > 0.5 {
+                            state.ui.retro_intro_remaining = secs;
+                        }
+                    }
+                    if let Err(e) = audio.play() {
+                        tracing::warn!(
+                            "Failed to play Fairlight intro audio (running silent intro): {}",
+                            e
+                        );
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to load Fairlight intro MOD: {}", e);
+                }
+            }
         }
 
         if preset_interval.as_secs() > 0 {
@@ -529,6 +586,7 @@ impl VisualizerApp {
             _watcher_thread: watcher_thread,
             shader_time: 0.0,
             pending_preset: None,
+            pending_retro_audio,
         })
     }
 
@@ -659,7 +717,67 @@ impl VisualizerApp {
         }
     }
 
+    /// Kick off the deferred media / mic / loopback audio source once the
+    /// `--retro` Fairlight intro completes.
+    fn finish_retro_intro_audio(&mut self) {
+        let Some(pending) = self.pending_retro_audio.take() else {
+            return;
+        };
+        self.audio.stop();
+        self.audio.fft_consumer_drain();
+        self.audio_analysis.left_history.fill(0.0);
+        self.audio_analysis.right_history.fill(0.0);
+        self.state.core.elapsed = Duration::ZERO;
+        self.state.preset.last_preset_advance = Instant::now();
+
+        match pending {
+            PendingRetroAudio::Playlist => {
+                if let Some(first) = self.state.playlist.playlist.first().cloned()
+                    && let Err(e) =
+                        load_and_play_track(&mut self.state, &mut self.audio, &first, true)
+                {
+                    tracing::error!("Failed to start deferred media after retro intro: {}", e);
+                    self.state.transition(AppState::Paused);
+                }
+            }
+            PendingRetroAudio::Mic => {
+                if let Err(e) = self.audio.start_mic_input() {
+                    tracing::error!("Failed to start mic input: {}", e);
+                    self.state.transition(AppState::Playing);
+                    self.state.core.is_mic = false;
+                    self.state.core.is_demo = true;
+                    self.state.ui.demo_message_frames_remaining = 180;
+                    tracing::info!("No mic device available — running in demo mode");
+                } else {
+                    self.state.transition(AppState::Playing);
+                    self.state.core.is_mic = true;
+                    tracing::info!("Mic input started");
+                }
+            }
+            PendingRetroAudio::Loopback => {
+                if let Err(e) = self.audio.start_loopback() {
+                    tracing::error!("Failed to start loopback: {}", e);
+                    self.state.transition(AppState::Playing);
+                    self.state.core.is_loopback = false;
+                    self.state.core.is_demo = true;
+                    self.state.ui.demo_message_frames_remaining = 180;
+                    tracing::info!("No audio device available — running in demo mode");
+                } else {
+                    self.state.transition(AppState::Playing);
+                    self.state.core.is_loopback = true;
+                    tracing::info!("Loopback capture started");
+                }
+            }
+        }
+    }
+
     pub fn handle_inputs(&mut self, dt: f32) -> bool {
+        // When the --retro startup intro finishes, kick in the user's audio & first preset.
+        if self.state.ui.retro_intro_remaining <= 0.0 && self.pending_retro_audio.is_some() {
+            self.finish_retro_intro_audio();
+        }
+        let in_retro_intro = self.state.ui.retro_intro_remaining > 0.0;
+
         // Promote any deferred preset switch whose background compile finished.
         self.poll_pending_preset();
         let key_event = self.keyboard.poll();
@@ -702,7 +820,7 @@ impl VisualizerApp {
         if let Some(key_event) = key_event {
             match key_event {
                 KeyEvent::PlayPause => {
-                    if self.state.core.is_loopback || self.state.core.is_mic {
+                    if in_retro_intro || self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else if self.state.core.app_state == AppState::Playing {
                         self.audio.pause();
@@ -750,7 +868,7 @@ impl VisualizerApp {
                     return false;
                 }
                 KeyEvent::SeekForward => {
-                    if self.state.core.is_loopback || self.state.core.is_mic {
+                    if in_retro_intro || self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else {
                         let seek_delta = Duration::from_secs(5);
@@ -776,7 +894,7 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::SeekBackward => {
-                    if self.state.core.is_loopback || self.state.core.is_mic {
+                    if in_retro_intro || self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else {
                         let seek_delta = Duration::from_secs(5);
@@ -808,7 +926,7 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::NextTrack => {
-                    if self.state.core.is_loopback || self.state.core.is_mic {
+                    if in_retro_intro || self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else if self.state.has_playlist()
                         && let Some(next_path) = self.state.next_track()
@@ -824,7 +942,7 @@ impl VisualizerApp {
                     }
                 }
                 KeyEvent::PreviousTrack => {
-                    if self.state.core.is_loopback || self.state.core.is_mic {
+                    if in_retro_intro || self.state.core.is_loopback || self.state.core.is_mic {
                         // No-Op
                     } else if self.state.has_playlist()
                         && let Some(track_path) = self.state.previous_track()
@@ -1061,8 +1179,12 @@ impl VisualizerApp {
             self.state.beat_cuts.pending_preset = None;
         }
 
-        // Auto-advance track
-        if self.state.has_playlist() && self.audio.track_ended() {
+        // Auto-advance track (never during the --retro startup intro sound)
+        if !in_retro_intro
+            && self.pending_retro_audio.is_none()
+            && self.state.has_playlist()
+            && self.audio.track_ended()
+        {
             tracing::info!("Track ended — advancing to next track");
             if let Some(next_path) = self.state.next_track() {
                 self.audio.stop();

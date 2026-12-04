@@ -36,7 +36,7 @@ pub fn process_frame(ctx: FrameContext) -> bool {
     let dt = ctx.delta.as_secs_f32();
     let app: &mut VisualizerApp = ctx.app;
 
-    if app.state.core.app_state == AppState::Playing {
+    if app.state.core.app_state == AppState::Playing && app.state.ui.retro_intro_remaining <= 0.0 {
         app.state.advance_time(ctx.delta);
     }
     app.shader_time += dt;
@@ -774,7 +774,6 @@ impl VisualizerApp {
                         self.state.core.is_mic,
                         self.state.core.is_demo,
                         self.state.ui.demo_message_frames_remaining,
-                        self.audio.volume(),
                     );
                 }
                 if self.state.ui.show_help {

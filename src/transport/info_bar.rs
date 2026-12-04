@@ -49,7 +49,6 @@ pub fn render_info_bar(
     is_mic: bool,
     is_demo: bool,
     demo_message_frames: u32,
-    volume: f32,
 ) {
     let gh = grid.height();
     let gw = grid.width() as usize;
@@ -317,7 +316,7 @@ pub fn render_info_bar(
         audio_suffix = format!(" {}  TIME-BASED", play_indicator);
     }
 
-    // Codec info and volume indicator on main bar's far right — single-height bar.
+    // Codec, sample rate, and channel readout on main bar's far right — matching g-viz.
     // Appended before suffix sizing so middle truncation accounts for the extra suffix.
     if !is_loopback
         && !is_mic
@@ -329,8 +328,8 @@ pub fn render_info_bar(
         } else {
             &fmt.codec_name
         };
-        let vol_bar = format_volume_bar(volume);
-        let codec_part = format!("  {}  |  Vol: {} ", codec, vol_bar);
+        let channels = format_channels(fmt.channels);
+        let codec_part = format!("  {}  |  {} Hz  |  {} ", codec, fmt.sample_rate, channels);
         audio_suffix.push_str(&codec_part);
     }
 
@@ -450,6 +449,16 @@ fn scroll_text(text: &str, max_len: usize, scroll_frame: u64, buf: &mut String) 
         .map(|(i, _)| i)
         .unwrap_or(text.len());
     buf.push_str(&text[start_byte..end_byte]);
+}
+
+fn format_channels(channels: u16) -> &'static str {
+    match channels {
+        1 => "Mono",
+        2 => "Stereo",
+        6 => "5.1",
+        8 => "7.1",
+        _ => "Channels",
+    }
 }
 
 fn guess_codec(filename: &str) -> &'static str {
@@ -857,7 +866,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_info_bar_with_volume_bar() {
+    fn test_render_info_bar_with_format_info() {
         let mut grid = CharGrid::new(120, 1);
         let format = AudioFormat {
             sample_rate: 44100,
@@ -889,16 +898,13 @@ mod tests {
             false,
             false,
             0,
-            0.5,
         );
 
         let row_text: String = grid.cells().iter().map(|c| c.character).collect();
-        // Check that format indicator and Vol: with 10-char bar are rendered
-        assert!(row_text.contains("FLAC"));
-        assert!(row_text.contains("Vol: █████░░░░░"));
-        // Check that sample rate and channels are NOT present
-        assert!(!row_text.contains("44100 Hz"));
-        assert!(!row_text.contains("Stereo"));
+        // Check that codec, sample rate, and channels with separators are rendered (g-viz parity)
+        assert!(row_text.contains("FLAC  |  44100 Hz  |  Stereo"));
+        // Volume bar is now in the pop-up HUD only, not the static info bar
+        assert!(!row_text.contains("Vol:"));
         // Check that time without progress bar is rendered
         assert!(row_text.contains("00:30 / 02:00"));
     }

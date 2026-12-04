@@ -23,14 +23,19 @@ use crate::audio::TrackMeta;
 use crate::engine::state::{InfoBarMode, PresetRepeatMode, RepeatMode};
 use crate::transport::grid::{CharCell, CharGrid};
 
-/// Duration (in seconds) that each intro greets line displays (3 × 4.5s = 13.5s).
-const GREETS_SEGMENT_SECS: f32 = 4.5;
+/// Embedded single-pattern (Order 0 / Pattern 9) Amiga ProTracker Fairlight
+/// cracktro intro sound (2.2 KB, 7.72s).
+pub const FAIRLIGHT_INTRO_MOD: &[u8] = include_bytes!("../../assets/fairlight.mod");
 
-/// Total duration (in seconds) of the startup greets sequence.
-pub const RETRO_GREETS_SECS: f32 = GREETS_SEGMENT_SECS * 3.0;
+/// Total duration (in seconds) of the startup greets sequence, timed directly
+/// to the embedded Fairlight intro MOD (~7.72s).
+pub const RETRO_GREETS_SECS: f32 = 7.72;
+
+/// Duration (in seconds) that each of the 3 intro greets lines displays.
+const GREETS_SEGMENT_SECS: f32 = RETRO_GREETS_SECS / 3.0;
 
 /// Duration (in seconds) that the startup glitch shader runs in `--retro` mode:
-/// stays active throughout the entire intro greets sequence.
+/// stays active throughout the entire intro greets & Fairlight sound sequence.
 pub const RETRO_INTRO_GLITCH_SECS: f32 = RETRO_GREETS_SECS;
 
 /// Interval (in seconds) between automatic text-effect switches.

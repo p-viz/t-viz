@@ -279,4 +279,34 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }
+
+    #[test]
+    fn test_embedded_fairlight_intro_mod_decodes_cleanly() {
+        let data = crate::transport::retro_bar::FAIRLIGHT_INTRO_MOD;
+        let (mut loaded, meta) =
+            TrackerBackend::load_bytes(data, Some("mod"), "fairlight.mod").expect("load mod");
+        assert_eq!(meta.title, "Fairlight Intro");
+        assert_eq!(loaded.format.codec_name, "MOD");
+        let dur = loaded.format.total_samples as f64 / loaded.format.sample_rate as f64;
+        assert!(
+            (dur - crate::transport::retro_bar::RETRO_GREETS_SECS as f64).abs() < 0.05,
+            "unexpected fairlight intro duration: {dur:.3}s"
+        );
+        let mut frames = 0usize;
+        let mut peak = 0.0f32;
+        while let Ok(Some(chunk)) = loaded.backend.next_chunk(4096) {
+            frames += chunk.len() / 2;
+            for &s in &chunk {
+                peak = peak.max(s.abs());
+            }
+            assert!(
+                frames < 44100 * 12,
+                "fairlight intro should stop at EOF rather than looping"
+            );
+        }
+        assert!(
+            peak > 0.1,
+            "fairlight intro must produce audible audio (peak={peak})"
+        );
+    }
 }

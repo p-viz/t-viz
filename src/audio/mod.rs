@@ -85,6 +85,27 @@ impl AudioEngine {
         Ok(format)
     }
 
+    /// Load an embedded tracker module (MOD/XM/S3M/IT) directly from raw bytes.
+    pub fn load_tracker_bytes(
+        &mut self,
+        data: &[u8],
+        ext_hint: Option<&str>,
+        source_name: &str,
+    ) -> Result<AudioFormat, AudioError> {
+        self.player = None;
+
+        let (loaded, meta) = TrackerBackend::load_bytes(data, ext_hint, source_name)?;
+        let format = loaded.format.clone();
+
+        let mut player =
+            AudioPlayer::new(loaded, Some(meta)).map_err(|e| AudioError::Decode(e.to_string()))?;
+        player.set_volume(self.volume);
+
+        self.player = Some(player);
+
+        Ok(format)
+    }
+
     /// Start playback.
     pub fn play(&mut self) -> Result<(), PlayerError> {
         self.player

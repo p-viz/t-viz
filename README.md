@@ -2,6 +2,18 @@
 
 GPU-accelerated audio visualization in your terminal. Play local audio files and watch real-time effects.
 
+![t-viz retro mode with MilkDrop shader, copper raster deck, and mirrored VU meters](docs/images/t-viz-retro-3.png)
+
+## Screenshots
+
+| Standard Mode (Info Bar) | Borderless Mode (UI Hidden) |
+| :---: | :---: |
+| ![t-viz standard terminal view with bottom info bar](docs/images/t-viz-info-bar-1.png) | ![t-viz borderless full-terminal view with info bar hidden](docs/images/t-viz-no-info-bar-2.png) |
+
+| Retro Mode (`--retro` Startup Decrunch) | Retro Mode (ShaderToy + Copper VU Deck) |
+| :---: | :---: |
+| ![t-viz retro mode startup decrunch screen](docs/images/t-viz-retro-1.png) | ![t-viz retro mode with ShaderToy iris preset, starfield, and mirrored VU meters](docs/images/t-viz-retro-2.png) |
+
 ## Features
 
 - **Audio Playback** — Load and play MP3, FLAC, WAV, OGG, AAC, MP4, and M4A with seek support

@@ -5,12 +5,12 @@ GPU-accelerated audio visualization in your terminal. Play local audio files and
 ## Features
 
 - **Audio Playback** — Load and play MP3, FLAC, WAV, OGG, AAC, MP4, and M4A with seek support
-- **Retro Audio Playback** — Load and play Amiga MOD, XM, S3M, IT (with seek support) and C64 SID with HVSC `Songlengths` database support
+- **Retro Audio Playback** — Load and play Amiga MOD, XM, S3M, IT (with seek support) and C64 SID with HVSC Songlengths database support (Songlengths DB automatically registered when using HVSC pack) 
 - **Loopback & Mic Capture** — Captures and visualizes system-wide audio output (Spotify, YouTube, games, etc.) when no audio file is specified, or live microphone input with `--mic`
 - **Real-Time FFT** — 4096-pt stereo FFT with perceptual frequency bands (bass/mid/treble), beat detection, and live sensitivity cycling (`f`)
-- **GPU Effects** — Built-in WGSL shader effects via `wgpu 30` and [`l-viz`](https://crates.io/crates/l-viz): Equaliser Bars, Spectrogram, and Glitch
+- **GPU Effects** — Built-in WGSL shader effects via `wgpu 30` and [`l-viz`](https://crates.io/crates/l-viz): Equaliser Bars and Spectrogram.
 - **Terminal Rendering** — Character grid output with Unicode glyphs, color quantization, transient volume/FFT HUD pills, help overlay (`h`), and optional `--retro` Amiga demoscene copper bar deck
-- **Shader Ecosystem** — Load native WGSL (`.wgsl`), ShaderToy GLSL/JSON (`.glsl`, `.json`, `.zip`), ISF 2.0 (`.fs`), and MilkDrop (`.milk`) presets
+- **Shader Ecosystem** — Load native WGSL (`.wgsl`), ShaderToy GLSL/JSON (`.json`, `.zip`), ISF 2.0 (`.fs`), and MilkDrop (`.milk`) presets
 - **Multi-Pass Rendering** — ShaderToy linear float Buffers A–D and full multi-pass ISF 2.0 (persistent float targets & custom pass dimensions) via the RenderGraph pipeline
 - **Keyboard Controls** — Play/pause, seek, volume/mute, live FFT sensitivity, shuffle, repeat, preset switching/lock, info bar, help overlay, and quit
 

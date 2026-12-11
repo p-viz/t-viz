@@ -239,9 +239,8 @@ impl GpuRenderer {
         // Clear any process-global MilkDrop GPU caches from a prior wgpu::Instance
         // so wgpu 30's Instance-local DeviceId cannot alias across instances.
         crate::vis::milkdrop_effect::clear_all_static_caches();
-        let desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-        #[cfg(target_os = "linux")]
-        {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        if cfg!(target_os = "linux") {
             desc.flags |= wgpu::InstanceFlags::DISCARD_HAL_LABELS;
         }
         let instance = wgpu::Instance::new(desc);

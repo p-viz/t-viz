@@ -132,6 +132,8 @@ t-viz --media ~/music/track.mp3 --preset p-viz-preset-pack
 
 Built-in visualizations (Equaliser Bars, Spectrogram) are always available. See the [Compatibility Guide](docs/COMPATIBILITY.md) for supported features and the [Development Guide](docs/DEVELOPMENT.md) for writing custom shaders.
 
+**Custom MilkDrop Packs & Textures:** The built-in texture pack covers all presets in `p-viz-preset-pack`. When loading third-party `.milk` packs, any additional referenced textures (`.png`, `.jpg`, `.bmp`, `.tga`, `.gif`) are resolved automatically from next to the preset file or a nearby `textures/` folder (`./textures`, `../textures`, `../../textures`).
+
 ### Render Scale & Super-Sampling
 
 By default (`--scale 1`), `t-viz` renders shaders directly at the terminal character grid resolution (aspect-corrected), which matches the TUI aesthetic and minimizes GPU load and VRAM usage. Passing `--scale 2` through `--scale 8` renders at a higher internal resolution before downsampling to the character grid, which can slightly smooth fine lines and thin MilkDrop waveforms at the cost of higher GPU fill-rate and VRAM.

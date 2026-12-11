@@ -12,8 +12,6 @@
 //!    first `update()` uploads pixels and fills `i_channel_resolution`, and
 //!    frames render non-black output on a live device.
 
-use std::path::Path;
-
 use t_viz::fft::AudioFeatures;
 use t_viz::renderer::RenderConfig;
 use t_viz::shaders::ShaderFormat;
@@ -103,11 +101,12 @@ fn media_preset_renders_non_black_on_gpu() {
         return;
     };
 
-    let json_path = Path::new("tests/fixtures/shadertoy/110-media-gate.json");
-    std::fs::create_dir_all(json_path.parent().expect("parent")).expect("mkdir");
-    std::fs::write(json_path, media_preset_json()).expect("write fixture");
+    let json_path =
+        std::env::temp_dir().join(format!("t_viz_110_media_gate_{}.json", std::process::id()));
+    std::fs::write(&json_path, media_preset_json()).expect("write temp fixture");
 
-    let mut source = read_shader_source(json_path).expect("loader routes the preset");
+    let mut source = read_shader_source(&json_path).expect("loader routes the preset");
+    let _ = std::fs::remove_file(&json_path);
     assert_eq!(source.format, ShaderFormat::GlslShaderToy);
     assert!(source.shadertoy_metadata.is_some());
 

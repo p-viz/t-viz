@@ -61,6 +61,23 @@ type SharedRandCache = (wgpu::Device, Vec<(wgpu::Texture, wgpu::TextureView)>, b
 static SHARED_NOISE_TEXTURES: Mutex<Option<SharedNoiseCache>> = Mutex::new(None);
 static SHARED_RAND_TEXTURES: Mutex<Option<SharedRandCache>> = Mutex::new(None);
 
+/// Clear all process-global MilkDrop GPU resource caches (layouts, static
+/// pipelines, geometry pipelines, noise & random textures).
+///
+/// Must be called when a `GpuRenderer` (`wgpu::Instance`) is created or dropped
+/// so handles from one `wgpu::Instance` are never returned to a new `Instance`
+/// whose `DeviceId` starts at `(0, 1)` again.
+pub fn clear_all_static_caches() {
+    crate::vis::milkdrop_pipelines::MilkDropPipelines::clear_static_caches();
+    crate::vis::geom_pipelines::GeometryPipelines::clear_static_cache();
+    *SHARED_NOISE_TEXTURES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    *SHARED_RAND_TEXTURES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Baked custom-wave draw structure (flip mode).
 #[derive(Clone, Copy)]
 struct BakedWaveDraw {

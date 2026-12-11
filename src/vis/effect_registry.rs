@@ -799,11 +799,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "requires GPU and local preset pack"]
     fn test_background_gpu_prefetch_concurrent_render() {
-        let dir = PathBuf::from("../preset-review/milkdrop/animated");
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .expect("preset-review/milkdrop/animated present")
+        let dir = PathBuf::from("../p-viz-preset-pack/milkdrop");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            eprintln!("Skipping: {} not found", dir.display());
+            return;
+        };
+        let mut files: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
             .filter(|p| {

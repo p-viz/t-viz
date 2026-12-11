@@ -1,5 +1,5 @@
-//! MilkDrop CPU equation engine corpus gate: parse every `.milk` preset in
-//! `presets/milk/testing/` (if present) through the app parser and drive the
+//! MilkDrop CPU equation engine corpus gate: parse every `.milk` fixture in
+//! `tests/fixtures/milkdrop/` through the app parser and drive the
 //! migrated l-viz MathEngine for 10 frames each, asserting no panics/errors.
 //!
 //! Ported from the original `math_engine.rs::test_milk_2077_crash` when the
@@ -9,10 +9,8 @@ use std::path::Path;
 
 #[test]
 fn milkdrop_math_corpus_smoke() {
-    let dir = Path::new("presets/milk/testing");
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return; // corpus not present on this machine
-    };
+    let dir = Path::new("tests/fixtures/milkdrop");
+    let entries = std::fs::read_dir(dir).expect("tests/fixtures/milkdrop present");
     let mut parsed = 0;
     let mut errors: Vec<(String, String)> = Vec::new();
 

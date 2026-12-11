@@ -445,11 +445,14 @@ fn milkdrop_visual_classify_sampled() {
             println!("Resuming: {} presets already classified", checkpoint.len());
         }
     }
-    let mut checkpoint_out = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(CHECKPOINT_PATH)
-        .ok();
+    let mut checkpoint_opts = std::fs::OpenOptions::new();
+    checkpoint_opts.create(true);
+    if resume_enabled() {
+        checkpoint_opts.append(true);
+    } else {
+        checkpoint_opts.write(true).truncate(true);
+    }
+    let mut checkpoint_out = checkpoint_opts.open(CHECKPOINT_PATH).ok();
 
     if !filters.is_empty() || limited {
         eprintln!(

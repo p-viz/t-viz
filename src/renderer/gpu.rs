@@ -28,6 +28,9 @@ pub struct TransitionState {
     pub new_is_multi_pass: bool,
     pub transition_mode: u32,
     pub resolution: (u32, u32),
+    /// True once the incoming MilkDrop preset's feedback buffer has been
+    /// one-shot seeded from `old_texture` on the first transition frame.
+    pub feedback_seeded: bool,
 }
 
 impl TransitionState {
@@ -54,7 +57,9 @@ impl TransitionState {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: config.texture_format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
 
@@ -69,7 +74,9 @@ impl TransitionState {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: config.texture_format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
 
@@ -126,6 +133,7 @@ impl TransitionState {
             new_is_multi_pass: false,
             transition_mode,
             resolution: (config.width, config.height),
+            feedback_seeded: false,
         }
     }
 
@@ -201,6 +209,9 @@ pub struct GpuRenderer {
     pub padded_bytes_per_row: u32,
     pub transition: Option<TransitionState>,
     pending_transition: Option<PendingTransition>,
+    /// Set on instant (non-crossfaded) preset switches so the incoming MilkDrop
+    /// effect gets a one-shot feedback seed from the outgoing `render_target`.
+    pending_feedback_seed: bool,
     pub sampler: wgpu::Sampler,
     pub effects: Arc<Mutex<Option<EffectRegistry>>>,
     pub last_successful_index: Option<usize>,
@@ -385,6 +396,7 @@ impl GpuRenderer {
             padded_bytes_per_row,
             transition: None,
             pending_transition: None,
+            pending_feedback_seed: false,
             sampler,
             effects: Arc::new(Mutex::new(None)),
             last_successful_index: None,
@@ -515,6 +527,7 @@ impl GpuRenderer {
         self.audio_texture_isf_wave = Some(texture::create_audio_texture(&self.device));
 
         self.transition = None;
+        self.pending_feedback_seed = false;
 
         Ok(())
     }
@@ -545,12 +558,16 @@ impl GpuRenderer {
 
     pub fn activate_effect(&mut self, index: usize) {
         if let Some(ref mut registry) = *self.effects.lock().unwrap_or_else(|e| e.into_inner()) {
+            let prev = registry.active_index();
             // Clear global megabuf so the new MilkDrop preset doesn't see stale data from previous presets.
             l_viz::milkdrop_engine::math_expr::get_gmegabuf()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clear();
             registry.activate(index);
+            if self.last_successful_index.is_some() && index != prev {
+                self.pending_feedback_seed = true;
+            }
         }
     }
 
@@ -717,6 +734,14 @@ impl GpuRenderer {
                         &self.feedback_target.view,
                         &self.intermediate_target.view,
                     );
+                    if old_compiled && !transition.feedback_seeded {
+                        new_effect.seed_feedback_from(
+                            &mut encoder,
+                            &self.device,
+                            &transition.old_texture,
+                        );
+                        transition.feedback_seeded = true;
+                    }
                     if let Some(graph) = new_effect.render_graph() {
                         let external_textures = [("audio".to_string(), at_view)];
                         graph.execute_with_callback(
@@ -943,6 +968,14 @@ impl GpuRenderer {
                         &self.feedback_target.view,
                         &self.intermediate_target.view,
                     );
+                    if self.pending_feedback_seed {
+                        self.pending_feedback_seed = false;
+                        active_effect.seed_feedback_from(
+                            &mut encoder,
+                            &self.device,
+                            &self.render_target.texture,
+                        );
+                    }
                     if let Some(graph) = active_effect.render_graph() {
                         let external_textures = [("audio".to_string(), at_view)];
                         graph.execute_with_callback(
@@ -1100,6 +1133,7 @@ impl GpuRenderer {
 
         if clear_transition {
             self.transition = None;
+            self.pending_feedback_seed = false;
         }
         if let Some(idx) = target_active_idx {
             registry.active = idx;
@@ -1292,6 +1326,7 @@ impl GpuRenderer {
     ) {
         if transition_duration <= 0.0 {
             self.transition = None;
+            self.pending_feedback_seed = false;
             self.pending_transition = None;
             return;
         }
@@ -1375,6 +1410,7 @@ impl GpuRenderer {
     pub fn clear_transition(&mut self) -> bool {
         let had = self.transition.is_some() || self.pending_transition.is_some();
         self.transition = None;
+        self.pending_feedback_seed = false;
         self.pending_transition = None;
         had
     }

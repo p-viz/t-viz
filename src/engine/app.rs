@@ -208,6 +208,8 @@ impl VisualizerApp {
                 state.core.is_mic = false;
                 state.core.is_demo = true;
                 state.ui.demo_message_frames_remaining = 180;
+                state.ui.demo_message_text =
+                    Some("No microphone / audio input device detected — running in demo mode");
                 tracing::info!("No mic device available — running in demo mode");
             } else {
                 state.transition(AppState::Playing);
@@ -224,6 +226,8 @@ impl VisualizerApp {
                 state.core.is_loopback = false;
                 state.core.is_demo = true;
                 state.ui.demo_message_frames_remaining = 180;
+                state.ui.demo_message_text =
+                    Some("Loopback unavailable — no system audio detected, running in demo mode");
                 tracing::info!("No audio device available — running in demo mode");
             } else {
                 state.transition(AppState::Playing);
@@ -747,6 +751,8 @@ impl VisualizerApp {
                     self.state.core.is_mic = false;
                     self.state.core.is_demo = true;
                     self.state.ui.demo_message_frames_remaining = 180;
+                    self.state.ui.demo_message_text =
+                        Some("No microphone / audio input device detected — running in demo mode");
                     tracing::info!("No mic device available — running in demo mode");
                 } else {
                     self.state.transition(AppState::Playing);
@@ -761,6 +767,9 @@ impl VisualizerApp {
                     self.state.core.is_loopback = false;
                     self.state.core.is_demo = true;
                     self.state.ui.demo_message_frames_remaining = 180;
+                    self.state.ui.demo_message_text = Some(
+                        "Loopback unavailable — no system audio detected, running in demo mode",
+                    );
                     tracing::info!("No audio device available — running in demo mode");
                 } else {
                     self.state.transition(AppState::Playing);

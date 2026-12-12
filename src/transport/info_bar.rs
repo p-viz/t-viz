@@ -49,6 +49,7 @@ pub fn render_info_bar(
     is_mic: bool,
     is_demo: bool,
     demo_message_frames: u32,
+    demo_message_text: Option<&str>,
 ) {
     let gh = grid.height();
     let gw = grid.width() as usize;
@@ -255,7 +256,10 @@ pub fn render_info_bar(
     let mut audio_suffix;
 
     let demo_message = if is_demo && demo_message_frames > 0 {
-        Some("Loopback capture active — no system audio detected, running in demo mode")
+        Some(
+            demo_message_text
+                .unwrap_or("Loopback unavailable — no system audio detected, running in demo mode"),
+        )
     } else {
         None
     };
@@ -898,6 +902,7 @@ mod tests {
             false,
             false,
             0,
+            None,
         );
 
         let row_text: String = grid.cells().iter().map(|c| c.character).collect();
@@ -907,6 +912,41 @@ mod tests {
         assert!(!row_text.contains("Vol:"));
         // Check that time without progress bar is rendered
         assert!(row_text.contains("00:30 / 02:00"));
+    }
+
+    #[test]
+    fn test_render_info_bar_shows_mic_fallback_demo_message() {
+        let mut grid = CharGrid::new(140, 1);
+        render_info_bar(
+            &mut grid,
+            "Demo Mode",
+            ">",
+            Duration::ZERO,
+            None,
+            InfoBarMode::Minimal,
+            None,
+            None,
+            false,
+            RepeatMode::Off,
+            PresetRepeatMode::Sequential,
+            false,
+            "Equaliser Bars",
+            0,
+            "Built-in",
+            0,
+            0,
+            None,
+            None,
+            false,
+            false,
+            true,
+            180,
+            Some("No microphone / audio input device detected — running in demo mode"),
+        );
+
+        let row_text: String = grid.cells().iter().map(|c| c.character).collect();
+        assert!(row_text.contains("No microphone / audio input device detected"));
+        assert!(!row_text.contains("Loopback capture active"));
     }
 
     #[test]

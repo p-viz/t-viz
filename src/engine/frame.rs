@@ -774,6 +774,7 @@ impl VisualizerApp {
                         self.state.core.is_mic,
                         self.state.core.is_demo,
                         self.state.ui.demo_message_frames_remaining,
+                        self.state.ui.demo_message_text,
                     );
                 }
                 if self.state.ui.show_help {

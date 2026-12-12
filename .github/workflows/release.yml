@@ -116,7 +116,7 @@ jobs:
             Extract the archive for your platform and run `t-viz` (rename `config.example.toml` to `config.toml` next to the binary for persistent defaults).
 
             - **Preset corpus:** Clone [`p-viz-preset-pack`](https://github.com/p-viz/p-viz-preset-pack) and launch with `t-viz --preset /path/to/p-viz-preset-pack`.
-            - **macOS Gatekeeper / Windows SmartScreen:** Beta binaries are unsigned. On macOS run `xattr -cr t-viz` (or Right-click -> Open); on Windows click **More info -> Run anyway**.
+            - **macOS Gatekeeper / Windows SmartScreen:** Beta binaries are unsigned. On macOS run `xattr -cr t-viz` prior to opening; on Windows click **More info -> Run anyway**.
             - **Linux / WSL:** Requires ALSA runtime (`libasound2`); see `README.md` for WSL2/WSL3 (WSLg) setup.
           files: |
             dist/t-viz-*.tar.gz

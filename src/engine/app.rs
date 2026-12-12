@@ -71,6 +71,16 @@ struct PendingPresetSwitch {
     mode: u32,
 }
 
+/// Info-bar demo-fallback banner when system audio loopback cannot start.
+fn loopback_fallback_banner(err: &crate::audio::PlayerError) -> &'static str {
+    match err {
+        crate::audio::PlayerError::LoopbackUnsupportedWsl => {
+            "Loopback not supported on WSL — running in demo mode"
+        }
+        _ => "Loopback unavailable — no system audio detected, running in demo mode",
+    }
+}
+
 /// Deferred audio source held back while `--retro` plays the Fairlight startup
 /// intro sound + decrunch greets, then started right as the first preset kicks in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,9 +236,8 @@ impl VisualizerApp {
                 state.core.is_loopback = false;
                 state.core.is_demo = true;
                 state.ui.demo_message_frames_remaining = 180;
-                state.ui.demo_message_text =
-                    Some("Loopback unavailable — no system audio detected, running in demo mode");
-                tracing::info!("No audio device available — running in demo mode");
+                state.ui.demo_message_text = Some(loopback_fallback_banner(&e));
+                tracing::info!("Loopback unavailable — running in demo mode");
             } else {
                 state.transition(AppState::Playing);
                 state.core.is_loopback = true;
@@ -767,10 +776,8 @@ impl VisualizerApp {
                     self.state.core.is_loopback = false;
                     self.state.core.is_demo = true;
                     self.state.ui.demo_message_frames_remaining = 180;
-                    self.state.ui.demo_message_text = Some(
-                        "Loopback unavailable — no system audio detected, running in demo mode",
-                    );
-                    tracing::info!("No audio device available — running in demo mode");
+                    self.state.ui.demo_message_text = Some(loopback_fallback_banner(&e));
+                    tracing::info!("Loopback unavailable — running in demo mode");
                 } else {
                     self.state.transition(AppState::Playing);
                     self.state.core.is_loopback = true;
@@ -1237,7 +1244,20 @@ fn next_sensitivity_preset(current: f32) -> (f32, &'static str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{next_sensitivity_preset, unix_epoch_to_utc_date};
+    use super::{loopback_fallback_banner, next_sensitivity_preset, unix_epoch_to_utc_date};
+    use crate::audio::PlayerError;
+
+    #[test]
+    fn test_loopback_fallback_banner_distinguishes_wsl() {
+        assert_eq!(
+            loopback_fallback_banner(&PlayerError::LoopbackUnsupportedWsl),
+            "Loopback not supported on WSL — running in demo mode"
+        );
+        assert_eq!(
+            loopback_fallback_banner(&PlayerError::NoDevice),
+            "Loopback unavailable — no system audio detected, running in demo mode"
+        );
+    }
 
     #[test]
     fn test_next_sensitivity_preset_cycles() {

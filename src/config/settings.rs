@@ -46,7 +46,6 @@ pub struct Settings {
     pub dev_mode: Option<Toggle>,
     pub scale: Option<u32>,
     pub hard_cuts: Option<Toggle>,
-    pub glitch_cuts: Option<Toggle>,
     pub mic: Option<Toggle>,
     pub songlengths: Option<String>,
     pub retro: Option<bool>,

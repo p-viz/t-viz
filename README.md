@@ -20,9 +20,9 @@ GPU-accelerated audio visualization in your terminal. Play local audio files and
 - **Retro Audio Playback** — Load and play Amiga MOD, XM, S3M, IT (with seek support) and C64 SID with HVSC Songlengths database support (Songlengths DB automatically registered when using HVSC pack) 
 - **Loopback & Mic Capture** — Captures and visualizes system-wide audio output (Spotify, YouTube, games, etc.) when no audio file is specified, or live microphone input with `--mic`
 - **Real-Time FFT** — 4096-pt stereo FFT with perceptual frequency bands (bass/mid/treble), beat detection, and live sensitivity cycling (`f`)
-- **GPU Effects** — Built-in WGSL shader effects via `wgpu 30` and [`l-viz`](https://crates.io/crates/l-viz): Equaliser Bars and Spectrogram.
+- **GPU Effects** — Built-in WGSL shader effects via `wgpu 30` and [`l-viz`](https://crates.io/crates/l-viz): Equaliser Bars, Spectrogram, and Oscilloscope.
 - **Terminal Rendering** — Character grid output with Unicode glyphs, color quantization, transient volume/FFT HUD pills, help overlay (`h`), and optional `--retro` Amiga demoscene copper bar deck
-- **Shader Ecosystem** — Load native WGSL (`.wgsl`), ShaderToy GLSL/JSON (`.json`, `.zip`), ISF 2.0 (`.fs`), and MilkDrop (`.milk`) presets
+- **Shader Ecosystem** — Load native WGSL (`.wgsl`), ShaderToy JSON (`.json`, `.zip`), ISF 2.0 (`.fs`, `.zip`), and MilkDrop (`.milk`) presets
 - **Multi-Pass Rendering** — ShaderToy linear float Buffers A–D and full multi-pass ISF 2.0 (persistent float targets & custom pass dimensions) via the RenderGraph pipeline
 - **Keyboard Controls** — Play/pause, seek, volume/mute, live FFT sensitivity, shuffle, repeat, preset switching/lock, info bar, help overlay, and quit
 
@@ -51,7 +51,7 @@ GPU-accelerated audio visualization in your terminal. Play local audio files and
 ```bash
 cargo run --release                                            # Loopback capture (system audio)
 cargo run --release -- --media ~/music/track.mp3
-cargo run --release -- --media ~/music/track.mp3 --preset my-shader.glsl
+cargo run --release -- --media ~/music/track.mp3 --preset my-shader.wgsl
 cargo run --release -- --media ~/music/track.mp3 --preset ./shaders --retro
 ```
 
@@ -65,12 +65,11 @@ cargo run --release -- --media ~/music/track.mp3 --preset ./shaders --retro
 | `--transition-speed` | string | random | Crossfade speed: `slow` (1000ms), `standard` (500ms), `fast` (200ms), `random` (250–1000ms), or custom ms value |
 | `--refresh-rate` | u32 | 60 | Terminal output FPS (10–60) |
 | `--preset` | path | `presets` | Preset directory, single file, or shader file; aliases `--shader-dir`, `--shader` |
-| `--builtins` | toggle | on | Enable/disable built-in presets (Equaliser Bars, Spectrogram) |
+| `--builtins` | toggle | on | Enable/disable built-in presets (Equaliser Bars, Spectrogram, Oscilloscope) |
 | `--preset-interval` | u64 | 15 | Preset auto-advance interval in seconds (`0` = disabled) |
 | `--dev-mode` | toggle | off | Enable hot-reload file watching and error shader display |
 | `--scale` | u32 | 1 | Resolution scale multiplier (1–8; super-sampling before TUI downsampling) |
 | `--hard-cuts` | toggle | on | Beat-triggered instant preset switches |
-| `--glitch-cuts` | toggle | off | Beat-triggered glitch effect (750–1250ms) + instant preset switch |
 | `--songlengths` | Path | optional | Path to HVSC `Songlengths.md5` / `Songlengths.txt` for C64 SID durations |
 | `--retro` | flag | off | Retro demoscene mode: glitch beat-cuts, startup decrunch greets, flush Neon Sunset copper raster bars, mirrored live VU meters, starfield, and rotating text effects |
 | `--mic` | toggle | off | Microphone input capture instead of loopback |
@@ -81,9 +80,13 @@ cargo run --release -- --media ~/music/track.mp3 --preset ./shaders --retro
 - **GPU**: Vulkan 1.1+ / DirectX 12 / OpenGL 3.3+ compatible graphics hardware
 - **Rust**: Latest stable toolchain
 
-### WSL3 / WSLg Support
+### macOS Support
 
-`t-viz` runs on WSL3/WSLg with hardware GPU acceleration via Mesa's `d3d12` OpenGL driver and WSLg's PulseAudio bridge:
+- **System audio loopback:** Uses native CoreAudio Process Tap (`AudioHardwareCreateProcessTap`) on macOS 14.2+. Grant **System Settings → Privacy & Security → Screen & System Audio Recording** to your terminal emulator when prompted (and restart `t-viz` if audio stays silent). On older macOS releases or if permission is denied, `t-viz` automatically falls back to a virtual loopback input driver such as BlackHole if installed, or runs in demo mode.
+
+### WSL2 / WSL3 (WSLg) Support
+
+`t-viz` runs on WSL2/WSL3 (WSLg) with hardware GPU acceleration via Mesa's `d3d12` OpenGL driver and WSLg's PulseAudio bridge:
 
 - **GPU acceleration:** Stock Ubuntu `mesa-vulkan-drivers` does not include a hardware Vulkan ICD for WSL (so Vulkan falls back to `llvmpipe`). Launch with Mesa's D3D12 driver to use your host GPU via OpenGL/GLES:
   ```bash
@@ -130,13 +133,19 @@ git clone https://github.com/p-viz/p-viz-preset-pack
 t-viz --media ~/music/track.mp3 --preset p-viz-preset-pack
 ```
 
-Built-in visualizations (Equaliser Bars, Spectrogram) are always available. See the [Compatibility Guide](docs/COMPATIBILITY.md) for supported features and the [Development Guide](docs/DEVELOPMENT.md) for writing custom shaders.
+Built-in visualizations (Equaliser Bars, Spectrogram, Oscilloscope) are always available. See `l-viz`'s [Compatibility Guide](https://github.com/p-viz/l-viz/blob/main/docs/COMPATIBILITY.md) for supported features and the [Shader Development Guide](https://github.com/p-viz/l-viz/blob/main/docs/SHADER-DEVELOPMENT.md) for authoring native WGSL, ISF, Shadertoy, or MilkDrop presets.
 
 **Custom MilkDrop Packs & Textures:** The built-in texture pack covers all presets in `p-viz-preset-pack`. When loading third-party `.milk` packs, any additional referenced textures (`.png`, `.jpg`, `.bmp`, `.tga`, `.gif`) are resolved automatically from next to the preset file or a nearby `textures/` folder (`./textures`, `../textures`, `../../textures`).
 
 ### Render Scale & Super-Sampling
 
 By default (`--scale 1`), `t-viz` renders shaders directly at the terminal character grid resolution (aspect-corrected), which matches the TUI aesthetic and minimizes GPU load and VRAM usage. Passing `--scale 2` through `--scale 8` renders at a higher internal resolution before downsampling to the character grid, which can slightly smooth fine lines and thin MilkDrop waveforms at the cost of higher GPU fill-rate and VRAM.
+
+## Support
+
+If you enjoy the **p-viz** ecosystem and would like to support ongoing development:
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/W8X72CBCCI)
 
 ## License
 

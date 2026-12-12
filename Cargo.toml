@@ -1,10 +1,15 @@
 [package]
 name = "t-viz"
-version = "0.8.6"
+version = "0.9.0-beta.1"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 repository = "https://github.com/p-viz/t-viz"
+readme = "README.md"
+description = "GPU-accelerated terminal audio visualizer supporting MilkDrop, Shadertoy, ISF 2.0, and native WGSL presets."
+keywords = ["audio", "visualizer", "terminal", "wgpu", "milkdrop"]
+categories = ["command-line-utilities", "multimedia::audio", "rendering"]
+exclude = ["docs/images/*", "tests/*", ".github/*"]
 
 [lints.clippy]
 all = "warn"
@@ -42,7 +47,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "tga", "gif"] }
 
 # l-viz: contract-targeted MilkDrop/ISF/Shadertoy -> WGSL transpilation.
-l-viz = "0.8.6"
+l-viz = "0.9.0-beta.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

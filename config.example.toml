@@ -1,0 +1,43 @@
+# Example t-viz configuration file.
+# Rename to `config.toml` next to the `t-viz` binary (or pass via `--config path/to/config.toml`).
+# CLI flags always take precedence over settings in this file.
+# On Windows, use forward slashes ('C:/music') or single-quoted strings.
+
+# Audio file, folder, or .m3u playlist (omit for system loopback capture)
+# media = "/path/to/music"
+
+# Preset directory or single preset file (default: "presets")
+# preset = "/path/to/p-viz-preset-pack"
+
+# Enable/disable built-in presets (Equaliser Bars, Spectrogram, Oscilloscope)
+builtins = "on"
+
+# Preset auto-advance interval in seconds (0 = disabled, 5+ recommended)
+preset_interval = 15
+
+# Crossfade speed: "slow" (1000ms), "standard" (500ms), "fast" (200ms), "random", or custom ms
+transition_speed = "random"
+
+# Beat-triggered instant preset switches ("on" / "off")
+hard_cuts = "on"
+
+# FFT sensitivity: "very-low", "low", "default", "high", or numeric multiplier
+sensitivity = "default"
+
+# Terminal output refresh rate in FPS (10-60)
+refresh_rate = 60
+
+# Render super-sampling scale multiplier (1-8; 1 = terminal grid resolution)
+scale = 1
+
+# Capture microphone input instead of system audio loopback ("on" / "off")
+mic = "off"
+
+# Retro demoscene mode (glitch beat-cuts, copper raster deck, VU meters, starfield)
+retro = false
+
+# Enable hot-reload file watching and t-viz.log / shader-errors.log diagnostics
+dev_mode = "off"
+
+# Optional HVSC Songlengths.md5 / Songlengths.txt path for C64 SID track durations
+# songlengths = "/path/to/Songlengths.md5"

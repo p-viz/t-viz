@@ -51,7 +51,7 @@ pub struct Cli {
     )]
     pub preset: String,
 
-    /// Enable/disable built-in presets (Equaliser Bars, Spectrogram)
+    /// Enable/disable built-in presets (Equaliser Bars, Spectrogram, Oscilloscope)
     #[arg(long, default_value = "on", value_parser = parse_toggle)]
     pub builtins: Toggle,
 
@@ -67,13 +67,9 @@ pub struct Cli {
     #[arg(long, default_value = "1")]
     pub scale: u32,
 
-    /// Enable hard cuts: beat-triggered instant preset switches (mutually exclusive with --glitch-cuts).
+    /// Enable hard cuts: beat-triggered instant preset switches.
     #[arg(long, default_value = "on", value_parser = parse_toggle)]
     pub hard_cuts: Toggle,
-
-    /// Enable glitch cuts: beat-triggered glitch effect display followed by instant preset switch (mutually exclusive with --hard-cuts).
-    #[arg(long, default_value = "off", value_parser = parse_toggle)]
-    pub glitch_cuts: Toggle,
 
     /// Enable microphone input capture instead of loopback.
     #[arg(long, default_value = "off", value_parser = parse_toggle)]

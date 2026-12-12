@@ -75,9 +75,19 @@ struct PendingPresetSwitch {
 fn loopback_fallback_banner(err: &crate::audio::PlayerError) -> &'static str {
     match err {
         crate::audio::PlayerError::LoopbackUnsupportedWsl => {
-            "Loopback not supported on WSL — running in demo mode"
+            "Loopback not supported on WSL — use --media or --mic (demo mode)"
         }
         _ => "Loopback unavailable — no system audio detected, running in demo mode",
+    }
+}
+
+/// Info-bar demo-fallback banner when microphone capture cannot start.
+fn mic_fallback_banner(err: &crate::audio::PlayerError) -> &'static str {
+    match err {
+        crate::audio::PlayerError::NoInputDevice => {
+            "No microphone / audio input device detected — running in demo mode"
+        }
+        _ => "Mic unavailable — check input device or permissions (demo mode)",
     }
 }
 
@@ -218,9 +228,8 @@ impl VisualizerApp {
                 state.core.is_mic = false;
                 state.core.is_demo = true;
                 state.ui.demo_message_frames_remaining = 180;
-                state.ui.demo_message_text =
-                    Some("No microphone / audio input device detected — running in demo mode");
-                tracing::info!("No mic device available — running in demo mode");
+                state.ui.demo_message_text = Some(mic_fallback_banner(&e));
+                tracing::info!("Mic unavailable — running in demo mode");
             } else {
                 state.transition(AppState::Playing);
                 state.core.is_mic = true;
@@ -307,6 +316,7 @@ impl VisualizerApp {
         if cli.builtins.is_on() {
             registry.register_builtin("Equaliser Bars", PresetSource::BuiltInEqualiser);
             registry.register_builtin("Spectrogram", PresetSource::BuiltInSpectrogram);
+            registry.register_builtin("Oscilloscope", PresetSource::BuiltInOscilloscope);
         }
         // decrunching is NOT registered as a preset — it's infrastructure for beat cuts only
         registry.set_dev_mode(cli.dev_mode.is_on());
@@ -522,8 +532,8 @@ impl VisualizerApp {
 
         state.preset.total_presets = gpu_renderer.effect_count();
 
-        // Initialize beat cut controller (--retro overrides default hard cuts with glitch cuts)
-        let beat_cut_mode = if cli.retro || cli.glitch_cuts.is_on() {
+        // Initialize beat cut controller (glitch cuts are exclusive to --retro)
+        let beat_cut_mode = if cli.retro {
             BeatCutMode::GlitchCut
         } else if cli.hard_cuts.is_on() {
             BeatCutMode::HardCut
@@ -760,9 +770,8 @@ impl VisualizerApp {
                     self.state.core.is_mic = false;
                     self.state.core.is_demo = true;
                     self.state.ui.demo_message_frames_remaining = 180;
-                    self.state.ui.demo_message_text =
-                        Some("No microphone / audio input device detected — running in demo mode");
-                    tracing::info!("No mic device available — running in demo mode");
+                    self.state.ui.demo_message_text = Some(mic_fallback_banner(&e));
+                    tracing::info!("Mic unavailable — running in demo mode");
                 } else {
                     self.state.transition(AppState::Playing);
                     self.state.core.is_mic = true;
@@ -1244,19 +1253,34 @@ fn next_sensitivity_preset(current: f32) -> (f32, &'static str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{loopback_fallback_banner, next_sensitivity_preset, unix_epoch_to_utc_date};
+    use super::{
+        loopback_fallback_banner, mic_fallback_banner, next_sensitivity_preset,
+        unix_epoch_to_utc_date,
+    };
     use crate::audio::PlayerError;
 
     #[test]
     fn test_loopback_fallback_banner_distinguishes_wsl() {
         assert_eq!(
             loopback_fallback_banner(&PlayerError::LoopbackUnsupportedWsl),
-            "Loopback not supported on WSL — running in demo mode"
+            "Loopback not supported on WSL — use --media or --mic (demo mode)"
         );
         assert_eq!(
             loopback_fallback_banner(&PlayerError::NoDevice),
             "Loopback unavailable — no system audio detected, running in demo mode"
         );
+    }
+
+    #[test]
+    fn test_mic_fallback_banner_is_concise() {
+        assert_eq!(
+            mic_fallback_banner(&PlayerError::NoInputDevice),
+            "No microphone / audio input device detected — running in demo mode"
+        );
+        let err_msg =
+            mic_fallback_banner(&PlayerError::BuildStream("verbose coreaudio err".into()));
+        assert!(!err_msg.contains("verbose"));
+        assert!(err_msg.contains("Mic unavailable"));
     }
 
     #[test]

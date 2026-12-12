@@ -159,11 +159,6 @@ fn merge_config(cli: Cli, config: Settings) -> Cli {
         } else {
             cli.hard_cuts
         },
-        glitch_cuts: if !cli.glitch_cuts.is_on() {
-            config.glitch_cuts.unwrap_or(cli.glitch_cuts)
-        } else {
-            cli.glitch_cuts
-        },
         mic: if !cli.mic.is_on() {
             config.mic.unwrap_or(cli.mic)
         } else {
